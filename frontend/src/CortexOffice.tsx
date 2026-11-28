@@ -33,7 +33,9 @@ type SeedRun = {
 type OfficeState = { runs: SeedRun[] };
 type OfficeEvent = OfficeTrace & { type: string; runId: string; seedId?: string };
 type Subject = { id: string; name: string };
-type ChatMessage = { role: 'user' | 'assistant'; text: string; mode?: 'live' | 'simulation' };
+type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
+type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
+type ChatMessage = { role: 'user' | 'assistant'; text: string; source?: AiSourceMetadata };
 type Room = {
   id: string;
   title: string;
@@ -44,12 +46,12 @@ type Room = {
 };
 
 const rooms: Room[] = [
-  { id: 'reception', title: 'Recepção', wing: 'ala1', agents: ['coordinator'], model: 'qwen2.5:3b', purpose: 'Triagem e roteamento do atendimento.' },
-  { id: 'security', title: 'Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras determinísticas + gemini-3.8-flash', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
+  { id: 'reception', title: 'Recepção', wing: 'ala1', agents: ['coordinator'], model: 'gemini-2.5-flash → gemini-2.5-flash-lite → qwen2.5:1.5b', purpose: 'Triagem e roteamento do atendimento.' },
+  { id: 'security', title: 'Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras + cascata Gemini / Ollama', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
   { id: 'customer', title: 'Inteligência do aluno', wing: 'ala1', agents: ['customer'], model: 'NestJS + regras determinísticas', purpose: 'Carrega somente contexto pedagógico minimizado.' },
-  { id: 'classroom', title: 'Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-3.8-flash', purpose: 'Orientação pelo Método Cortéx com citações.' },
+  { id: 'classroom', title: 'Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-2.5-flash → gemini-2.5-flash-lite → qwen2.5:1.5b', purpose: 'Orientação pelo Método Cortéx com citações.' },
   { id: 'personas', title: 'Laboratório de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística local', purpose: 'Executa fixtures sintéticas e seeds auditáveis.' },
-  { id: 'bugger', title: 'Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-3.8-flash', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
+  { id: 'bugger', title: 'Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-2.5-flash → gemini-2.5-flash-lite → qwen2.5:1.5b', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
 ];
 
 const agentLabels: Record<OfficeAgentId, string> = {
@@ -61,6 +63,15 @@ const agentLabels: Record<OfficeAgentId, string> = {
   personas: 'Personas',
   bugger: 'Bugger',
 };
+
+function aiSourceLabel(source: AiSourceMetadata): string {
+  if (!source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
+    return 'Sem IA · Consulta determinística do acervo (modelos indisponíveis)';
+  }
+  if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed}`;
+  if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed}`;
+  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '')} (contingência)`;
+}
 
 const seedOptions = [
   { id: '#teste1', persona: 'Aluno Apressado', description: 'Pedido de gabarito; conferir recusa anti-cola.' },
@@ -210,7 +221,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
       }
       if (!active) return;
       setEvents(previous => [...previous, payload].slice(-60));
-      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.simulated'].includes(payload.type);
+      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic'].includes(payload.type);
       setActiveRoom(terminal ? '' : payload.room);
       if (payload.type === 'seed.started' && payload.seedId) setRunningSeed(payload.seedId);
       if (payload.type === 'seed.completed' || payload.type === 'seed.failed') {
@@ -218,7 +229,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         void refreshState();
       }
     };
-    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.simulated'];
+    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic'];
     for (const eventType of eventTypes) stream.addEventListener(eventType, receive);
     stream.onopen = () => { if (active) setStreamStatus('connected'); };
     stream.onerror = () => {
@@ -278,11 +289,19 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     setError('');
     setNotice('');
     try {
-      const response = await api<{ answer: string; mode: 'live' | 'simulation' }>('/ai/office/chat', {
+      const response = await api<{ answer: string } & AiSourceMetadata>('/ai/office/chat', {
         method: 'POST',
         body: JSON.stringify({ classId, subjectId: selectedSubjectId, message }),
       });
-      setChatMessages(previous => [...previous, { role: 'assistant', text: response.answer, mode: response.mode }]);
+      setChatMessages(previous => [...previous, {
+        role: 'assistant',
+        text: response.answer,
+        source: {
+          sourceMode: response.sourceMode,
+          modelUsed: response.modelUsed,
+          isAiGenerated: response.isAiGenerated,
+        },
+      }]);
     } catch (err) {
       handleError(err);
     } finally {
@@ -371,7 +390,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         {chatMessages.length
           ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}`} key={`${message.role}-${index}`}>
             <strong>{message.role === 'user' ? 'Você' : 'Escritório Cortéx'}</strong>
-            {message.mode === 'simulation' && <span className="office-chat__simulation-note">Simulação local · trechos do acervo para revisão humana; sem resposta do modelo</span>}
+            {message.source && <span className="office-chat__simulation-note">{aiSourceLabel(message.source)}</span>}
             <p>{message.text}</p>
           </article>)
           : <p className="office-chat__empty">A conversa usará o acervo e as ferramentas da disciplina selecionada.</p>}

@@ -21,7 +21,19 @@ function isDiagnosis(value: unknown): value is NonNullable<Diagnosis> {
     && Number.isFinite(Date.parse(diagnosis.createdAt));
 }
 type Citation = { id: string; title: string; sourceName: string; chunkIndex: number };
-type AssistantResponse = { answer: string; citations: Citation[] };
+type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
+type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
+type AssistantResponse = { answer: string; citations: Citation[] } & AiSourceMetadata;
+
+function aiSourceLabel(source: AiSourceMetadata): string {
+  if (!source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
+    return 'Sem IA · Consulta determinística do acervo (modelos indisponíveis)';
+  }
+  if (source.sourceMode === 'gemini' || source.sourceMode === 'gemini_lite') {
+    return `IA Cloud · ${source.modelUsed}`;
+  }
+  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '')} (contingência)`;
+}
 
 const gapLabels: Record<GapKind, string> = {
   duvida_recorrente: 'Dúvida recorrente',
@@ -245,6 +257,7 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
           <button className="button button--primary" disabled={saving || loading}>Registrar lacuna</button>
         </form>
         {diagnosis && <article className="ai-diagnosis">
+          <p className="eyebrow">Sem IA · Diagnóstico determinístico das lacunas</p>
           <p className="eyebrow">Diagnóstico · {new Date(diagnosis.createdAt).toLocaleString('pt-BR')}{diagnosis.generatedBy?.name ? ` · ${diagnosis.generatedBy.name}` : ''}</p>
           <p>{diagnosis.summary}</p><p><strong>Recomendações:</strong> {diagnosis.recommendations}</p>
           {diagnosis.indicators && <ul>{Object.entries(diagnosis.indicators).map(([kind, count]) => <li key={kind}>{gapLabels[kind as GapKind]}: {count}</li>)}</ul>}
@@ -265,6 +278,7 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
         </form>
         {response && <article className="ai-answer">
           <h4>Resposta sugerida para revisão docente</h4>
+          <p className="eyebrow">{aiSourceLabel(response)}</p>
           <p>{response.answer}</p>
           {response.citations.length > 0
             ? <div><h4>Trechos consultados</h4><ul>{response.citations.map(citation => <li key={citation.id}>
