@@ -1,3 +1,4 @@
+import logging
 from contextlib import aclosing
 from collections.abc import AsyncGenerator
 
@@ -6,6 +7,7 @@ from google.adk.agents.context import Context
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.agents.llm_agent import Agent
 from google.adk.events import Event
+from google.adk.events.event_actions import EventActions
 from google.genai import types
 
 from .callbacks.security_callbacks import (
@@ -14,12 +16,23 @@ from .callbacks.security_callbacks import (
     security_before_model_callback,
     security_before_tool_callback,
 )
-from .settings import MODEL_FAST, get_generate_config
+from .settings import (
+    CloudModelsUnavailable,
+    LOCAL_FALLBACK_MODEL,
+    MODEL_FAST,
+    begin_model_usage,
+    end_model_usage,
+    get_generate_config,
+    is_local_model_unavailable,
+    is_retryable_model_error,
+    source_metadata,
+)
 from .subagents.customer_agent import customer_agent
 from .subagents.professor_agent import professor_agent
 from .subagents.security_agent import security_agent
 from .subagents.supervisor_agent import supervisor_agent
 
+logger = logging.getLogger(__name__)
 
 def _before_coordinator(context: Context) -> types.Content | None:
     record_office_trace(context.state, "reception", "STARTED", "coordinator_initialized")
@@ -50,9 +63,9 @@ ala1_flow = Ala1FlowAgent(
     ],
 )
 
-root_agent = Agent(
+cloud_root_agent = Agent(
     model=MODEL_FAST,
-    name="root_agent",
+    name="cloud_coordinator",
     description="Coordinator Agent da Recepcao; encaminha atendimentos para o fluxo supervisionado da Ala 1.",
     generate_content_config=get_generate_config(MODEL_FAST),
     before_agent_callback=_before_coordinator,
@@ -67,4 +80,88 @@ Mantenha o professor como responsavel pela decisao pedagogica. Nao invente
 fontes, citacoes, lacunas ou resultados.
 """,
     sub_agents=[ala1_flow],
+)
+
+local_fallback_agent = Agent(
+    model=LOCAL_FALLBACK_MODEL,
+    name="local_fallback_agent",
+    description="Resposta local de contingencia baseada somente nos trechos previamente recuperados.",
+    before_model_callback=security_before_model_callback,
+    after_model_callback=security_after_model_callback,
+    instruction="""
+Voce e o agente local de contingencia do Projeto Cortex. Responda a solicitacao
+usando somente os trechos autorizados abaixo; nao chame ferramentas, nao invente
+citacoes e informe claramente quando o acervo nao trouxer evidencia suficiente.
+
+Trechos autorizados:
+{cortex_rag_context?}
+
+Solicitacao:
+{cortex_query?}
+""",
+)
+
+
+class CascadingRootAgent(BaseAgent):
+    async def _run_async_impl(
+        self,
+        ctx: InvocationContext,
+    ) -> AsyncGenerator[Event, None]:
+        usage, token = begin_model_usage()
+        try:
+            has_cloud_answer = False
+            try:
+                async with aclosing(cloud_root_agent.run_async(ctx)) as events:
+                    async for event in events:
+                        if event.error_code:
+                            if is_retryable_model_error(event.error_code):
+                                raise CloudModelsUnavailable(event.error_message or event.error_code)
+                            raise RuntimeError(event.error_message or event.error_code)
+                        if event.turn_complete and event.content and event.content.parts:
+                            has_cloud_answer = has_cloud_answer or any(part.text for part in event.content.parts)
+                        yield event
+                if not has_cloud_answer:
+                    raise CloudModelsUnavailable("Os modelos Gemini nao produziram resposta textual.")
+            except CloudModelsUnavailable:
+                usage.use_ollama()
+                try:
+                    has_local_answer = False
+                    async with aclosing(local_fallback_agent.run_async(ctx)) as events:
+                        async for event in events:
+                            if event.error_code:
+                                if is_local_model_unavailable(event.error_code):
+                                    raise CloudModelsUnavailable(event.error_message or event.error_code)
+                                raise RuntimeError(event.error_message or event.error_code)
+                            if event.turn_complete and event.content and event.content.parts:
+                                has_local_answer = has_local_answer or any(part.text for part in event.content.parts)
+                            yield event
+                    if not has_local_answer:
+                        raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
+                except Exception as error:
+                    if not is_local_model_unavailable(error):
+                        raise
+                    logger.exception("A contingencia Ollama esta indisponivel; o NestJS executara o nivel deterministico.")
+                    yield Event(
+                        invocation_id=ctx.invocation_id,
+                        author=self.name,
+                        error_code="503",
+                        error_message="A contingencia local Ollama esta indisponivel.",
+                    )
+                    return
+
+            metadata = source_metadata(usage)
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                actions=EventActions(state_delta=metadata),
+                custom_metadata=metadata,
+            )
+        finally:
+            end_model_usage(token)
+
+
+root_agent = CascadingRootAgent(
+    name="root_agent",
+    description="Executa a cascata Gemini, Gemini Lite e contingencia local de agente unico.",
+    sub_agents=[cloud_root_agent, local_fallback_agent],
 )
