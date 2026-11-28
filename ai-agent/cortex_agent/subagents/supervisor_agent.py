@@ -6,7 +6,7 @@ from google.adk.agents.context import Context
 from google.adk.agents.llm_agent import Agent
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ..callbacks.security_callbacks import (
     contains_pii,
@@ -34,8 +34,6 @@ _NO_EVIDENCE_PATTERN = re.compile(
 
 
 class SupervisorReview(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
     verdict: Literal["APPROVED", "REVISION_REQUIRED"]
     reason: str
 

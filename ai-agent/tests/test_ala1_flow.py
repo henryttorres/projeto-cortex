@@ -13,7 +13,13 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
-from cortex_agent.agent import Ala1FlowAgent, ala1_flow, root_agent
+from cortex_agent.agent import (
+    Ala1FlowAgent,
+    ala1_flow,
+    cloud_root_agent,
+    local_fallback_agent,
+    root_agent,
+)
 from cortex_agent.callbacks.security_callbacks import (
     security_after_model_callback,
     security_before_model_callback,
@@ -101,7 +107,10 @@ class ScriptedSupervisorAgent(BaseAgent):
 
 class Ala1FlowTests(IsolatedAsyncioTestCase):
     def test_coordinator_uses_hybrid_models_and_ordered_ala1_flow(self) -> None:
-        self.assertIs(root_agent.model, MODEL_FAST)
+        self.assertEqual(
+            [agent.name for agent in root_agent.sub_agents],
+            [cloud_root_agent.name, local_fallback_agent.name],
+        )
         self.assertEqual(
             [agent.name for agent in ala1_flow.sub_agents],
             ["security_agent", "customer_agent", "professor_agent", "supervisor_agent"],
@@ -162,7 +171,7 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         )
 
         with patch.object(
-            type(root_agent.model),
+            type(MODEL_FAST),
             "generate_content_async",
             new_callable=AsyncMock,
         ) as generate_content:

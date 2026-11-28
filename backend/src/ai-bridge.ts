@@ -1,4 +1,4 @@
-import { BadGatewayException, Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, Param, ParseUUIDPipe, Post, Query, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { BadGatewayException, Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, Logger, Param, ParseUUIDPipe, Post, Query, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
@@ -110,6 +110,8 @@ export class AiInternalGuard implements CanActivate {
 @Controller('ai')
 @UseGuards(SessionGuard)
 export class AiBridgeController {
+  private readonly logger = new Logger(AiBridgeController.name);
+
   constructor(private readonly db: PrismaService, private readonly access: AccessService) {}
 
   private async requestAdk(url: string, init: RequestInit) {
@@ -272,6 +274,7 @@ export class AiBridgeController {
     }
 
     if (failure instanceof AdkUnavailableError && !cleanupFailed) {
+      this.logger.warn(`ADK indisponivel (${failure.message}); usando consulta deterministica do acervo.`);
       answer = chunks.length
         ? [
           'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',

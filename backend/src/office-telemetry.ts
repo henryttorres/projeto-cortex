@@ -135,7 +135,16 @@ async function* readAdkEvents(response: Response): AsyncGenerator<Record<string,
   let buffer = '';
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        if (error instanceof Error) {
+          throw new AdkUnavailableError('O fluxo de eventos do ADK foi interrompido ou excedeu o tempo limite.');
+        }
+        throw error;
+      }
+      const { done, value } = chunk;
       buffer += decoder.decode(value, { stream: !done });
       let separator = /\r?\n\r?\n/.exec(buffer);
       while (separator) {
@@ -568,7 +577,7 @@ export class OfficeTelemetryController {
         isAiGenerated: false,
       };
       deterministicFallback = true;
-      this.logger.warn('Modelos indisponiveis; retornando somente trechos deterministas autorizados do acervo.');
+      this.logger.warn(`ADK indisponivel (${failure.message}); retornando somente trechos deterministas autorizados do acervo.`);
       this.telemetry.publish(dto.classId, {
         type: 'chat.deterministic',
         runId,

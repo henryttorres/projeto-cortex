@@ -1,4 +1,5 @@
 import contextvars
+import logging
 import os
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
@@ -14,13 +15,14 @@ from google.genai import types
 from pydantic import PrivateAttr
 
 os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "0")
+logger = logging.getLogger(__name__)
 
 CORTEX_MODEL_PROVIDER = os.getenv("CORTEX_MODEL_PROVIDER", "hybrid").strip().lower()
 if CORTEX_MODEL_PROVIDER != "hybrid":
     raise ValueError("CORTEX_MODEL_PROVIDER deve ser 'hybrid'.")
 
-GEMINI_PRIMARY_MODEL = os.getenv("GEMINI_PRIMARY_MODEL", "gemini-2.5-flash").strip()
-GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash-lite").strip()
+GEMINI_PRIMARY_MODEL = os.getenv("GEMINI_PRIMARY_MODEL", "gemini-flash-latest").strip()
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-lite-latest").strip()
 OLLAMA_API_BASE = os.getenv("OLLAMA_API_BASE", "http://localhost:11434").rstrip("/")
 OLLAMA_FALLBACK_MODEL = os.getenv(
     "OLLAMA_FALLBACK_MODEL",
@@ -68,14 +70,19 @@ def is_retryable_model_error(
     error: BaseException | str | int | None,
     extra_codes: set[int] | None = None,
 ) -> bool:
-    retryable_codes = {404, 429, 503} | (extra_codes or set())
+    retryable_codes = {404, 429, 500, 502, 503, 504} | (extra_codes or set())
     retryable_names = {
         "404",
         "429",
+        "500",
+        "502",
         "503",
+        "504",
         "NOT_FOUND",
         "MODEL_NOT_FOUND",
         "RESOURCE_EXHAUSTED",
+        "INTERNAL",
+        "DEADLINE_EXCEEDED",
         "UNAVAILABLE",
         "SERVICE_UNAVAILABLE",
     }
@@ -131,8 +138,9 @@ class CascadingGemini(BaseLlm):
         request: LlmRequest,
         stream: bool,
     ) -> list[LlmResponse]:
+        scoped_request = request.model_copy(update={"model": model.model})
         responses: list[LlmResponse] = []
-        async for response in model.generate_content_async(request, stream=stream):
+        async for response in model.generate_content_async(scoped_request, stream=stream):
             if response.error_code:
                 if is_retryable_model_error(response.error_code):
                     raise CloudModelsUnavailable(response.error_message or response.error_code)
@@ -151,11 +159,25 @@ class CascadingGemini(BaseLlm):
         except Exception as primary_error:
             if not is_retryable_model_error(primary_error):
                 raise
+            logger.warning(
+                "Modelo primario %s indisponivel (%s code=%s msg=%s); alternando para %s.",
+                GEMINI_PRIMARY_MODEL,
+                type(primary_error).__name__,
+                getattr(primary_error, "code", getattr(primary_error, "status_code", None)),
+                str(primary_error)[:220],
+                GEMINI_FALLBACK_MODEL,
+            )
             try:
                 responses = await self._collect(fallback_model, llm_request, stream)
             except Exception as fallback_error:
                 if not is_retryable_model_error(fallback_error):
                     raise
+                logger.warning(
+                    "Modelo backup %s indisponivel (%s code=%s); acionando contingencia local.",
+                    GEMINI_FALLBACK_MODEL,
+                    type(fallback_error).__name__,
+                    getattr(fallback_error, "code", getattr(fallback_error, "status_code", None)),
+                )
                 raise CloudModelsUnavailable(
                     f"{GEMINI_PRIMARY_MODEL} e {GEMINI_FALLBACK_MODEL} estao indisponiveis."
                 ) from fallback_error
