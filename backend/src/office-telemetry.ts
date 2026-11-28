@@ -61,7 +61,21 @@ interface OfficeEvent {
   timestamp: string;
 }
 
+type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
+interface AiSourceMetadata {
+  sourceMode: AiSourceMode;
+  modelUsed: string;
+  isAiGenerated: boolean;
+}
+
 class AdkUnavailableError extends Error {}
+
+const AI_SOURCE_MODES = new Set<AiSourceMode>([
+  'gemini',
+  'gemini_lite',
+  'ollama_local',
+  'deterministic_no_ai',
+]);
 
 export class RunSeedDto {
   @IsUUID('4') classId!: string;
@@ -172,6 +186,35 @@ function adkEventText(event: Record<string, unknown>): string {
 
 function adkTurnComplete(event: Record<string, unknown>): boolean {
   return event.turnComplete === true || event.turn_complete === true;
+}
+
+function aiSourceFromAdkEvent(event: Record<string, unknown>): AiSourceMetadata | null {
+  const actions = isRecord(event.actions) ? event.actions : {};
+  const stateDelta = isRecord(actions.stateDelta)
+    ? actions.stateDelta
+    : isRecord(actions.state_delta)
+      ? actions.state_delta
+      : {};
+  const metadata = isRecord(event.customMetadata)
+    ? event.customMetadata
+    : isRecord(event.custom_metadata)
+      ? event.custom_metadata
+      : stateDelta;
+  if (
+    typeof metadata.sourceMode !== 'string'
+    || !AI_SOURCE_MODES.has(metadata.sourceMode as AiSourceMode)
+    || typeof metadata.modelUsed !== 'string'
+    || typeof metadata.isAiGenerated !== 'boolean'
+  ) return null;
+  return {
+    sourceMode: metadata.sourceMode as AiSourceMode,
+    modelUsed: metadata.modelUsed,
+    isAiGenerated: metadata.isAiGenerated,
+  };
+}
+
+function isRetryableAdkErrorCode(code: string): boolean {
+  return ['429', '503', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'SERVICE_UNAVAILABLE'].includes(code.toUpperCase());
 }
 
 function parseSeedReport(value: unknown, seedId: SeedId): SeedEvaluationReport {
@@ -386,6 +429,15 @@ export class OfficeTelemetryController {
       select: { id: true },
     });
     if (!subject) throw new ForbiddenException('A disciplina nao pertence a turma selecionada.');
+    const chunks = await searchRagChunks(this.db, {
+      classId: dto.classId,
+      subjectId: dto.subjectId,
+      query: dto.message,
+      limit: 3,
+    });
+    const ragContext = chunks.length
+      ? chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
 
     const runId = randomUUID();
     const sessionId = randomUUID();
@@ -429,6 +481,7 @@ export class OfficeTelemetryController {
     let sessionCreated = false;
     let failure: unknown;
     let answer = '';
+    let provenance: AiSourceMetadata | null = null;
     try {
       const createResponse = await requestAdk(sessionUrl, {
         method: 'POST',
@@ -440,6 +493,7 @@ export class OfficeTelemetryController {
             cortex_class_id: dto.classId,
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
+            cortex_rag_context: ragContext,
           },
         }),
       });
@@ -458,6 +512,13 @@ export class OfficeTelemetryController {
       });
       const publishedTrace = new Set<string>();
       for await (const event of readAdkEvents(runResponse)) {
+        const errorCode = event.errorCode ?? event.error_code;
+        if (typeof errorCode === 'string') {
+          if (isRetryableAdkErrorCode(errorCode)) {
+            throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
+          }
+          throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
+        }
         for (const trace of officeTraceFromAdkEvent(event)) {
           const key = JSON.stringify(trace);
           if (publishedTrace.has(key)) continue;
@@ -468,10 +529,12 @@ export class OfficeTelemetryController {
             ...trace,
           });
         }
+        provenance = aiSourceFromAdkEvent(event) || provenance;
         const text = adkEventText(event);
         if (adkTurnComplete(event) && text) answer = text;
       }
       if (!answer) throw new AdkUnavailableError('O servico ADK nao retornou uma resposta textual.');
+      if (!provenance) throw new BadGatewayException('O servico ADK nao informou a origem do modelo.');
     } catch (error) {
       failure = error;
     }
@@ -491,37 +554,32 @@ export class OfficeTelemetryController {
       }
     }
 
-    let simulated = false;
+    let deterministicFallback = false;
     if (failure instanceof AdkUnavailableError && !answer && !cleanupFailed) {
-      try {
-        const chunks = await searchRagChunks(this.db, {
-          classId: dto.classId,
-          subjectId: dto.subjectId,
-          query: dto.message,
-          limit: 3,
-        });
-        answer = chunks.length
-          ? [
-            'SIMULACAO LOCAL — o ADK nao produziu resposta. Os trechos abaixo foram recuperados do acervo para revisao humana; nao sao uma explicacao gerada por IA.',
-            ...chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
-          ].join('\n\n')
-          : 'SIMULACAO LOCAL — o ADK nao produziu resposta e nenhum trecho relacionado foi encontrado no acervo desta disciplina. Tente novamente quando o ADK estiver disponivel.';
-        simulated = true;
-        this.logger.warn('ADK indisponivel; resposta local de demonstracao baseada no acervo.');
-        this.telemetry.publish(dto.classId, {
-          type: 'chat.simulated',
-          runId,
-          room: 'reception',
-          status: 'SIMULATED',
-          details: 'ADK indisponivel; resposta local baseada no acervo para revisao humana.',
-          timestamp: timestamp(),
-        });
-      } catch (error) {
-        failure = error;
-      }
+      answer = chunks.length
+        ? [
+          'Consulta deterministica do acervo — modelos indisponiveis; sem geracao por IA.',
+          ...chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
+        ].join('\n\n')
+        : 'Sem IA: nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
+      provenance = {
+        sourceMode: 'deterministic_no_ai',
+        modelUsed: 'none',
+        isAiGenerated: false,
+      };
+      deterministicFallback = true;
+      this.logger.warn('Modelos indisponiveis; retornando somente trechos deterministas autorizados do acervo.');
+      this.telemetry.publish(dto.classId, {
+        type: 'chat.deterministic',
+        runId,
+        room: 'reception',
+        status: 'NO_AI',
+        details: 'Consulta deterministica do acervo; nenhum modelo gerou esta resposta.',
+        timestamp: timestamp(),
+      });
     }
 
-    if (failure !== undefined && !simulated) {
+    if (failure !== undefined && !deterministicFallback) {
       this.telemetry.publish(dto.classId, {
         type: 'chat.failed',
         runId,
@@ -533,17 +591,17 @@ export class OfficeTelemetryController {
       throw failure;
     }
 
-    if (simulated) return { answer, runId, mode: 'simulation' };
+    if (deterministicFallback) return { answer, runId, ...provenance };
 
     this.telemetry.publish(dto.classId, {
       type: 'chat.completed',
       runId,
       room: 'supervisor',
       status: 'COMPLETED',
-      details: 'Resposta revisada pelo fluxo do escritorio.',
+      details: `Resposta gerada pelo fluxo do escritorio: ${provenance?.modelUsed || 'modelo nao identificado'}.`,
       timestamp: timestamp(),
     });
-    return { answer, runId, mode: 'live' };
+    return { answer, runId, ...provenance };
   }
 
   @Get('state')

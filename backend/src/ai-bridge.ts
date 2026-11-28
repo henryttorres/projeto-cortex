@@ -28,6 +28,70 @@ export class AiInternalStudentContextDto {
   @IsUUID('4') subjectId!: string;
 }
 
+type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
+interface AiSourceMetadata {
+  sourceMode: AiSourceMode;
+  modelUsed: string;
+  isAiGenerated: boolean;
+}
+
+class AdkUnavailableError extends Error {}
+
+const AI_SOURCE_MODES = new Set<AiSourceMode>([
+  'gemini',
+  'gemini_lite',
+  'ollama_local',
+  'deterministic_no_ai',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function aiSourceFromAdkEvent(value: unknown): AiSourceMetadata | null {
+  if (!isRecord(value)) return null;
+  const actions = isRecord(value.actions) ? value.actions : {};
+  const stateDelta = isRecord(actions.stateDelta)
+    ? actions.stateDelta
+    : isRecord(actions.state_delta)
+      ? actions.state_delta
+      : {};
+  const metadata = isRecord(value.customMetadata)
+    ? value.customMetadata
+    : isRecord(value.custom_metadata)
+      ? value.custom_metadata
+      : stateDelta;
+  if (
+    typeof metadata.sourceMode !== 'string'
+    || !AI_SOURCE_MODES.has(metadata.sourceMode as AiSourceMode)
+    || typeof metadata.modelUsed !== 'string'
+    || typeof metadata.isAiGenerated !== 'boolean'
+  ) return null;
+  return {
+    sourceMode: metadata.sourceMode as AiSourceMode,
+    modelUsed: metadata.modelUsed,
+    isAiGenerated: metadata.isAiGenerated,
+  };
+}
+
+function isRetryableAdkErrorCode(code: string): boolean {
+  return ['429', '503', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'SERVICE_UNAVAILABLE'].includes(code.toUpperCase());
+}
+
+function adkEventText(event: Record<string, unknown>): string {
+  if (!isRecord(event.content) || !Array.isArray(event.content.parts)) return '';
+  return event.content.parts
+    .filter(isRecord)
+    .map(part => part.text)
+    .filter((text): text is string => typeof text === 'string')
+    .join('\n')
+    .trim();
+}
+
+function adkTurnComplete(event: Record<string, unknown>): boolean {
+  return event.turnComplete === true || event.turn_complete === true;
+}
+
 @Injectable()
 export class AiInternalGuard implements CanActivate {
   canActivate(context: ExecutionContext) {
@@ -52,10 +116,20 @@ export class AiBridgeController {
     let response: Response;
     try {
       response = await fetch(url, { ...init, signal: AbortSignal.timeout(60000) });
-    } catch {
-      throw new BadGatewayException('O serviço de IA está indisponível. Tente novamente mais tarde.');
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new AdkUnavailableError('O serviço de IA está indisponível ou excedeu o tempo limite.');
+      }
+      throw error;
     }
-    if (!response.ok) throw new BadGatewayException('O serviço de IA não conseguiu processar a solicitação.');
+    if (!response.ok) {
+      const status = response.status;
+      await response.body?.cancel();
+      if (status === 429 || status >= 500) {
+        throw new AdkUnavailableError(`O serviço ADK respondeu com HTTP ${status}.`);
+      }
+      throw new BadGatewayException('O serviço de IA não conseguiu processar a solicitação.');
+    }
     return response;
   }
 
@@ -128,22 +202,29 @@ export class AiBridgeController {
     const sessionUrl = `${baseUrl}/apps/cortex_agent/users/${encodedUserId}/sessions`;
     const sessionItemUrl = `${sessionUrl}/${encodeURIComponent(sessionId)}`;
     const headers = { 'Content-Type': 'application/json' };
-    await this.requestAdk(sessionUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        sessionId,
-        state: {
-          cortex_user_id: userId,
-          cortex_class_id: dto.classId,
-          cortex_subject_id: dto.subjectId,
-          cortex_query: dto.message,
-          ...(dto.studentId ? { cortex_student_id: dto.studentId } : {}),
-        },
-      }),
-    });
-
+    let sessionCreated = false;
+    let failure: unknown;
+    let answer = '';
+    let provenance: AiSourceMetadata | null = null;
     try {
+      const createResponse = await this.requestAdk(sessionUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionId,
+          state: {
+            cortex_user_id: userId,
+            cortex_class_id: dto.classId,
+            cortex_subject_id: dto.subjectId,
+            cortex_query: dto.message,
+            cortex_rag_context: retrievedContext,
+            ...(dto.studentId ? { cortex_student_id: dto.studentId } : {}),
+          },
+        }),
+      });
+      sessionCreated = true;
+      await createResponse.body?.cancel();
+
       const runResponse = await this.requestAdk(`${baseUrl}/run`, {
         method: 'POST',
         headers,
@@ -154,22 +235,58 @@ export class AiBridgeController {
           newMessage: { role: 'user', parts: [{ text: message }] },
         }),
       });
-      let events: Array<{ turnComplete?: boolean; content?: { parts?: Array<{ text?: string }> } }>;
+      let events: unknown;
       try {
-        events = await runResponse.json() as typeof events;
+        events = await runResponse.json() as unknown;
       } catch {
         throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
       }
       if (!Array.isArray(events)) throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
-      const answer = [...events].reverse()
-        .find(event => event.turnComplete && event.content?.parts?.some(part => typeof part.text === 'string'))
-        ?.content?.parts?.map(part => part.text).filter((text): text is string => !!text).join('\n').trim();
-      if (!answer) throw new BadGatewayException('O serviço de IA não retornou uma resposta textual.');
-      return { answer, citations: citationList };
-    } finally {
-      const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
-      await deleteResponse.body?.cancel();
+      const records = events.filter(isRecord);
+      for (const event of records) {
+        const errorCode = event.errorCode ?? event.error_code;
+        if (typeof errorCode === 'string') {
+          if (isRetryableAdkErrorCode(errorCode)) {
+            throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
+          }
+          throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
+        }
+        provenance = aiSourceFromAdkEvent(event) || provenance;
+        if (adkTurnComplete(event)) answer = adkEventText(event) || answer;
+      }
+      if (!answer) throw new AdkUnavailableError('O serviço de IA não retornou uma resposta textual.');
+      if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
+    } catch (error) {
+      failure = error;
     }
+
+    let cleanupFailed = false;
+    if (sessionCreated) {
+      try {
+        const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
+        await deleteResponse.body?.cancel();
+      } catch (error) {
+        cleanupFailed = true;
+        if (failure === undefined) failure = error;
+      }
+    }
+
+    if (failure instanceof AdkUnavailableError && !cleanupFailed) {
+      answer = chunks.length
+        ? [
+          'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
+          ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
+        ].join('\n\n')
+        : 'Sem IA: nenhum trecho relevante foi encontrado no acervo desta disciplina.';
+      provenance = {
+        sourceMode: 'deterministic_no_ai',
+        modelUsed: 'none',
+        isAiGenerated: false,
+      };
+    }
+    if (failure !== undefined && provenance?.sourceMode !== 'deterministic_no_ai') throw failure;
+    if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
+    return { answer, citations: citationList, ...provenance };
   }
 }
 
