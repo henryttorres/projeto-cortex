@@ -46,3 +46,5 @@ Thumbs.db
 .local-tools/
 .local-data/
 .worktrees/
+.adk/
+referencias/
