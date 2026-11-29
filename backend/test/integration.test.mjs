@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { firstValueFrom, take } from 'rxjs';
 import { OfficeTelemetryService } from '../dist/office-telemetry.js';
+import { checkNotebookLmAvailability, clearNotebookLmProbeCache } from '../dist/subjects.js';
 
 const db = new PrismaClient();
 const origin = process.env.WEB_ORIGIN;
@@ -334,6 +335,11 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.equal(notebookSpace.body.notebookLmUrl, 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774');
     assert.equal(notebookSpace.body.isOfficialDefault, true);
     assert.equal(notebookSpace.body.ragChunkCount, 1);
+    assert.equal(notebookSpace.body.documentCount, 1);
+    assert.ok(Array.isArray(notebookSpace.body.recentSources));
+    assert.equal(notebookSpace.body.recentSources.length, 1);
+    assert.ok(notebookSpace.body.availability && typeof notebookSpace.body.availability.state === 'string');
+    assert.ok(notebookSpace.body.availability.latencyMs < 1000);
     assert.equal(notebookSpace.body.syncHook.ready, true);
 
     const response = await marina.post('/api/ai/office/chat')
@@ -353,6 +359,8 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.equal(response.body.sourceMode, 'gemini');
     assert.equal(response.body.modelUsed, 'gemini-flash-latest');
     assert.equal(response.body.isAiGenerated, true);
+    assert.equal(typeof response.body.latencyMs, 'number');
+    assert.ok(typeof response.body.notebookLmStatus === 'string');
     assert.ok(deletedSession);
     assert.equal(createdSession.state.cortex_user_id, (await marina.get('/api/auth/me').expect(200)).body.user.id);
     assert.equal(createdSession.state.cortex_class_id, classA.id);
@@ -465,6 +473,9 @@ test('multimodal 20MB upload handles large text (>64KB), rejects invalid files, 
       .expect(201);
     assert.ok(largeRes.body.totalChunks > 5);
     assert.equal(largeRes.body.ingestMode, 'deterministic');
+    assert.equal(largeRes.body.title, 'Apostila extensa');
+    assert.ok(typeof largeRes.body.summary === 'string' && largeRes.body.summary.length > 10);
+    assert.ok(typeof largeRes.body.suggestedQuestion === 'string' && largeRes.body.suggestedQuestion.includes('Apostila extensa'));
 
     await marina.post(`/api/classes/${classA.id}/rag-chunks/upload`)
       .set('Origin', origin)
@@ -490,15 +501,50 @@ test('multimodal 20MB upload handles large text (>64KB), rejects invalid files, 
     assert.equal(imgRes.body.ingestMode, 'multimodal_ai');
     assert.equal(imgRes.body.sourceMode, 'gemini_lite');
     assert.equal(imgRes.body.modelUsed, 'gemini-2.5-flash-lite');
+    assert.ok(typeof imgRes.body.summary === 'string' && imgRes.body.summary.length > 10);
+    assert.ok(typeof imgRes.body.suggestedQuestion === 'string' && imgRes.body.suggestedQuestion.length > 10);
     assert.equal(createdIngestSession.state.cortex_mode, 'ingest');
     assert.equal(createdIngestSession.state.ingest_file_name, 'diagrama.png');
     assert.ok(received.some(ev => ev.type === 'ingest.started' && ev.data.room === 'ingest'));
-    assert.ok(received.some(ev => ev.type === 'ingest.completed' && ev.data.room === 'ingest'));
+    assert.ok(received.some(ev => ev.type === 'ingest.completed' && ev.data.room === 'ingest' && ev.data.ingestMeta?.totalChunks === 1));
   } finally {
     subscription.unsubscribe();
     if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
     else process.env.CORTEX_ADK_URL = previousAdkUrl;
     await new Promise((resolve, reject) => fakeAdk.close(error => error ? reject(error) : resolve()));
     await db.subject.delete({ where: { id: subject.id } });
+  }
+});
+
+test('checkNotebookLmAvailability caches probe result under 1s', async () => {
+  let probeHits = 0;
+  const probeServer = createServer((req, res) => {
+    probeHits += 1;
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('ok');
+  });
+  await new Promise((resolve, reject) => {
+    probeServer.once('error', reject);
+    probeServer.listen(0, '127.0.0.1', resolve);
+  });
+  const addr = probeServer.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const prevSkip = process.env.CORTEX_SKIP_NOTEBOOKLM_PROBE;
+  delete process.env.CORTEX_SKIP_NOTEBOOKLM_PROBE;
+  clearNotebookLmProbeCache();
+  try {
+    const url = `http://127.0.0.1:${addr.port}/notebook`;
+    const first = await checkNotebookLmAvailability(url);
+    assert.equal(first.state, 'online');
+    assert.equal(first.reachable, true);
+    assert.equal(first.cached, false);
+    assert.ok(first.latencyMs < 1000);
+    const second = await checkNotebookLmAvailability(url);
+    assert.equal(second.cached, true);
+    assert.equal(probeHits, 1);
+  } finally {
+    clearNotebookLmProbeCache();
+    if (prevSkip !== undefined) process.env.CORTEX_SKIP_NOTEBOOKLM_PROBE = prevSkip;
+    await new Promise((resolve, reject) => probeServer.close(err => err ? reject(err) : resolve()));
   }
 });

@@ -10,6 +10,92 @@ export const OFFICIAL_NOTEBOOKLM_URL =
   process.env.CORTEX_DEFAULT_NOTEBOOKLM_URL
   || 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774';
 
+export type NotebookLmAvailabilityState = 'online' | 'auth_required' | 'unreachable' | 'unverified';
+
+export interface NotebookLmAvailability {
+  state: NotebookLmAvailabilityState;
+  reachable: boolean;
+  statusCode: number | null;
+  checkedAt: string;
+  latencyMs: number;
+  cached: boolean;
+}
+
+const NOTEBOOKLM_CACHE_TTL_MS = 5 * 60 * 1000;
+const NOTEBOOKLM_PROBE_TIMEOUT_MS = 850;
+const notebookLmProbeCache = new Map<string, { value: NotebookLmAvailability; expiresAt: number }>();
+
+export function clearNotebookLmProbeCache() {
+  notebookLmProbeCache.clear();
+}
+
+export async function checkNotebookLmAvailability(url: string): Promise<NotebookLmAvailability> {
+  const checkedAt = new Date().toISOString();
+  if (process.env.CORTEX_SKIP_NOTEBOOKLM_PROBE === '1') {
+    return {
+      state: 'unverified',
+      reachable: true,
+      statusCode: null,
+      checkedAt,
+      latencyMs: 0,
+      cached: false,
+    };
+  }
+
+  const now = Date.now();
+  const cached = notebookLmProbeCache.get(url);
+  if (cached && cached.expiresAt > now) {
+    return { ...cached.value, cached: true };
+  }
+
+  const startedAt = Date.now();
+  let statusCode: number | null = null;
+  let state: NotebookLmAvailabilityState = 'unreachable';
+  let reachable = false;
+
+  try {
+    let response = await fetch(url, {
+      method: 'HEAD',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(NOTEBOOKLM_PROBE_TIMEOUT_MS),
+    });
+    if (response.status === 405) {
+      await response.body?.cancel();
+      response = await fetch(url, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(NOTEBOOKLM_PROBE_TIMEOUT_MS),
+      });
+    }
+    statusCode = response.status;
+    await response.body?.cancel();
+    if (statusCode >= 200 && statusCode < 300) {
+      state = 'online';
+      reachable = true;
+    } else if ((statusCode >= 300 && statusCode < 400) || statusCode === 401 || statusCode === 403) {
+      state = 'auth_required';
+      reachable = true;
+    } else {
+      state = 'unreachable';
+      reachable = false;
+    }
+  } catch {
+    state = 'unreachable';
+    reachable = false;
+  }
+
+  const result: NotebookLmAvailability = {
+    state,
+    reachable,
+    statusCode,
+    checkedAt,
+    latencyMs: Math.min(900, Math.max(1, Date.now() - startedAt)),
+    cached: false,
+  };
+  notebookLmProbeCache.set(url, { value: result, expiresAt: Date.now() + NOTEBOOKLM_CACHE_TTL_MS });
+  return result;
+}
+
 export function resolveSubjectNotebookUrl(url?: string | null): string {
   const trimmed = url?.trim();
   return trimmed || OFFICIAL_NOTEBOOKLM_URL;
@@ -42,9 +128,14 @@ export class SubjectsController {
   @Get('classes/:classId/subjects')
   async list(@Param('classId', ParseUUIDPipe) classId: string, @Req() req: AuthRequest) {
     await this.access.requireClass(classId, req.principal);
-    const items = await this.db.subject.findMany({ where: { classId }, orderBy: { name: 'asc' } });
-    return items.map(item => ({
+    const items = await this.db.subject.findMany({
+      where: { classId },
+      orderBy: { name: 'asc' },
+      include: { _count: { select: { ragChunks: true } } },
+    });
+    return items.map(({ _count, ...item }) => ({
       ...item,
+      ragChunkCount: _count.ragChunks,
       customNotebookLmUrl: item.notebookLmUrl ?? null,
       institutionalNotebookLmUrl: OFFICIAL_NOTEBOOKLM_URL,
       notebookLmUrl: resolveSubjectNotebookUrl(item.notebookLmUrl),
@@ -63,10 +154,48 @@ export class SubjectsController {
       select: { id: true, name: true, notebookLmUrl: true },
     });
     if (!subject) throw new NotFoundException('Disciplina não encontrada nesta turma.');
-    const ragChunkCount = await this.db.ragDocumentChunk.count({
-      where: { classId, subjectId },
-    });
     const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
+    const [ragChunkCount, chunkRecords, availability] = await Promise.all([
+      this.db.ragDocumentChunk.count({ where: { classId, subjectId } }),
+      this.db.ragDocumentChunk.findMany({
+        where: { classId, subjectId },
+        orderBy: [{ createdAt: 'desc' }, { chunkIndex: 'asc' }],
+        take: 250,
+        select: { id: true, title: true, sourceName: true, chunkIndex: true, createdAt: true },
+      }),
+      checkNotebookLmAvailability(notebookLmUrl),
+    ]);
+
+    const sourceGroups = new Map<string, {
+      title: string;
+      sourceName: string;
+      chunkCount: number;
+      latestChunkId: string;
+      indexedAt: string;
+    }>();
+    for (const chunk of chunkRecords) {
+      const key = `${chunk.title}::${chunk.sourceName}`;
+      const existing = sourceGroups.get(key);
+      if (existing) {
+        existing.chunkCount += 1;
+      } else {
+        sourceGroups.set(key, {
+          title: chunk.title,
+          sourceName: chunk.sourceName,
+          chunkCount: 1,
+          latestChunkId: chunk.id,
+          indexedAt: chunk.createdAt.toISOString(),
+        });
+      }
+    }
+    const recentSources = Array.from(sourceGroups.values()).slice(0, 6);
+    const latestIndexedAt = chunkRecords[0]?.createdAt.toISOString() ?? null;
+    const status = availability.state === 'unreachable'
+      ? `Link indisponível · ${ragChunkCount} trecho(s) no acervo local`
+      : availability.state === 'unverified'
+        ? `Verificação offline · ${ragChunkCount} trecho(s) no acervo local`
+        : `Caderno disponível · ${ragChunkCount} trecho(s) indexado(s)`;
+
     return {
       subjectId: subject.id,
       subjectName: subject.name,
@@ -74,8 +203,12 @@ export class SubjectsController {
       customNotebookLmUrl: subject.notebookLmUrl ?? null,
       institutionalNotebookLmUrl: OFFICIAL_NOTEBOOKLM_URL,
       isOfficialDefault: !subject.notebookLmUrl || subject.notebookLmUrl === OFFICIAL_NOTEBOOKLM_URL,
-      status: 'Caderno Oficial Conectado · Curadoria & Estúdio',
+      status,
       ragChunkCount,
+      documentCount: sourceGroups.size,
+      latestIndexedAt,
+      recentSources,
+      availability,
       syncHook: {
         ready: true,
         targetEndpoint: `/api/classes/${classId}/rag-chunks`,

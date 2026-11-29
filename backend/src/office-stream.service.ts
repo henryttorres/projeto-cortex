@@ -1,14 +1,30 @@
 import { Injectable, MessageEvent } from '@nestjs/common';
 import { Observable, Subject, filter, map } from 'rxjs';
 
+export interface IngestEventMeta {
+  subjectId: string;
+  title: string;
+  sourceName: string;
+  totalChunks: number;
+  summary: string;
+  suggestedQuestion: string;
+  ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
+  sourceMode: 'deterministic_no_ai' | 'gemini' | 'gemini_lite' | 'ollama_local';
+  modelUsed: string;
+  isAiGenerated: boolean;
+  firstChunkId?: string;
+}
+
 export interface OfficeEvent {
   type: string;
   runId: string;
   seedId?: string;
+  subjectId?: string;
   room: string;
   status: string;
   details: string;
   timestamp: string;
+  ingestMeta?: IngestEventMeta;
 }
 
 @Injectable()

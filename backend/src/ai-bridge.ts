@@ -262,6 +262,7 @@ export class AiBridgeController {
 
   @Post('assist')
   async assist(@Body() dto: AiAssistDto, @Req() req: AuthRequest) {
+    const startedAt = Date.now();
     if (!req.principal.roles.some(role => role === 'teacher' || role === 'admin')) {
       throw new ForbiddenException('Este perfil não pode acessar o assistente docente.');
     }
@@ -354,6 +355,7 @@ export class AiBridgeController {
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
             cortex_rag_context: retrievedContext,
+            cortex_rag_seeded: chunks.length > 0,
             cortex_notebooklm_url: notebookLmUrl,
             verified_chunk_ids: verifiedChunkIds,
             verified_acervo_chunks: verifiedAcervoChunks,
@@ -434,7 +436,7 @@ export class AiBridgeController {
     }
     if (failure !== undefined && provenance?.sourceMode !== 'deterministic_no_ai') throw failure;
     if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
-    return { answer: sanitizeStreamCloseText(answer), citations: citationList, ...provenance };
+    return { answer: sanitizeStreamCloseText(answer), citations: citationList, latencyMs: Date.now() - startedAt, ...provenance };
   }
 
   @Post('ingest-transcribe')

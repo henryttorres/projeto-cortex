@@ -29,7 +29,7 @@ import { AccessService } from './access.service';
 import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
-import { resolveSubjectNotebookUrl } from './subjects';
+import { checkNotebookLmAvailability, resolveSubjectNotebookUrl } from './subjects';
 
 export { OfficeTelemetryService };
 
@@ -417,13 +417,14 @@ export class OfficeTelemetryController {
 
   @Post('chat')
   async chat(@Body() dto: OfficeChatDto, @Req() req: AuthRequest) {
+    const startedAt = Date.now();
     await this.authorizeTeacher(dto.classId, req);
     if (!process.env.CORTEX_INTERNAL_TOKEN) {
       throw new ServiceUnavailableException('Configure CORTEX_INTERNAL_TOKEN no NestJS e no agente ADK para habilitar o chat.');
     }
     const subject = await this.db.subject.findFirst({
       where: { id: dto.subjectId, classId: dto.classId },
-      select: { id: true, notebookLmUrl: true },
+      select: { id: true, name: true, notebookLmUrl: true },
     });
     if (!subject) throw new ForbiddenException('A disciplina nao pertence a turma selecionada.');
     const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
@@ -433,12 +434,21 @@ export class OfficeTelemetryController {
       .slice(-6)
       .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${item.text.slice(0, 320)}`)
       .join('\n');
-    const chunks = await searchRagChunks(this.db, {
-      classId: dto.classId,
-      subjectId: dto.subjectId,
-      query: dto.message,
-      limit: 3,
-    });
+    const [chunks, learningGaps, availability] = await Promise.all([
+      searchRagChunks(this.db, {
+        classId: dto.classId,
+        subjectId: dto.subjectId,
+        query: dto.message,
+        limit: 4,
+      }),
+      this.db.learningGap.findMany({
+        where: { classId: dto.classId, subjectId: dto.subjectId },
+        select: { kind: true, description: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 8,
+      }),
+      checkNotebookLmAvailability(notebookLmUrl),
+    ]);
     const ragContext = chunks.length
       ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
@@ -449,6 +459,10 @@ export class OfficeTelemetryController {
       sourceName: chunk.sourceName,
       chunkIndex: chunk.chunkIndex,
       content: chunk.content,
+    }));
+    const prefetchedGaps = learningGaps.map(gap => ({
+      kind: gap.kind,
+      description: gap.description.slice(0, 260),
     }));
 
     const runId = randomUUID();
@@ -504,10 +518,13 @@ export class OfficeTelemetryController {
             cortex_user_id: userId,
             cortex_class_id: dto.classId,
             cortex_subject_id: dto.subjectId,
+            cortex_subject_name: subject.name,
             cortex_query: dto.message,
             cortex_rag_context: ragContext,
-            cortex_rag_seeded: true,
+            cortex_rag_seeded: chunks.length > 0,
+            cortex_learning_gaps: prefetchedGaps,
             cortex_notebooklm_url: notebookLmUrl,
+            cortex_notebooklm_status: `${availability.state}:${availability.reachable ? 'reachable' : 'unreachable'}`,
             cortex_history_summary: historySummary,
             turn_count: turnCount,
             greeting_already_sent: turnCount > 0,
@@ -620,17 +637,18 @@ export class OfficeTelemetryController {
       throw failure;
     }
 
-    if (deterministicFallback) return { answer, runId, ...provenance };
+    const latencyMs = Date.now() - startedAt;
+    if (deterministicFallback) return { answer, runId, latencyMs, notebookLmStatus: availability.state, ...provenance };
 
     this.telemetry.publish(dto.classId, {
       type: 'chat.completed',
       runId,
       room: 'supervisor',
       status: 'COMPLETED',
-      details: `Resposta gerada pelo fluxo do escritorio: ${provenance?.modelUsed || 'modelo nao identificado'}.`,
+      details: `Resposta gerada pelo fluxo do escritorio: ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`,
       timestamp: timestamp(),
     });
-    return { answer, runId, ...provenance };
+    return { answer, runId, latencyMs, notebookLmStatus: availability.state, ...provenance };
   }
 
   @Get('state')
