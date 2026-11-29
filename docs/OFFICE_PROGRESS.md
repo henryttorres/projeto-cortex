@@ -15,6 +15,7 @@
 | 8 | Concluida | Chat exercitado com a disciplina de teste; falha do ADK identificada e fallback local validado. |
 | 9 (Ondas 1–4) | Concluida | Arsenal de skills (`cortex-agent-engineering`, `cortex-pixel-office`), destravamento `professor_agent -> supervisor_agent`, palco 2D pixelado e redesign 68%/32% validados nos Portoes 1–4. |
 | 10 (Fechamento Ondas 1–4) | Concluida | Tutoria progressiva 1 etapa/turno, filtro de stopwords no RAG, seed de `História`, NotebookLM dual, Recepção Guiada, proteção contra truncamento, upload híbrido até `20 MB` e 8º agente **Receptor Data** (`ingest_agent`) validados em testes e execução ao vivo na branch `dev`. |
+| 11 (Maquete Isométrica 2.5D) | Concluida | Refatoração de `OfficePixelCanvas.tsx` e ajuste em `CortexOffice.tsx` para motor isométrico 2:1 estilo Habbo Hotel com Átrio Central, emblema do Cérebro Cortéx, letreiro `Instituto Córtex de Aprendizagem`, 6 zonas + Lounge, 8 agentes em Z-sorting e validação visual completa na branch `dev`. |
 
 ## Etapa 0 — evidencias
 
@@ -407,3 +408,20 @@ Nenhum `git push` foi executado.
   - **Upload híbrido `>64 KB` (`99.641` bytes `.txt`):** HTTP `201`, `111` trechos indexados com `ingestMode="deterministic"` (`isAiGenerated=false`) e eventos SSE `ingest.started` -> `ingest.completed`.
   - **Upload multimodal PNG (`test_diagram.png` via `ingest_agent`):** HTTP `201`, `1` trecho transcrito em Markdown (`## Página / Slide 1 ... RESUMO VISUAL: FUNCAO AFIM`) com `ingestMode="multimodal_ai"`, `modelUsed="gemini-flash-lite-latest"` e eventos SSE `ingest.started` -> `ingest.completed`.
 - **Governança Git:** `.gitignore` atualizado com `.adk/` e `referencias/`, mantendo arquivos de referência apenas localmente fora do índice Git na branch `dev`.
+
+## Etapa 11 — Maquete Isométrica 2.5D "Instituto Córtex de Aprendizagem" (`dev` -> `prod`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx): substituição da planta plana por motor isométrico 2.5D (`2:1`, `imageSmoothingEnabled = false`, Offscreen Canvas `1480×840`) na paleta fria Cortéx Dark Mode (`#0A192F`, `#102647`, `#00F0FF`, `#FFFFFF` e divisórias translúcidas `rgba(0, 240, 255, 0.14)`), contendo:
+  - **Átrio Central:** emblema do **Cérebro Cortéx** em circuito neon ciano no piso, letreiro pixelado **`Instituto Córtex de Aprendizagem`** na parede principal e destaque animado de `activeRoute` cruzando o Átrio.
+  - **6 Zonas Especializadas + Convivência & Lounge:** `01 Recepção & Triagem` (`Coordinator` + bancada óptica `SCAN` de `Receptor Data`/`ingest`), `02 Segurança & Supervisão` (racks com LEDs ciano e estações de `Security` e `Supervisor`), `03 Inteligência & Acervo` (estantes, módulo `RAG 20MB` e `Customer`), `04 Sala de Aula Socrática` (lousa `f(x) = ax + b`, carteiras e `Professor`), `05 Lab de Personas` (terminais `#1`..`#5` e `Personas`), `06 Oficina Bugger` (`UI MAP` e `Bugger`) e `Convivência & Lounge` (ping-pong animado com trajetória parabólica, sofás e cafeteira com vapor em pixels).
+  - **8 Agentes & Câmera:** renderização dos sprites em `frontend/public/office/agents/` com *blob shadow* oval, *Z-sorting* por `feetY`, máquina de estados SSE (`IDLE`, `WALKING`, `WORKING`, `WAITING` com ampulheta pixelada, `ALERT` com `!` pulsante), balões estilo Habbo (`steppedRectPath`), seleção por clique sincronizada ao Roster/Inspetor e controles de câmera (`Enquadrar`, `−`/`+`, `Seguir`, pan, scroll zoom e toggles de painéis).
+- [`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx): reconhecimento de `activeRoom === 'ingest'` no destaque da Sala `01 Recepção & Triagem` e atualização do rótulo acessível da maquete 2.5D, preservando Recepção Guiada, `FormattedChatText.tsx`, botões duplos do NotebookLM e telemetria SSE.
+
+### Evidências dos portões de verificação
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**); **24/24 assets** (`8 × *-idle.webp`, `8 × *-pixel.png`, `8 × *-sprite.png`, `> 500` bytes) confirmados em `frontend/dist/office/agents/`.
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- `git diff --check`: exit code 0; `referencias/` e `.adk/` fora do índice Git.
+- **Validação visual no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):** confirmados o letreiro `Instituto Córtex de Aprendizagem`, o emblema do Cérebro Cortéx no Átrio Central, os 8 avatares isométricos, câmera (`94%` -> `111%` -> `94%`, `Seguir`, toggles `Roster`/`Atividade`/`Inspetor`), clique no canvas selecionando `Professor · 04 Sala de aula` com retrato `/office/agents/professor-idle.webp` (`512px`) e zero erros de página (`pageErrors: []`).

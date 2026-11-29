@@ -275,6 +275,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
 
   const selectedRoomData = rooms.find(room => room.id === selectedRoom) || rooms[0];
   const selectedRoomIsActive = activeRoom === selectedRoomData.id
+    || (selectedRoomData.id === 'reception' && activeRoom === 'ingest')
     || (selectedRoomData.id === 'security' && activeRoom === 'supervisor')
     || (selectedRoomData.id === 'classroom' && activeRoom === 'professor');
   const selectedRun = useMemo(
@@ -602,7 +603,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         </aside>
       )}
 
-      <section className="office-floor" aria-label="Planta 2D do escritório com seis salas e área de convivência">
+      <section className="office-floor" aria-label="Maquete isométrica 2.5D do Instituto Córtex de Aprendizagem">
         <OfficePixelCanvas
           rooms={rooms}
           agentLabels={agentLabels}
