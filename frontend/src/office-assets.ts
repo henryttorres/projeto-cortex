@@ -1,5 +1,6 @@
 export const officeAgents = [
   { id: 'coordinator', idle: '/office/agents/coordinator-idle.webp', pixel: '/office/agents/coordinator-pixel.png', sprite: '/office/agents/coordinator-sprite.png', active: '/office/agents/coordinator-active.mp4' },
+  { id: 'ingest', idle: '/office/agents/ingest-idle.webp', pixel: '/office/agents/ingest-pixel.png', sprite: '/office/agents/ingest-sprite.png', active: '/office/agents/ingest-active.mp4' },
   { id: 'security', idle: '/office/agents/security-idle.webp', pixel: '/office/agents/security-pixel.png', sprite: '/office/agents/security-sprite.png', active: '/office/agents/security-active.mp4' },
   { id: 'supervisor', idle: '/office/agents/supervisor-idle.webp', pixel: '/office/agents/supervisor-pixel.png', sprite: '/office/agents/supervisor-sprite.png', active: '/office/agents/supervisor-active.mp4' },
   { id: 'customer', idle: '/office/agents/customer-idle.webp', pixel: '/office/agents/customer-pixel.png', sprite: '/office/agents/customer-sprite.png', active: '/office/agents/customer-active.mp4' },

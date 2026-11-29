@@ -24,6 +24,7 @@ type Props = {
   events: readonly OfficePixelEvent[];
   selectedAgentId: OfficeAgentId;
   busyMode?: 'idle' | 'chat' | 'seed';
+  activeRoute?: { fromRoomId: string; toRoomId: string; key: string; startedAt: number } | null;
   agentLatencies?: Partial<Record<OfficeAgentId, number>>;
   lastLatencyMs?: number | null;
   focusMode?: boolean;
@@ -83,6 +84,7 @@ const ROOM_GEOMS: readonly RoomGeom[] = [
 
 const HOME_ROOM: Record<OfficeAgentId, string> = {
   coordinator: 'reception',
+  ingest: 'reception',
   security: 'security',
   supervisor: 'security',
   customer: 'customer',
@@ -92,7 +94,8 @@ const HOME_ROOM: Record<OfficeAgentId, string> = {
 };
 
 const WORK_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 390, y: 296 },
+  coordinator: { x: 336, y: 296 },
+  ingest: { x: 484, y: 288 },
   security: { x: 676, y: 294 },
   supervisor: { x: 810, y: 294 },
   customer: { x: 1122, y: 296 },
@@ -102,7 +105,8 @@ const WORK_SPOTS: Record<OfficeAgentId, Point> = {
 };
 
 const SOCIAL_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 390, y: 296 },
+  coordinator: { x: 336, y: 296 },
+  ingest: { x: 742, y: 540 },
   security: { x: 676, y: 294 },
   supervisor: { x: 610, y: 540 },
   customer: { x: 1122, y: 296 },
@@ -113,6 +117,7 @@ const SOCIAL_SPOTS: Record<OfficeAgentId, Point> = {
 
 const TRACE_AGENT: Record<string, OfficeAgentId> = {
   reception: 'coordinator',
+  ingest: 'ingest',
   security: 'security',
   supervisor: 'supervisor',
   customer: 'customer',
@@ -125,6 +130,7 @@ const TRACE_AGENT: Record<string, OfficeAgentId> = {
 
 const AGENT_BADGE_COLORS: Record<OfficeAgentId, string> = {
   coordinator: '#00F0FF',
+  ingest: '#38bdf8',
   security: '#2dd4bf',
   supervisor: '#ffffff',
   customer: '#60a5fa',
@@ -137,12 +143,14 @@ const CHAT_PIPELINE: readonly OfficeAgentId[] = ['coordinator', 'security', 'cus
 const PINGPONG_AGENTS: readonly OfficeAgentId[] = ['personas', 'bugger'];
 
 function isAlertStatus(status: string): boolean {
-  return /BLOCKED|FAIL|FAILED|REVISION_REQUIRED|ERROR|NO_AI/.test(status);
+  return /BLOCKED|FAIL|FAILED|REVISION_REQUIRED|ERROR|NO_AI|ALERT/.test(status);
 }
 
 function activeAgentFor(event?: OfficePixelEvent): OfficeAgentId | null {
   if (!event) return null;
   if (event.type === 'chat.started' || event.type === 'chat.failed' || event.type === 'chat.deterministic') return 'coordinator';
+  if (event.type === 'ingest.started' || event.type === 'ingest.failed' || event.type === 'ingest.fallback') return 'ingest';
+  if (event.type === 'ingest.completed' && isAlertStatus(event.status)) return 'ingest';
   if (event.type === 'seed.started' || event.type === 'seed.failed') return 'personas';
   if (event.type === 'seed.completed' && isAlertStatus(event.status)) return 'personas';
   if (event.type === 'room.transition') return TRACE_AGENT[event.room] || null;
@@ -347,15 +355,21 @@ function buildStaticWorldCanvas(): HTMLCanvasElement {
   r(ctx, '#233f5d', 648, 441, 48, 8);
 
   // Room-specific rich furniture
-  // 01 Reception
-  r(ctx, '#163859', 268, 198, 244, 132, 0.55);
-  sr(ctx, CYAN, 268, 198, 244, 132, 1, 0.35);
-  drawDeskUnit(ctx, 326, 250, 128, true);
-  r(ctx, '#8f6342', 240, 246, 52, 22);
+  // 01 Reception & Multimodal Scanner Bench
+  r(ctx, '#163859', 268, 198, 260, 132, 0.55);
+  sr(ctx, CYAN, 268, 198, 260, 132, 1, 0.35);
+  drawDeskUnit(ctx, 294, 250, 96, true);
+  // Receptor Data optical scanner station
+  r(ctx, '#0a192f', 452, 224, 62, 42);
+  sr(ctx, CYAN, 452, 224, 62, 42, 1, 0.75);
+  r(ctx, '#102640', 458, 230, 50, 22);
+  r(ctx, CYAN, 464, 238, 38, 4, 0.55);
+  txt(ctx, 'SCAN', 483, 259, CYAN, 7, 'center');
+  r(ctx, '#8f6342', 238, 246, 42, 22);
   drawPixelPlant(ctx, 236, 174);
-  drawPixelPlant(ctx, 522, 174);
-  r(ctx, '#071324', 350, 142, 80, 16);
-  txt(ctx, 'CORTÉX', 390, 150, CYAN, 9, 'center');
+  drawPixelPlant(ctx, 526, 174);
+  r(ctx, '#071324', 342, 142, 96, 16);
+  txt(ctx, 'CORTÉX TRIAGEM', 390, 150, CYAN, 8, 'center');
 
   // 02 Security & Supervision
   r(ctx, '#132e4a', 606, 196, 272, 132, 0.65);
@@ -491,6 +505,7 @@ export default function OfficePixelCanvas({
   events,
   selectedAgentId,
   busyMode = 'idle',
+  activeRoute = null,
   agentLatencies = {},
   lastLatencyMs = null,
   showRoster = true,
@@ -565,7 +580,7 @@ export default function OfficePixelCanvas({
   }, []);
 
   useEffect(() => {
-    if (!latestEvent || !['room.transition', 'chat.started', 'seed.started'].includes(latestEvent.type)) {
+    if (!latestEvent || !['room.transition', 'chat.started', 'seed.started', 'ingest.started'].includes(latestEvent.type)) {
       setWalk(null);
       return;
     }
@@ -612,6 +627,33 @@ export default function OfficePixelCanvas({
         ctx.drawImage(baseCanvasRef.current, 0, 0);
       }
 
+      if (activeRoute && time - activeRoute.startedAt < 4000) {
+        const fromRoom = ROOM_GEOMS.find(rm => rm.id === activeRoute.fromRoomId);
+        const toRoom = ROOM_GEOMS.find(rm => rm.id === activeRoute.toRoomId);
+        if (fromRoom && toRoom) {
+          const waypoints: Point[] = [
+            { x: fromRoom.doorX, y: fromRoom.doorY },
+            { x: fromRoom.doorX, y: CORRIDOR_Y },
+            { x: toRoom.doorX, y: CORRIDOR_Y },
+            { x: toRoom.doorX, y: toRoom.doorY },
+          ];
+          const phaseOffset = (time / 40) % 12;
+          for (let s = 0; s < waypoints.length - 1; s++) {
+            const p0 = waypoints[s];
+            const p1 = waypoints[s + 1];
+            const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+            if (dist < 1) continue;
+            for (let d = phaseOffset; d <= dist; d += 12) {
+              const t = d / dist;
+              const px = p0.x + (p1.x - p0.x) * t;
+              const py = p0.y + (p1.y - p0.y) * t;
+              r(ctx, CYAN, px - 2.5, py - 2.5, 5, 5, 0.9);
+            }
+          }
+          sr(ctx, CYAN, toRoom.x - 3, toRoom.y - 3, toRoom.w + 6, toRoom.h + 6, 3, 0.5 + 0.4 * Math.sin(time / 120));
+        }
+      }
+
       // Dynamic street shuttle on bottom road
       const carX = ((time * 0.09) % (WORLD_W + 180)) - 90;
       r(ctx, '#071324', carX - 2, 814, 48, 20);
@@ -640,10 +682,16 @@ export default function OfficePixelCanvas({
 
       const currentAgent = activeAgentFor(latestEvent);
       const isStreamRunning = busyMode !== 'idle' || Boolean(
-        latestEvent && ['chat.started', 'seed.started', 'room.transition'].includes(latestEvent.type),
+        latestEvent && ['chat.started', 'seed.started', 'ingest.started', 'room.transition'].includes(latestEvent.type),
       );
       const isAlert = Boolean(latestEvent && isAlertStatus(latestEvent.status));
       const pipelineIndex = currentAgent ? CHAT_PIPELINE.indexOf(currentAgent) : -1;
+      const isIngestScanning = isStreamRunning && currentAgent === 'ingest' && !isAlert;
+      if (isIngestScanning) {
+        const beamY = 231 + Math.round(((Math.sin(time / 120) + 1) / 2) * 18);
+        r(ctx, '#00F0FF', 459, beamY, 48, 3, 0.92);
+        r(ctx, WHITE, 463, beamY + 1, 40, 1, 0.85);
+      }
 
       const renderQueue: Array<{
         agentId: OfficeAgentId;
@@ -847,7 +895,7 @@ export default function OfficePixelCanvas({
       drawNowRef.current = null;
       window.cancelAnimationFrame(frameId);
     };
-  }, [rooms, agentLabels, events, latestEvent, selectedAgentId, busyMode, walk, followSelected]);
+  }, [rooms, agentLabels, events, latestEvent, selectedAgentId, busyMode, activeRoute, walk, followSelected]);
 
   function walkProgressFactor(activeWalk: Walk, now: number): number {
     return Math.min(1, Math.max(0, (now - activeWalk.startedAt) / 720));

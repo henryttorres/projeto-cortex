@@ -2,7 +2,12 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from './api';
 import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 
-type Subject = { id: string; name: string; notebookLmUrl: string | null };
+type Subject = {
+  id: string;
+  name: string;
+  notebookLmUrl: string | null;
+  customNotebookLmUrl?: string | null;
+};
 type Question = {
   id: string;
   question: string;
@@ -159,7 +164,11 @@ export default function TeacherDashboard({ classId, className, onSessionExpired 
           <div className="field"><label htmlFor="notebook-link">Link NotebookLM (HTTPS)</label><input id="notebook-link" name="notebookLmUrl" type="url" defaultValue={subject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL} key={`${subject?.id ?? ''}:${subject?.notebookLmUrl ?? OFFICIAL_NOTEBOOKLM_URL}`} placeholder={OFFICIAL_NOTEBOOKLM_URL} /></div>
           <button className="button button--secondary" disabled={saving}>Salvar referência</button>
         </form>
-        <NotebookLmSpace subjectName={subject?.name} notebookUrl={subject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL} />
+        <NotebookLmSpace
+          subjectName={subject?.name}
+          notebookUrl={subject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
+          customNotebookUrl={subject?.customNotebookLmUrl}
+        />
       </> : <p>Nenhuma disciplina cadastrada para esta turma.</p>}
     </section>
 

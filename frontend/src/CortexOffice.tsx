@@ -1,5 +1,6 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
+import FormattedChatText from './FormattedChatText';
 import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 import OfficePixelCanvas from './OfficePixelCanvas';
 import {
@@ -33,10 +34,18 @@ type SeedRun = {
 };
 type OfficeState = { runs: SeedRun[] };
 type OfficeEvent = OfficeTrace & { type: string; runId: string; seedId?: string };
-type Subject = { id: string; name: string; notebookLmUrl?: string | null };
+type Subject = { id: string; name: string; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
-type ChatMessage = { role: 'user' | 'assistant'; text: string; source?: AiSourceMetadata };
+type ChatMessage = {
+  role: 'user' | 'assistant';
+  text: string;
+  source?: AiSourceMetadata;
+  agentLabel?: string;
+  agentNote?: string;
+  local?: boolean;
+};
+type ActiveRoute = { fromRoomId: string; toRoomId: string; key: string; startedAt: number };
 type HudTab = 'chat' | 'inspector';
 type Room = {
   id: string;
@@ -48,7 +57,7 @@ type Room = {
 };
 
 const rooms: Room[] = [
-  { id: 'reception', title: '01 Recepção', wing: 'ala1', agents: ['coordinator'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Triagem e roteamento do atendimento.' },
+  { id: 'reception', title: '01 Recepção & Triagem', wing: 'ala1', agents: ['coordinator', 'ingest'], model: 'gemini-flash-latest + gemini-2.5-flash-lite (OCR)', purpose: 'Triagem de intenção, ingestão multimodal e roteamento.' },
   { id: 'security', title: '02 Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras determinísticas (<50 ms)', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
   { id: 'customer', title: '03 Inteligência do aluno', wing: 'ala1', agents: ['customer'], model: 'NestJS + regras determinísticas', purpose: 'Carrega somente contexto pedagógico minimizado.' },
   { id: 'classroom', title: '04 Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Orientação pelo Método Cortéx com citações.' },
@@ -58,6 +67,7 @@ const rooms: Room[] = [
 
 const agentLabels: Record<OfficeAgentId, string> = {
   coordinator: 'Coordinator',
+  ingest: 'Receptor Data',
   security: 'Security',
   supervisor: 'Supervisor',
   customer: 'Customer',
@@ -171,6 +181,11 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   const [showHud, setShowHud] = useState(true);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [agentLatencies, setAgentLatencies] = useState<Partial<Record<OfficeAgentId, number>>>({});
+  const [activeRoute, setActiveRoute] = useState<ActiveRoute | null>(null);
+  const [pendingIntentHint, setPendingIntentHint] = useState<'lesson_plan' | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const eventsRef = useRef<OfficeEvent[]>([]);
+  eventsRef.current = events;
 
   const handleError = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 401) {
@@ -238,7 +253,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
       }
       if (!active) return;
       setEvents(previous => [...previous, payload].slice(-60));
-      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic'].includes(payload.type);
+      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.completed', 'ingest.failed'].includes(payload.type);
       setActiveRoom(terminal ? '' : payload.room);
       if (payload.type === 'seed.started' && payload.seedId) setRunningSeed(payload.seedId);
       if (payload.type === 'seed.completed' || payload.type === 'seed.failed') {
@@ -246,7 +261,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         void refreshState();
       }
     };
-    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic'];
+    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.started', 'ingest.completed', 'ingest.fallback', 'ingest.failed'];
     for (const eventType of eventTypes) stream.addEventListener(eventType, receive);
     stream.onopen = () => { if (active) setStreamStatus('connected'); };
     stream.onerror = () => {
@@ -288,6 +303,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     const runEvents = events.filter(ev => ev.runId === lastRunId);
     const roomToAgent: Record<string, OfficeAgentId> = {
       reception: 'coordinator',
+      ingest: 'ingest',
       security: 'security',
       customer: 'customer',
       professor: 'professor',
@@ -335,28 +351,55 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     event.preventDefault();
     const message = chatPrompt.trim();
     if (!selectedSubjectId || !message || chatPending || runningSeed) return;
-    const history = chatMessages.slice(-8).map(item => ({
-      role: item.role,
-      text: item.text.slice(0, 1500),
-    }));
+    const outboundMessage = pendingIntentHint === 'lesson_plan' && !/plano de aula/i.test(message)
+      ? `Plano de aula: ${message}`
+      : message;
+    const history = chatMessages
+      .filter(item => !item.local)
+      .slice(-8)
+      .map(item => ({
+        role: item.role,
+        text: item.text.slice(0, 1500),
+      }));
     setChatMessages(previous => [...previous, { role: 'user', text: message }]);
     setChatPrompt('');
+    setPendingIntentHint(null);
     setChatPending(true);
     setAgentLatencies({});
     setError('');
     setNotice('');
+    setActiveRoute({
+      fromRoomId: 'reception',
+      toRoomId: 'classroom',
+      key: `chat-${Date.now()}`,
+      startedAt: performance.now(),
+    });
     const startedAt = performance.now();
     try {
       const response = await api<{ answer: string } & AiSourceMetadata>('/ai/office/chat', {
         method: 'POST',
-        body: JSON.stringify({ classId, subjectId: selectedSubjectId, message, history }),
+        body: JSON.stringify({ classId, subjectId: selectedSubjectId, message: outboundMessage, history }),
       });
       const elapsed = Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
       setAgentLatencies({ professor: elapsed });
+      const latestEvents = eventsRef.current;
+      const latestRunId = latestEvents[latestEvents.length - 1]?.runId;
+      const runEvents = latestRunId ? latestEvents.filter(ev => ev.runId === latestRunId) : [];
+      const wasBlocked = runEvents.some(ev => ev.room === 'security' && ev.status === 'BLOCKED');
+      const agentLabel = response.sourceMode === 'deterministic_no_ai'
+        ? 'Recepção · Consulta determinística'
+        : wasBlocked
+          ? 'Security · 02 Segurança'
+          : 'Professor · 04 Sala de Aula';
+      const agentNote = response.sourceMode !== 'deterministic_no_ai' && !wasBlocked
+        ? '✓ Auditado por Supervisor'
+        : undefined;
       setChatMessages(previous => [...previous, {
         role: 'assistant',
         text: response.answer,
+        agentLabel,
+        agentNote,
         source: {
           sourceMode: response.sourceMode,
           modelUsed: response.modelUsed,
@@ -370,11 +413,84 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     }
   }
 
-  function selectAgent(agentId: OfficeAgentId, roomId: string) {
+  function selectAgent(agentId: OfficeAgentId, roomId: string, openTab: HudTab = 'inspector') {
     setSelectedAgentId(agentId);
     setSelectedRoom(roomId);
-    setHudTab('inspector');
+    setHudTab(openTab);
     setShowHud(true);
+  }
+
+  function routeTo(toRoomId: string, agentId: OfficeAgentId, openTab: HudTab) {
+    const key = `${toRoomId}-${Date.now()}`;
+    setActiveRoute({
+      fromRoomId: 'reception',
+      toRoomId,
+      key,
+      startedAt: performance.now(),
+    });
+    selectAgent(agentId, toRoomId, openTab);
+    window.setTimeout(() => {
+      setActiveRoute(current => (current?.key === key ? null : current));
+    }, 4000);
+  }
+
+  function resetGuidedReception() {
+    setChatMessages([]);
+    setPendingIntentHint(null);
+    setActiveRoute(null);
+    setNotice('');
+    setError('');
+    selectAgent('coordinator', 'reception', 'chat');
+  }
+
+  async function handleReceptionShortcut(intent: 'study' | 'lesson_plan' | 'notebooklm' | 'personas') {
+    if (!selectedSubjectId || chatPending) return;
+    const discipline = currentSubject?.name || 'Disciplina';
+    if (intent === 'study') {
+      routeTo('classroom', 'professor', 'chat');
+      setChatMessages([{
+        role: 'assistant',
+        local: true,
+        agentLabel: 'Coordinator · 01 Recepção',
+        text: `Encaminhei você para o **Professor (Sala 04)** em modo de tutoria progressiva. Qual tema ou dúvida de **${discipline}** vamos explorar passo a passo?`,
+      }]);
+      promptRef.current?.focus();
+      return;
+    }
+    if (intent === 'lesson_plan') {
+      routeTo('classroom', 'professor', 'chat');
+      setPendingIntentHint('lesson_plan');
+      setChatMessages([{
+        role: 'assistant',
+        local: true,
+        agentLabel: 'Coordinator · 01 Recepção',
+        text: `Vamos montar seu plano de aula em **${discipline}**! Me diga: **qual é o tema, a duração da aula e o objetivo principal?**`,
+      }]);
+      promptRef.current?.focus();
+      return;
+    }
+    if (intent === 'notebooklm') {
+      routeTo('customer', 'customer', 'chat');
+      try {
+        const info = await api<{
+          ragChunkCount: number;
+          notebookLmUrl: string;
+          customNotebookLmUrl: string | null;
+        }>(`/classes/${classId}/subjects/${selectedSubjectId}/notebooklm`);
+        const isOwn = Boolean(info.customNotebookLmUrl) && info.customNotebookLmUrl !== OFFICIAL_NOTEBOOKLM_URL;
+        setChatMessages([{
+          role: 'assistant',
+          local: true,
+          agentLabel: 'Customer · 03 Inteligência do Aluno',
+          text: `O acervo de **${discipline}** tem **${info.ragChunkCount}** trecho(s) indexado(s). Caderno ativo: **${isOwn ? 'próprio da disciplina' : 'base oficial Cortéx'}** (${info.notebookLmUrl}).\n\nFaça uma pergunta e eu trago o contexto verificado para o Professor.`,
+        }]);
+        promptRef.current?.focus();
+      } catch (err) {
+        handleError(err);
+      }
+      return;
+    }
+    routeTo('personas', 'personas', 'inspector');
   }
 
   return <section className="cortex-office" aria-labelledby="cortex-office-title">
@@ -390,13 +506,26 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           <select
             id="office-chat-subject"
             value={selectedSubjectId}
-            onChange={event => setSelectedSubjectId(event.target.value)}
+            onChange={event => {
+              setSelectedSubjectId(event.target.value);
+              setChatMessages([]);
+              setPendingIntentHint(null);
+            }}
             disabled={subjectsLoading || !subjects.length || chatPending}
           >
             <option value="">{subjectsLoading ? 'Carregando…' : 'Selecione'}</option>
             {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
           </select>
         </label>
+
+        <button
+          type="button"
+          className="office-focus-pill"
+          onClick={resetGuidedReception}
+          disabled={chatPending}
+        >
+          Nova Sessão · Recepção
+        </button>
 
         <span className={`office-status office-status--${streamStatus}`} role="status">
           <span aria-hidden="true" />
@@ -417,6 +546,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
       variant="compact"
       subjectName={currentSubject?.name}
       notebookUrl={currentSubject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
+      customNotebookUrl={currentSubject?.customNotebookLmUrl}
     />
 
     {error && <p className="office-error" role="alert">{error}</p>}
@@ -426,11 +556,11 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
 
     <div className={`office-stage-layout office-shell-grid${!showRoster ? ' office-shell-grid--no-roster' : ''}${!showHud ? ' office-stage-layout--expanded office-shell-grid--no-hud' : ''}`}>
       {showRoster && (
-        <aside className="office-roster" aria-label="Equipe de 7 agentes do Escritório Cortéx">
+        <aside className="office-roster" aria-label="Equipe de 8 agentes do Escritório Cortéx">
           <div className="office-roster__head">
             <div>
               <span className="eyebrow">Equipe IA</span>
-              <h3>7 Agentes</h3>
+              <h3>8 Agentes</h3>
             </div>
             <button type="button" className="office-roster__close" onClick={() => setShowRoster(false)} title="Recolher lista de agentes">
               ×
@@ -479,6 +609,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           events={events}
           selectedAgentId={selectedAgentId}
           busyMode={chatPending ? 'chat' : runningSeed ? 'seed' : 'idle'}
+          activeRoute={activeRoute}
           agentLatencies={effectiveAgentLatencies}
           lastLatencyMs={lastLatencyMs}
           showRoster={showRoster}
@@ -560,22 +691,50 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
               {chatMessages.length
                 ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}`} key={`${message.role}-${index}`}>
                   <div className="office-chat__message-head">
-                    <strong>{message.role === 'user' ? 'Você' : 'Escritório Cortéx'}</strong>
+                    <div>
+                      <strong>{message.role === 'user' ? 'Você' : (message.agentLabel || 'Escritório Cortéx')}</strong>
+                      {message.agentNote && <span className="office-chat__agent-note">{message.agentNote}</span>}
+                    </div>
                     {message.role === 'assistant' && (
-                      <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
-                        {aiSourceLabel(message.source)}
-                      </span>
+                      message.local
+                        ? <span className="office-source-badge office-source-badge--local-route">Sem IA · Roteamento da Recepção</span>
+                        : <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
+                          {aiSourceLabel(message.source)}
+                        </span>
                     )}
                   </div>
-                  <p>{message.text}</p>
+                  <FormattedChatText text={message.text} />
                 </article>)
-                : <p className="office-chat__empty">Envie uma dúvida ou pedido pedagógico. Toda resposta exibe o selo exato do modelo ou fallback utilizado.</p>}
+                : <section className="office-reception" aria-label="Recepção Guiada do Coordinator">
+                  <div className="office-reception__head">
+                    <img src="/office/agents/coordinator-pixel.png" alt="Coordinator" width={40} height={40} />
+                    <div>
+                      <strong>Coordinator · 01 Recepção</strong>
+                      <p>Olá! Sou o Coordinator da Recepção. Como podemos te ajudar hoje em <strong>{currentSubject?.name || 'sua disciplina'}</strong>?</p>
+                    </div>
+                  </div>
+                  <div className="office-reception__intents">
+                    <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('study')}>
+                      Tirar dúvida de estudo (Professor · Sala 04)
+                    </button>
+                    <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('lesson_plan')}>
+                      Preparar plano de aula (Professor + Acervo)
+                    </button>
+                    <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('notebooklm')}>
+                      Explorar caderno NotebookLM &amp; Acervo (Customer · Sala 03)
+                    </button>
+                    <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('personas')}>
+                      Simular aluno / testar guardrails (Personas · Sala 05)
+                    </button>
+                  </div>
+                </section>}
               {chatPending && <p className="office-chat__pending" role="status">O fluxo real dos agentes está em andamento…</p>}
             </div>
 
             <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
               <label htmlFor="office-chat-prompt">Sua mensagem</label>
               <textarea
+                ref={promptRef}
                 id="office-chat-prompt"
                 value={chatPrompt}
                 onChange={event => setChatPrompt(event.target.value)}
