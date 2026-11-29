@@ -272,7 +272,16 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       }
       send({ actions: { state_delta: { office_trace: trace.slice(0, 2) } } });
       send({ actions: { stateDelta: { office_trace: trace } } });
-      send({ turnComplete: true, content: { parts: [{ text: 'Resposta simulada do ADK.' }] } });
+      send({
+        author: 'supervisor_agent',
+        turnComplete: true,
+        customMetadata: {
+          sourceMode: 'gemini',
+          modelUsed: 'gemini-flash-latest',
+          isAiGenerated: true,
+        },
+        content: { parts: [{ text: 'Resposta simulada do ADK.' }] },
+      });
       res.end();
       return;
     }
@@ -327,7 +336,9 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       .send({ classId: classA.id, subjectId: subject.id, message: 'Explique a ideia principal.' })
       .expect(201);
     assert.equal(response.body.answer, 'Resposta simulada do ADK.');
-    assert.equal(response.body.mode, 'live');
+    assert.equal(response.body.sourceMode, 'gemini');
+    assert.equal(response.body.modelUsed, 'gemini-flash-latest');
+    assert.equal(response.body.isAiGenerated, true);
     assert.ok(deletedSession);
     assert.equal(createdSession.state.cortex_user_id, (await marina.get('/api/auth/me').expect(200)).body.user.id);
     assert.equal(createdSession.state.cortex_class_id, classA.id);
@@ -341,8 +352,10 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
         .set('X-CSRF-Token', csrfMarina)
         .send({ classId: classA.id, subjectId: subject.id, message: 'Explique a função afim.' })
         .expect(201);
-      assert.equal(fallback.body.mode, 'simulation');
-      assert.match(fallback.body.answer, /SIMULACAO LOCAL/);
+      assert.equal(fallback.body.sourceMode, 'deterministic_no_ai');
+      assert.equal(fallback.body.modelUsed, 'none');
+      assert.equal(fallback.body.isAiGenerated, false);
+      assert.match(fallback.body.answer, /Consulta deterministica do acervo/);
       assert.match(fallback.body.answer, /f\(x\)=ax\+b/);
       assert.ok(deletedSession);
     }
@@ -351,7 +364,7 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.deepEqual(transitions.map(event => event.room), trace.map(event => event.room));
     assert.ok(received.some(event => event.type === 'chat.started'));
     assert.ok(received.some(event => event.type === 'chat.completed'));
-    assert.equal(received.filter(event => event.type === 'chat.simulated').length, 2);
+    assert.equal(received.filter(event => event.type === 'chat.deterministic').length, 2);
     assert.ok(transitions.every(event => event.seedId === undefined));
   } finally {
     subscription.unsubscribe();
