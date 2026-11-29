@@ -17,6 +17,7 @@ from .callbacks.security_callbacks import (
     security_after_model_callback,
     security_before_model_callback,
     security_before_tool_callback,
+    wants_full_five_steps,
 )
 from .settings import (
     CloudModelsUnavailable,
@@ -78,6 +79,7 @@ class CloudCoordinatorAgent(BaseAgent):
             context.state["cortex_query"] = raw_query
         intent = classify_conversation_intent(raw_query)
         context.state["conversation_intent"] = intent
+        context.state["full_steps_requested"] = wants_full_five_steps(raw_query)
         if not context.state.get("cortex_notebooklm_url"):
             context.state["cortex_notebooklm_url"] = _OFFICIAL_NOTEBOOKLM_URL
         record_office_trace(context.state, "reception", "ROUTED", f"ala1_flow:{intent}")
@@ -115,12 +117,14 @@ local_fallback_agent = Agent(
     before_model_callback=security_before_model_callback,
     after_model_callback=_sanitize_local_after_model,
     instruction="""
-Voce e o agente local de contingencia do Projeto Cortex. Responda em portugues brasileiro,
-de forma curta para saudacoes ou objetiva para duvidas usando somente os trechos autorizados abaixo.
-Nao chame ferramentas, nao invente citacoes, escreva matematica em texto simples (sem \\( \\) ou $)
-e indique o caderno oficial ({cortex_notebooklm_url?}) quando o acervo nao trouxer evidencia suficiente.
+Voce e o Tutor local de contingencia do Projeto Cortex. Responda em portugues brasileiro
+em no maximo 2 a 3 paragrafos curtos (60 a 120 palavras), avancando 1 etapa por vez com 1 pergunta curta ao final.
+Nao despeje lista numerada de 5 etapas (a menos que Roteiro completo seja True).
+Cite [<id>] apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, NUNCA cite [<id>], diga "Nao encontrei evidencia no acervo desta disciplina" e indique ({cortex_notebooklm_url?}).
+Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
 Intencao detectada: {conversation_intent?}
+Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
 Trechos autorizados:
 {cortex_rag_context?}
 

@@ -91,6 +91,20 @@ _RAW_LATEX_PATTERN = re.compile(
 _FRAC_PATTERN = re.compile(r"\\frac\{([^{}]+)\}\{([^{}]+)\}")
 _SQRT_PATTERN = re.compile(r"\\sqrt\{([^{}]+)\}")
 _INLINE_DOLLAR_PATTERN = re.compile(r"\$([^$\r\n]{1,160})\$")
+_FULL_STEPS_PATTERN = re.compile(
+    r"\b(?:monte\s+um\s+plano\s+completo|plano\s+completo|mostre\s+as\s+(?:5|cinco)\s+etapas|"
+    r"todas\s+as\s+(?:5|cinco)\s+etapas|roteiro\s+completo\s+em\s+5)\b",
+    re.IGNORECASE,
+)
+_CHUNK_PREFIX_PATTERN = re.compile(r"\[(?:chunkId=|chunk_id=|id=)([A-Za-z0-9_.:=-]{3,128})\]")
+_GLUED_PREPOSITION_PATTERN = re.compile(
+    r"\b([A-Za-zÀ-ÖØ-öø-ÿ]{3,}(?:ção|são|mento))(de|da|do|dos|das)\b",
+    re.IGNORECASE,
+)
+
+
+def wants_full_five_steps(text: str) -> bool:
+    return bool(_FULL_STEPS_PATTERN.search(text or ""))
 
 
 def classify_conversation_intent(
@@ -155,8 +169,25 @@ def sanitize_math_delimiters(text: str) -> str:
     cleaned = _INLINE_DOLLAR_PATTERN.sub(lambda m: m.group(1).strip(), cleaned)
     cleaned = re.sub(r"\^2\b", "²", cleaned)
     cleaned = re.sub(r"\^3\b", "³", cleaned)
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    return cleaned.strip()
+    cleaned = _CHUNK_PREFIX_PATTERN.sub(r"[\1]", cleaned)
+    cleaned = _GLUED_PREPOSITION_PATTERN.sub(r"\1 \2", cleaned)
+    paragraphs: list[str] = []
+    for block in cleaned.split("\n\n"):
+        seen_in_block: set[str] = set()
+
+        def _dedupe(match: re.Match[str]) -> str:
+            cid = match.group(1)
+            if cid in seen_in_block:
+                return ""
+            seen_in_block.add(cid)
+            return match.group(0)
+
+        deduped = re.sub(r"\[([A-Za-z0-9_.:=-]{6,128})\]", _dedupe, block)
+        deduped = re.sub(r"[ \t]{2,}", " ", deduped)
+        deduped = re.sub(r"\s+([,.;:?!])", r"\1", deduped).strip()
+        if deduped:
+            paragraphs.append(deduped)
+    return "\n\n".join(paragraphs).strip()
 
 
 def record_office_trace(

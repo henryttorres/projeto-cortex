@@ -64,7 +64,7 @@ class ConversationalTuningTests(IsolatedAsyncioTestCase):
 
     async def test_conversational_evals_suite_passes_all_five_scenarios(self) -> None:
         report = await run_conversational_evals()
-        self.assertEqual(report["summary"]["total"], 5)
+        self.assertEqual(report["summary"]["total"], 6)
         self.assertEqual(report["summary"]["failed"], 0)
 
     def test_dataset_prep_exports_pii_free_sft_and_dpo_jsonl(self) -> None:

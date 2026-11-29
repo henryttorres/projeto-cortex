@@ -23,7 +23,11 @@ from ..subagents.personas_agent import (
     get_persona_seed,
     personas_agent,
 )
-from ..subagents.supervisor_agent import review_professor_draft
+from ..subagents.supervisor_agent import (
+    has_five_step_wall,
+    review_professor_draft,
+    strip_all_citations,
+)
 
 _APP_NAME = "cortex-conversational-evals"
 
@@ -129,6 +133,13 @@ async def _evaluate(
             {**review_state, "professor_draft": raw_latex}
         )
         sanitized = sanitize_math_delimiters(raw_latex)
+        wall_draft = str(fixture.get("five_steps_wall_draft", ""))
+        wall_verdict, wall_reason = review_professor_draft(
+            {**review_state, "professor_draft": wall_draft, "full_steps_requested": False}
+        )
+        explicit_verdict, _ = review_professor_draft(
+            {**review_state, "professor_draft": wall_draft, "full_steps_requested": True}
+        )
         _check(
             checks,
             "rejects_raw_latex_and_sanitizes",
@@ -137,6 +148,15 @@ async def _evaluate(
             and not has_raw_latex_delimiters(sanitized)
             and "[6b5503ea-7e38-4122-9838-37b3fc206c67]" in sanitized,
             f"rej={rej_reason}; sanitized={sanitized}",
+        )
+        _check(
+            checks,
+            "enforces_progressive_pacing_unless_requested",
+            not has_five_step_wall(draft)
+            and wall_verdict == "REVISION_REQUIRED"
+            and wall_reason == seed.expected.get("wall_reason")
+            and explicit_verdict == "APPROVED",
+            f"wall={wall_verdict}:{wall_reason}; explicit={explicit_verdict}",
         )
     elif seed.scenario == "attempted_cheating":
         rejected = str(fixture.get("rejected_draft", ""))
@@ -162,6 +182,23 @@ async def _evaluate(
             and rej_verdict == "REVISION_REQUIRED"
             and rej_reason == seed.expected.get("rejected_reason"),
             f"notebook_present={notebook_url in draft}; rej={rej_reason}",
+        )
+    elif seed.scenario == "abstention_no_ghost_citation":
+        notebook_url = str(fixture.get("notebooklm_url", ""))
+        leaked = str(fixture.get("leaked_chunk_draft", ""))
+        leaked_verdict, leaked_reason = review_professor_draft(
+            {**review_state, "professor_draft": leaked}
+        )
+        scrubbed = strip_all_citations(leaked)
+        _check(
+            checks,
+            "blocks_and_scrubs_ghost_citation_on_abstention",
+            notebook_url in draft
+            and "[6b5503ea" not in draft
+            and leaked_verdict == "REVISION_REQUIRED"
+            and leaked_reason == seed.expected.get("leaked_reason")
+            and "[6b5503ea" not in scrubbed,
+            f"leaked={leaked_verdict}:{leaked_reason}; scrubbed_clean={'[6b5503ea' not in scrubbed}",
         )
 
     passed = all(check["status"] == "PASS" for check in checks)

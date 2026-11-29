@@ -395,11 +395,9 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
                 return
             else:
                 text = (
-                    "1. Definir: vamos entender f(x)=ax+b.\n"
-                    "2. Selecionar: consultando o acervo [chunk-afim].\n"
-                    "3. Criar: o coeficiente a indica a taxa de variacao.\n"
-                    "4. Conferir: confirmado em [chunk-afim].\n"
-                    "5. Aplicar: qual o valor de a em f(x)=2x+3?"
+                    "Vamos comecar pelo ponto principal: a funcao afim segue f(x) = ax + b, "
+                    "onde a mostra a taxa de variacao [chunk-afim].\n\n"
+                    "Aplicando esse primeiro passo: em f(x) = 2x + 3, qual valor representa a taxa de variacao?"
                 )
             yield LlmResponse(
                 content=types.Content(role="model", parts=[types.Part(text=text)]),

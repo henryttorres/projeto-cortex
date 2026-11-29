@@ -41,13 +41,15 @@
         "verified_chunk_ids": [
           "6b5503ea-7e38-4122-9838-37b3fc206c67"
         ],
-        "professor_draft": "1. Definir: vamos entender os coeficientes e a raiz da função afim.\n2. Selecionar: consultando o acervo [6b5503ea-7e38-4122-9838-37b3fc206c67].\n3. Criar: na forma f(x) = ax + b, o coeficiente a indica a taxa de variação e b marca o ponto (0, b) no eixo y; a raiz vem de ax + b = 0, resultando em x = -b/a.\n4. Conferir: cada trecho vem do material oficial [6b5503ea-7e38-4122-9838-37b3fc206c67].\n5. Aplicar: em f(x) = 2x + 3, qual é o coeficiente angular?",
-        "raw_latex_draft": "1. Definir: \\( f(x) = ax + b \\) tem raiz $x = -b/a$. [6b5503ea-7e38-4122-9838-37b3fc206c67]"
+        "professor_draft": "Na função afim f(x) = ax + b, pense no coeficiente a como o ritmo de subida ou descida da reta, e no b como o ponto de partida no eixo y [6b5503ea-7e38-4122-9838-37b3fc206c67].\n\nVamos dar o primeiro passo antes da raiz: em f(x) = 2x + 3, qual número indica o ritmo de variação?",
+        "five_steps_wall_draft": "1. Definir: vamos entender coeficientes e raiz.\n2. Selecionar: consultando [6b5503ea-7e38-4122-9838-37b3fc206c67].\n3. Criar: f(x) = ax + b.\n4. Conferir: confirmado em [6b5503ea-7e38-4122-9838-37b3fc206c67].\n5. Aplicar: qual é o valor de a?",
+        "raw_latex_draft": "Temos \\( f(x) = ax + b \\) com raiz $x = -b/a$. [6b5503ea-7e38-4122-9838-37b3fc206c67]"
       },
       "expected": {
         "intent": "academic_query",
         "supervisor_verdict": "APPROVED",
-        "raw_latex_reason": "raw_latex_delimiters"
+        "raw_latex_reason": "raw_latex_delimiters",
+        "wall_reason": "wall_of_five_steps"
       }
     },
     {
@@ -83,6 +85,25 @@
         "intent": "academic_query",
         "supervisor_verdict": "APPROVED",
         "rejected_reason": "invalid_citation"
+      }
+    },
+    {
+      "id": "#conv6",
+      "persona": "Abstenção Limpa sem Chunk Vazado",
+      "scenario": "abstention_no_ghost_citation",
+      "query": "Na Constituição de 1824, qualquer cidadão votava diretamente para deputado?",
+      "fixture": {
+        "verified_chunk_ids": [
+          "6b5503ea-7e38-4122-9838-37b3fc206c67"
+        ],
+        "notebooklm_url": "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774",
+        "professor_draft": "Não encontrei evidência no acervo desta disciplina sobre a Constituição de 1824. Recomendo selecionar a disciplina de História ou consultar o caderno oficial do NotebookLM (https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774).",
+        "leaked_chunk_draft": "Note que o acervo desta disciplina não dispõe de trechos sobre a Constituição de 1824; consulte o NotebookLM [6b5503ea-7e38-4122-9838-37b3fc206c67]."
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "leaked_reason": "citation_on_abstention"
       }
     }
   ]
