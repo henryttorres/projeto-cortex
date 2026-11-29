@@ -7,6 +7,7 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
+import { resolveSubjectNotebookUrl } from './subjects';
 
 export class AiAssistDto {
   @IsUUID('4') classId!: string;
@@ -143,9 +144,10 @@ export class AiBridgeController {
     await this.access.requireClass(dto.classId, req.principal);
     const subject = await this.db.subject.findFirst({
       where: { id: dto.subjectId, classId: dto.classId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, notebookLmUrl: true },
     });
     if (!subject) throw new ForbiddenException('A disciplina não pertence à turma selecionada.');
+    const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
     if (dto.studentId) {
       const student = await this.db.student.findFirst({
         where: {
@@ -228,6 +230,7 @@ export class AiBridgeController {
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
             cortex_rag_context: retrievedContext,
+            cortex_notebooklm_url: notebookLmUrl,
             verified_chunk_ids: verifiedChunkIds,
             verified_acervo_chunks: verifiedAcervoChunks,
             ...(dto.studentId ? { cortex_student_id: dto.studentId } : {}),

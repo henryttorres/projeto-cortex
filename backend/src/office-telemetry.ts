@@ -16,8 +16,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { Transform } from 'class-transformer';
-import { IsIn, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -27,6 +27,7 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
+import { resolveSubjectNotebookUrl } from './subjects';
 
 const SEED_IDS = ['#teste1', '#teste2', '#teste3', '#teste4', '#teste5'] as const;
 type SeedId = typeof SEED_IDS[number];
@@ -86,11 +87,23 @@ export class OfficeStateQueryDto {
   @IsUUID('4') classId!: string;
 }
 
+export class OfficeChatHistoryItemDto {
+  @IsIn(['user', 'assistant']) role!: 'user' | 'assistant';
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MinLength(1) @MaxLength(2000) text!: string;
+}
+
 export class OfficeChatDto {
   @IsUUID('4') classId!: string;
   @IsUUID('4') subjectId!: string;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MinLength(1) @MaxLength(4000) message!: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @ValidateNested({ each: true })
+  @Type(() => OfficeChatHistoryItemDto)
+  history?: OfficeChatHistoryItemDto[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -435,9 +448,16 @@ export class OfficeTelemetryController {
     }
     const subject = await this.db.subject.findFirst({
       where: { id: dto.subjectId, classId: dto.classId },
-      select: { id: true },
+      select: { id: true, notebookLmUrl: true },
     });
     if (!subject) throw new ForbiddenException('A disciplina nao pertence a turma selecionada.');
+    const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
+    const historyItems = dto.history ?? [];
+    const turnCount = historyItems.filter(item => item.role === 'user').length;
+    const historySummary = historyItems
+      .slice(-6)
+      .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${item.text.slice(0, 320)}`)
+      .join('\n');
     const chunks = await searchRagChunks(this.db, {
       classId: dto.classId,
       subjectId: dto.subjectId,
@@ -511,6 +531,10 @@ export class OfficeTelemetryController {
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
             cortex_rag_context: ragContext,
+            cortex_notebooklm_url: notebookLmUrl,
+            cortex_history_summary: historySummary,
+            turn_count: turnCount,
+            greeting_already_sent: turnCount > 0,
             verified_chunk_ids: verifiedChunkIds,
             verified_acervo_chunks: verifiedAcervoChunks,
           },

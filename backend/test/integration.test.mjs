@@ -330,10 +330,24 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       .send({ classId: classA.id, subjectId: subject.id, message: 'x'.repeat(4001) })
       .expect(400);
 
+    const notebookSpace = await marina.get(`/api/classes/${classA.id}/subjects/${subject.id}/notebooklm`).expect(200);
+    assert.equal(notebookSpace.body.notebookLmUrl, 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774');
+    assert.equal(notebookSpace.body.isOfficialDefault, true);
+    assert.equal(notebookSpace.body.ragChunkCount, 1);
+    assert.equal(notebookSpace.body.syncHook.ready, true);
+
     const response = await marina.post('/api/ai/office/chat')
       .set('Origin', origin)
       .set('X-CSRF-Token', csrfMarina)
-      .send({ classId: classA.id, subjectId: subject.id, message: 'Explique a ideia principal.' })
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Explique a ideia principal.',
+        history: [
+          { role: 'user', text: 'Oi' },
+          { role: 'assistant', text: 'Olá! Como posso apoiar?' },
+        ],
+      })
       .expect(201);
     assert.equal(response.body.answer, 'Resposta simulada do ADK.');
     assert.equal(response.body.sourceMode, 'gemini');
@@ -343,6 +357,10 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.equal(createdSession.state.cortex_user_id, (await marina.get('/api/auth/me').expect(200)).body.user.id);
     assert.equal(createdSession.state.cortex_class_id, classA.id);
     assert.equal(createdSession.state.cortex_subject_id, subject.id);
+    assert.equal(createdSession.state.cortex_notebooklm_url, 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774');
+    assert.equal(createdSession.state.turn_count, 1);
+    assert.equal(createdSession.state.greeting_already_sent, true);
+    assert.match(createdSession.state.cortex_history_summary, /Usuario: Oi/);
 
     for (const mode of ['empty', 'rate-limit']) {
       adkMode = mode;
