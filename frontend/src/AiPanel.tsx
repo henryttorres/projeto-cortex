@@ -24,15 +24,22 @@ type Citation = { id: string; title: string; sourceName: string; chunkIndex: num
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
 type AssistantResponse = { answer: string; citations: Citation[] } & AiSourceMetadata;
+type AiToolTab = 'rag' | 'gaps';
 
-function aiSourceLabel(source: AiSourceMetadata): string {
-  if (!source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
+function aiSourceLabel(source?: AiSourceMetadata): string {
+  if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
     return 'Sem IA · Consulta determinística do acervo (modelos indisponíveis)';
   }
   if (source.sourceMode === 'gemini' || source.sourceMode === 'gemini_lite') {
     return `IA Cloud · ${source.modelUsed}`;
   }
   return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '')} (contingência)`;
+}
+
+function aiSourceTone(source?: AiSourceMetadata): 'cloud' | 'local' | 'no-ai' {
+  if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') return 'no-ai';
+  if (source.sourceMode === 'ollama_local') return 'local';
+  return 'cloud';
 }
 
 const gapLabels: Record<GapKind, string> = {
@@ -48,6 +55,7 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
 }) {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [subjectId, setSubjectId] = useState('');
+  const [activeTab, setActiveTab] = useState<AiToolTab>('rag');
   const [gaps, setGaps] = useState<LearningGap[]>([]);
   const [diagnosis, setDiagnosis] = useState<Diagnosis>(null);
   const [question, setQuestion] = useState('');
@@ -235,50 +243,21 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
     {error && <p className="field__error" role="alert">{error}</p>}
     {notice && <p className="confirmation" role="status">{notice}</p>}
     {!loading && !subjects.length && <p role="status">Cadastre uma disciplina no Painel docente antes de usar o acervo e a IA.</p>}
-    {subjectId && <>
-      <section className="ai-card" aria-labelledby="rag-title">
-        <h3 id="rag-title">Acervo da disciplina</h3>
-        <p>Adicione texto colado ou arquivos .txt/.md. O conteúdo é dividido em trechos e vinculado à disciplina selecionada; não é necessário pgvector.</p>
-        <form className="ai-form" onSubmit={event => void submitIngestion(event)}>
-          <div className="field"><label htmlFor="rag-file">Arquivo de texto (máx. 64 KB)</label><input id="rag-file" type="file" accept=".txt,.md,text/plain,text/markdown" onChange={event => void loadTextFile(event)} /></div>
-          <div className="field"><label htmlFor="rag-title">Título do material</label><input id="rag-title" required minLength={2} maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></div>
-          <div className="field"><label htmlFor="rag-source">Nome do arquivo ou origem</label><input id="rag-source" required maxLength={255} value={sourceName} onChange={event => setSourceName(event.target.value)} /></div>
-          <div className="field"><label htmlFor="rag-content">Conteúdo</label><textarea id="rag-content" required minLength={20} maxLength={16000} rows={8} value={content} onChange={event => setContent(event.target.value)} /></div>
-          <button className="button button--primary" disabled={saving || loading}>{saving ? 'Indexando…' : 'Adicionar ao acervo'}</button>
-        </form>
-      </section>
-
-      <section className="ai-card" aria-labelledby="gaps-title">
-        <div className="ai-card__heading"><h3 id="gaps-title">Lacunas de aprendizagem</h3><button className="button button--secondary" type="button" onClick={() => void generateDiagnosis()} disabled={saving || loading}>Gerar diagnóstico da turma</button></div>
-        <p className="ai-panel__note">Não inclua nomes ou dados pessoais no relato. Os registros são sinais para revisão do professor, não uma avaliação definitiva.</p>
-        <form className="ai-form ai-form--inline" onSubmit={event => void submitGap(event)}>
-          <div className="field"><label htmlFor="gap-kind">Tipo de lacuna</label><select id="gap-kind" value={gapKind} onChange={event => setGapKind(event.target.value as GapKind)}>{Object.entries(gapLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
-          <div className="field"><label htmlFor="gap-description">Descrição pedagógica</label><textarea id="gap-description" required minLength={5} maxLength={3000} value={gapDescription} onChange={event => setGapDescription(event.target.value)} /></div>
-          <button className="button button--primary" disabled={saving || loading}>Registrar lacuna</button>
-        </form>
-        {diagnosis && <article className="ai-diagnosis">
-          <p className="eyebrow">Sem IA · Diagnóstico determinístico das lacunas</p>
-          <p className="eyebrow">Diagnóstico · {new Date(diagnosis.createdAt).toLocaleString('pt-BR')}{diagnosis.generatedBy?.name ? ` · ${diagnosis.generatedBy.name}` : ''}</p>
-          <p>{diagnosis.summary}</p><p><strong>Recomendações:</strong> {diagnosis.recommendations}</p>
-          {diagnosis.indicators && <ul>{Object.entries(diagnosis.indicators).map(([kind, count]) => <li key={kind}>{gapLabels[kind as GapKind]}: {count}</li>)}</ul>}
-        </article>}
-        {loading ? <p role="status">Carregando lacunas…</p> : gaps.length
-          ? <div className="ai-gap-list">{gaps.map(gap => <article key={gap.id}>
-            <p className="eyebrow">{gapLabels[gap.kind]} · {new Date(gap.createdAt).toLocaleString('pt-BR')}</p><p>{gap.description}</p>
-          </article>)}</div>
-          : <p>Nenhuma lacuna registrada para esta disciplina.</p>}
-      </section>
-
+    {subjectId && <div className="ai-panel__grid">
       <section className="ai-card" aria-labelledby="assistant-title">
         <h3 id="assistant-title">Assistente docente</h3>
-        <p>As respostas usam o contexto da turma, lacunas registradas e trechos relacionados do acervo. Referências aparecem quando há trechos disponíveis.</p>
+        <p className="ai-panel__note">As respostas usam o contexto da turma, lacunas registradas e trechos do acervo com citações auditáveis.</p>
         <form className="ai-form" onSubmit={event => void askAssistant(event)}>
           <div className="field"><label htmlFor="ai-question">Como posso ajudar?</label><textarea id="ai-question" required minLength={3} maxLength={4000} rows={4} value={question} onChange={event => setQuestion(event.target.value)} /></div>
           <button className="button button--primary" disabled={saving || loading}>{saving ? 'Consultando…' : 'Consultar assistente'}</button>
         </form>
         {response && <article className="ai-answer">
-          <h4>Resposta sugerida para revisão docente</h4>
-          <p className="eyebrow">{aiSourceLabel(response)}</p>
+          <div className="ai-answer__head">
+            <h4>Resposta sugerida para revisão docente</h4>
+            <span className={`office-source-badge office-source-badge--${aiSourceTone(response)}`}>
+              {aiSourceLabel(response)}
+            </span>
+          </div>
           <p>{response.answer}</p>
           {response.citations.length > 0
             ? <div><h4>Trechos consultados</h4><ul>{response.citations.map(citation => <li key={citation.id}>
@@ -287,6 +266,62 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
             : <p className="ai-panel__note">Nenhuma citação do acervo foi encontrada; confirme as afirmações em fontes confiáveis antes de usar.</p>}
         </article>}
       </section>
-    </>}
+
+      <section className="ai-card ai-card--workspace">
+        <div className="ai-panel__tabs" role="tablist" aria-label="Acervo e lacunas da disciplina">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'rag'}
+            className={activeTab === 'rag' ? 'ai-panel__tab ai-panel__tab--active' : 'ai-panel__tab'}
+            onClick={() => setActiveTab('rag')}
+          >
+            Acervo da disciplina
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'gaps'}
+            className={activeTab === 'gaps' ? 'ai-panel__tab ai-panel__tab--active' : 'ai-panel__tab'}
+            onClick={() => setActiveTab('gaps')}
+          >
+            Lacunas & Diagnóstico ({gaps.length})
+          </button>
+        </div>
+
+        <div hidden={activeTab !== 'rag'} aria-labelledby="rag-title">
+          <h3 id="rag-title">Acervo da disciplina</h3>
+          <p className="ai-panel__note">Adicione texto colado ou arquivos .txt/.md. O conteúdo é dividido em trechos e vinculado à disciplina selecionada.</p>
+          <form className="ai-form" onSubmit={event => void submitIngestion(event)}>
+            <div className="field"><label htmlFor="rag-file">Arquivo de texto (máx. 64 KB)</label><input id="rag-file" type="file" accept=".txt,.md,text/plain,text/markdown" onChange={event => void loadTextFile(event)} /></div>
+            <div className="field"><label htmlFor="rag-title">Título do material</label><input id="rag-title" required minLength={2} maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></div>
+            <div className="field"><label htmlFor="rag-source">Nome do arquivo ou origem</label><input id="rag-source" required maxLength={255} value={sourceName} onChange={event => setSourceName(event.target.value)} /></div>
+            <div className="field"><label htmlFor="rag-content">Conteúdo</label><textarea id="rag-content" required minLength={20} maxLength={16000} rows={6} value={content} onChange={event => setContent(event.target.value)} /></div>
+            <button className="button button--primary" disabled={saving || loading}>{saving ? 'Indexando…' : 'Adicionar ao acervo'}</button>
+          </form>
+        </div>
+
+        <div hidden={activeTab !== 'gaps'} aria-labelledby="gaps-title">
+          <div className="ai-card__heading"><h3 id="gaps-title">Lacunas de aprendizagem</h3><button className="button button--secondary" type="button" onClick={() => void generateDiagnosis()} disabled={saving || loading}>Gerar diagnóstico da turma</button></div>
+          <p className="ai-panel__note">Não inclua nomes ou dados pessoais no relato. Os registros são sinais para revisão do professor, não uma avaliação definitiva.</p>
+          <form className="ai-form ai-form--inline" onSubmit={event => void submitGap(event)}>
+            <div className="field"><label htmlFor="gap-kind">Tipo de lacuna</label><select id="gap-kind" value={gapKind} onChange={event => setGapKind(event.target.value as GapKind)}>{Object.entries(gapLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+            <div className="field"><label htmlFor="gap-description">Descrição pedagógica</label><textarea id="gap-description" required minLength={5} maxLength={3000} value={gapDescription} onChange={event => setGapDescription(event.target.value)} /></div>
+            <button className="button button--primary" disabled={saving || loading}>Registrar lacuna</button>
+          </form>
+          {diagnosis && <article className="ai-diagnosis">
+            <p className="eyebrow">Sem IA · Diagnóstico determinístico das lacunas</p>
+            <p className="eyebrow">Diagnóstico · {new Date(diagnosis.createdAt).toLocaleString('pt-BR')}{diagnosis.generatedBy?.name ? ` · ${diagnosis.generatedBy.name}` : ''}</p>
+            <p>{diagnosis.summary}</p><p><strong>Recomendações:</strong> {diagnosis.recommendations}</p>
+            {diagnosis.indicators && <ul>{Object.entries(diagnosis.indicators).map(([kind, count]) => <li key={kind}>{gapLabels[kind as GapKind]}: {count}</li>)}</ul>}
+          </article>}
+          {loading ? <p role="status">Carregando lacunas…</p> : gaps.length
+            ? <div className="ai-gap-list">{gaps.map(gap => <article key={gap.id}>
+              <p className="eyebrow">{gapLabels[gap.kind]} · {new Date(gap.createdAt).toLocaleString('pt-BR')}</p><p>{gap.description}</p>
+            </article>)}</div>
+            : <p>Nenhuma lacuna registrada para esta disciplina.</p>}
+        </div>
+      </section>
+    </div>}
   </section>;
 }

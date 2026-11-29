@@ -135,7 +135,16 @@ async function* readAdkEvents(response: Response): AsyncGenerator<Record<string,
   let buffer = '';
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        if (error instanceof Error) {
+          throw new AdkUnavailableError('O fluxo de eventos do ADK foi interrompido ou excedeu o tempo limite.');
+        }
+        throw error;
+      }
+      const { done, value } = chunk;
       buffer += decoder.decode(value, { stream: !done });
       let separator = /\r?\n\r?\n/.exec(buffer);
       while (separator) {
@@ -436,8 +445,16 @@ export class OfficeTelemetryController {
       limit: 3,
     });
     const ragContext = chunks.length
-      ? chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
+    const verifiedChunkIds = chunks.map(chunk => chunk.id);
+    const verifiedAcervoChunks = chunks.map(chunk => ({
+      id: chunk.id,
+      title: chunk.title,
+      sourceName: chunk.sourceName,
+      chunkIndex: chunk.chunkIndex,
+      content: chunk.content,
+    }));
 
     const runId = randomUUID();
     const sessionId = randomUUID();
@@ -494,6 +511,8 @@ export class OfficeTelemetryController {
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
             cortex_rag_context: ragContext,
+            verified_chunk_ids: verifiedChunkIds,
+            verified_acervo_chunks: verifiedAcervoChunks,
           },
         }),
       });
@@ -531,7 +550,9 @@ export class OfficeTelemetryController {
         }
         provenance = aiSourceFromAdkEvent(event) || provenance;
         const text = adkEventText(event);
-        if (adkTurnComplete(event) && text) answer = text;
+        const author = typeof event.author === 'string' ? event.author : '';
+        const isFinalAuthor = !author || author === 'supervisor_agent' || author === 'local_fallback_agent' || author === 'security_agent';
+        if (adkTurnComplete(event) && text && isFinalAuthor) answer = text;
       }
       if (!answer) throw new AdkUnavailableError('O servico ADK nao retornou uma resposta textual.');
       if (!provenance) throw new BadGatewayException('O servico ADK nao informou a origem do modelo.');
@@ -568,7 +589,7 @@ export class OfficeTelemetryController {
         isAiGenerated: false,
       };
       deterministicFallback = true;
-      this.logger.warn('Modelos indisponiveis; retornando somente trechos deterministas autorizados do acervo.');
+      this.logger.warn(`ADK indisponivel (${failure.message}); retornando somente trechos deterministas autorizados do acervo.`);
       this.telemetry.publish(dto.classId, {
         type: 'chat.deterministic',
         runId,

@@ -2,13 +2,13 @@ import logging
 from contextlib import aclosing
 from collections.abc import AsyncGenerator
 
+from google.adk.agents import SequentialAgent
 from google.adk.agents.base_agent import BaseAgent
 from google.adk.agents.context import Context
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.agents.llm_agent import Agent
 from google.adk.events import Event
 from google.adk.events.event_actions import EventActions
-from google.genai import types
 
 from .callbacks.security_callbacks import (
     record_office_trace,
@@ -19,10 +19,9 @@ from .callbacks.security_callbacks import (
 from .settings import (
     CloudModelsUnavailable,
     LOCAL_FALLBACK_MODEL,
-    MODEL_FAST,
+    OLLAMA_FALLBACK_MODEL,
     begin_model_usage,
     end_model_usage,
-    get_generate_config,
     is_local_model_unavailable,
     is_retryable_model_error,
     source_metadata,
@@ -34,22 +33,16 @@ from .subagents.supervisor_agent import supervisor_agent
 
 logger = logging.getLogger(__name__)
 
-def _before_coordinator(context: Context) -> types.Content | None:
-    record_office_trace(context.state, "reception", "STARTED", "coordinator_initialized")
-    return None
-
-
-class Ala1FlowAgent(BaseAgent):
+class Ala1FlowAgent(SequentialAgent):
     async def _run_async_impl(
         self,
         ctx: InvocationContext,
     ) -> AsyncGenerator[Event, None]:
-        for sub_agent in self.sub_agents:
-            async with aclosing(sub_agent.run_async(ctx)) as events:
-                async for event in events:
-                    yield event
-                    if ctx.should_pause_invocation(event):
-                        return
+        async with aclosing(super()._run_async_impl(ctx)) as events:
+            async for event in events:
+                yield event
+                if event.author == "security_agent" and ctx.session.state.get("security_status") == "BLOCKED":
+                    return
 
 
 ala1_flow = Ala1FlowAgent(
@@ -63,22 +56,28 @@ ala1_flow = Ala1FlowAgent(
     ],
 )
 
-cloud_root_agent = Agent(
-    model=MODEL_FAST,
+
+class CloudCoordinatorAgent(BaseAgent):
+    async def _run_async_impl(
+        self,
+        ctx: InvocationContext,
+    ) -> AsyncGenerator[Event, None]:
+        actions = EventActions()
+        context = Context(ctx, event_actions=actions, node=self)
+        record_office_trace(context.state, "reception", "ROUTED", "ala1_flow")
+        yield Event(author=self.name, actions=actions)
+
+        for sub_agent in self.sub_agents:
+            async with aclosing(sub_agent.run_async(ctx)) as events:
+                async for event in events:
+                    yield event
+                    if ctx.should_pause_invocation(event):
+                        return
+
+
+cloud_root_agent = CloudCoordinatorAgent(
     name="cloud_coordinator",
-    description="Coordinator Agent da Recepcao; encaminha atendimentos para o fluxo supervisionado da Ala 1.",
-    generate_content_config=get_generate_config(MODEL_FAST),
-    before_agent_callback=_before_coordinator,
-    before_model_callback=security_before_model_callback,
-    after_model_callback=security_after_model_callback,
-    before_tool_callback=security_before_tool_callback,
-    instruction="""
-Voce e o Coordinator Agent do Projeto Cortex. Encaminhe toda solicitacao
-pedagogica para ala1_flow; nunca responda diretamente nem contorne as salas
-security_agent, customer_agent, professor_agent e supervisor_agent.
-Mantenha o professor como responsavel pela decisao pedagogica. Nao invente
-fontes, citacoes, lacunas ou resultados.
-""",
+    description="Coordinator Agent da Recepcao; encaminha diretamente para o fluxo supervisionado da Ala 1.",
     sub_agents=[ala1_flow],
 )
 
@@ -117,13 +116,42 @@ class CascadingRootAgent(BaseAgent):
                             if is_retryable_model_error(event.error_code):
                                 raise CloudModelsUnavailable(event.error_message or event.error_code)
                             raise RuntimeError(event.error_message or event.error_code)
-                        if event.turn_complete and event.content and event.content.parts:
-                            has_cloud_answer = has_cloud_answer or any(part.text for part in event.content.parts)
+                        if (
+                            event.author in {"supervisor_agent", "security_agent"}
+                            and not event.partial
+                            and event.content
+                            and event.content.parts
+                            and any(part.text for part in event.content.parts)
+                            and (
+                                event.turn_complete
+                                or event.author == "supervisor_agent"
+                                or ctx.session.state.get("security_status") == "BLOCKED"
+                            )
+                        ):
+                            has_cloud_answer = True
+                            if not event.turn_complete:
+                                event.turn_complete = True
                         yield event
                 if not has_cloud_answer:
                     raise CloudModelsUnavailable("Os modelos Gemini nao produziram resposta textual.")
-            except CloudModelsUnavailable:
+            except Exception as cloud_error:
+                if not isinstance(cloud_error, CloudModelsUnavailable) and not is_retryable_model_error(cloud_error):
+                    raise
+                logger.warning(
+                    "Camada cloud indisponivel (%s); acionando agente local enxuto (%s).",
+                    cloud_error,
+                    OLLAMA_FALLBACK_MODEL,
+                )
                 usage.use_ollama()
+                fallback_actions = EventActions()
+                fallback_ctx = Context(ctx, event_actions=fallback_actions, node=self)
+                record_office_trace(
+                    fallback_ctx.state,
+                    "reception",
+                    "FALLBACK_LOCAL",
+                    OLLAMA_FALLBACK_MODEL,
+                )
+                yield Event(author=self.name, actions=fallback_actions)
                 try:
                     has_local_answer = False
                     async with aclosing(local_fallback_agent.run_async(ctx)) as events:
@@ -132,18 +160,37 @@ class CascadingRootAgent(BaseAgent):
                                 if is_local_model_unavailable(event.error_code):
                                     raise CloudModelsUnavailable(event.error_message or event.error_code)
                                 raise RuntimeError(event.error_message or event.error_code)
-                            if event.turn_complete and event.content and event.content.parts:
-                                has_local_answer = has_local_answer or any(part.text for part in event.content.parts)
+                            if (
+                                not event.partial
+                                and event.content
+                                and event.content.parts
+                                and any(part.text for part in event.content.parts)
+                            ):
+                                has_local_answer = True
+                                if not event.turn_complete:
+                                    event.turn_complete = True
                             yield event
                     if not has_local_answer:
                         raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
                 except Exception as error:
-                    if not is_local_model_unavailable(error):
+                    if not isinstance(error, CloudModelsUnavailable) and not is_local_model_unavailable(error):
                         raise
-                    logger.exception("A contingencia Ollama esta indisponivel; o NestJS executara o nivel deterministico.")
+                    logger.warning(
+                        "Contingencia Ollama indisponivel (%s); o NestJS executara o nivel deterministico.",
+                        type(error).__name__,
+                    )
+                    det_actions = EventActions()
+                    det_ctx = Context(ctx, event_actions=det_actions, node=self)
+                    record_office_trace(
+                        det_ctx.state,
+                        "reception",
+                        "FALLBACK_DETERMINISTIC",
+                        "ollama_unavailable",
+                    )
                     yield Event(
                         invocation_id=ctx.invocation_id,
                         author=self.name,
+                        actions=det_actions,
                         error_code="503",
                         error_message="A contingencia local Ollama esta indisponivel.",
                     )

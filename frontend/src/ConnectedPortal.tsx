@@ -80,9 +80,20 @@ export default function ConnectedPortal({ user, onLogout }: { user: User; onLogo
   return <div className="connected-shell">
     <header className="connected-header"><img src="/brand/cortex-logo.png" alt="Cortéx Instituto de Aprendizagem" /><button className="button button--secondary" disabled={draftActive} onClick={logout}>Sair da conta</button></header>
     <main className="connected-main">
-      <p className="eyebrow">{user.roles.map(role => roleLabels[role]).join(' · ')}</p>
-      <h1>Olá, {user.name}.</h1><p className="lead">{academicAccess ? 'Sua rotina de aprendizagem, em um só lugar.' : 'O atendimento da comunidade, em um só lugar.'}</p>
-      <p className="connected-note">Ambiente de desenvolvimento com dados fictícios. Acesso, agenda, comunicados e atendimento conectados ao banco.</p>
+      <div className="connected-portal-bar">
+        <div className="connected-portal-bar__intro">
+          <p className="eyebrow">{user.roles.map(role => roleLabels[role]).join(' · ')} · Olá, {user.name}</p>
+          <p className="connected-note">{academicAccess ? 'Rotina acadêmica e agentes pedagógicos em um só painel.' : 'Atendimento institucional conectado.'} · Ambiente dev com dados fictícios.</p>
+        </div>
+        {['agenda', 'communications', 'teacher-dashboard', 'ai-panel', 'cortex-office'].includes(section) && contextOptions.length > 0 && (
+          <div className="connected-portal-bar__context" aria-label="Contexto acadêmico">
+            <label htmlFor="real-context">{canWrite ? 'Turma' : 'Estudante'}</label>
+            <select id="real-context" disabled={draftActive} value={selected} onChange={event => { setSelected(event.target.value); setNotice(''); }}>
+              {contextOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+        )}
+      </div>
       <nav className="connected-nav" aria-label="Serviços do portal">
         {academicAccess && <button className="button button--secondary" aria-current={section === 'agenda' ? 'page' : undefined} disabled={draftActive} onClick={() => setSection('agenda')}>Agenda</button>}
         {academicAccess && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'communications' ? 'page' : undefined} onClick={() => setSection('communications')}>Comunicados</button>}
@@ -97,11 +108,6 @@ export default function ConnectedPortal({ user, onLogout }: { user: User; onLogo
       {user.roles.includes('support') && <Availability onExpired={onLogout} />}
       {section === 'service' && <ServiceDesk user={user} onDraftChange={setDraftActive} onExpired={onLogout} />}
       {section === 'metrics' && <Operations onExpired={onLogout} />}
-      {['agenda', 'communications', 'teacher-dashboard', 'ai-panel', 'cortex-office'].includes(section) && <section className="connected-card" aria-label="Contexto acadêmico">
-        {contextOptions.length > 0 && <div className="field"><label htmlFor="real-context">{canWrite ? 'Turma' : 'Estudante'}</label><select id="real-context" disabled={draftActive} value={selected} onChange={event => { setSelected(event.target.value); setNotice(''); }}>{contextOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>}
-        {context && <h3>{context.name}</h3>}
-        {draftActive && <p>Conclua ou descarte o rascunho para trocar de turma ou abrir a agenda.</p>}
-      </section>}
       {section === 'support' && <Tickets user={user} onSessionExpired={onLogout} onDraftChange={setDraftActive} />}
       {section === 'teacher-dashboard' && canWrite && selected && <TeacherDashboard key={selected} classId={selected} className={context?.name || ''} onSessionExpired={onLogout} />}
       {section === 'teacher-dashboard' && !selected && <p role="status">{loading ? 'Carregando turmas…' : error || 'Nenhuma turma disponível para esta conta.'}</p>}

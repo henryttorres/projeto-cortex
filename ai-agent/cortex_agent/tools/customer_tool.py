@@ -2,20 +2,47 @@ from google.adk.tools import ToolContext
 from pydantic import ValidationError
 
 from ..callbacks.security_callbacks import contains_pii, contains_prompt_injection
-from .nestjs_client import get_student_context
+from .nestjs_client import get_learning_gaps, get_student_context, try_get_scope
 from .schemas import StudentAgentScope
 
 
 async def load_student_context(tool_context: ToolContext) -> dict[str, object]:
-    """Carrega o contexto pedagogico do aluno sem expor identificadores pessoais."""
+    """Carrega o contexto pedagogico do aluno ou da disciplina sem expor identificadores pessoais."""
     state = tool_context.state
     student_id = state.get("cortex_student_id")
     if student_id is None:
-        state["student_profile"] = None
-        state["learning_gaps_summary"] = ""
+        class_scope = try_get_scope(tool_context)
+        if class_scope is None:
+            state["student_profile"] = None
+            state["learning_gaps_summary"] = ""
+            return {
+                "loaded": False,
+                "message": "Nenhum estudante foi selecionado para este atendimento.",
+            }
+        try:
+            gaps = await get_learning_gaps(class_scope)
+        except Exception:
+            state["student_profile"] = None
+            state["learning_gaps_summary"] = ""
+            return {
+                "loaded": False,
+                "message": "Contexto da disciplina indisponivel no momento.",
+            }
+        safe_gaps: list[str] = []
+        omitted_gaps = 0
+        for gap in gaps:
+            if contains_pii(gap.description) or contains_prompt_injection(gap.description):
+                omitted_gaps += 1
+                continue
+            safe_gaps.append(f"{gap.kind}: {gap.description[:500]}")
+        state["student_profile"] = {"scope": "turma_disciplina"}
+        state["learning_gaps_summary"] = "\n".join(safe_gaps)
+        state["student_learning_gaps_omitted"] = omitted_gaps
         return {
-            "loaded": False,
-            "message": "Nenhum estudante foi selecionado para este atendimento.",
+            "loaded": True,
+            "gap_count": len(safe_gaps),
+            "omitted_count": omitted_gaps,
+            "message": f"learning_gaps={len(safe_gaps)}",
         }
 
     try:

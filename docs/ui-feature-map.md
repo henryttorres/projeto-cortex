@@ -56,32 +56,24 @@ painel. As operacoes de gravacao mostram estado ocupado e aviso de sucesso.
 
 ## Acervo e IA
 
-[`AiPanel.tsx`](../frontend/src/AiPanel.tsx) recebe a turma do portal. A
-disciplina e escolhida em `#ai-subject`; sem disciplina cadastrada, a UI orienta
-a cria-la no Painel docente.
+[`AiPanel.tsx`](../frontend/src/AiPanel.tsx) recebe a turma do portal em barra superior compacta com seletor `#ai-subject` e organiza a tela em duas colunas lado a lado:
 
-1. **Acervo:** seleciona arquivo `.txt` ou `.md` (ate 64 KB), ou cola texto
-   (ate 16.000 caracteres), informa titulo e origem e adiciona trechos a
-   `/classes/:classId/rag-chunks`.
-2. **Lacunas:** escolhe `duvida_recorrente`, `tentativa_cola` ou
-   `erro_conceitual`, descreve o sinal pedagogico e registra em
-   `/classes/:classId/learning-gaps`.
-3. **Diagnostico:** solicita a geracao e apresenta resumo, recomendacoes,
-   indicadores e autoria.
-4. **Assistente docente:** envia a pergunta para `/ai/assist`, mostra a resposta
-   como sugestao para revisao e lista citacoes `[chunkId]` quando disponiveis.
+1. **Assistente docente (coluna principal):** envia a pergunta para `/ai/assist`, exibe obrigatoriamente o selo de origem (`IA Cloud · ...`, `IA Local · ...` ou `Sem IA · Consulta determinística do acervo`) e lista citações `[chunkId]` quando disponíveis.
+2. **Acervo e Lacunas (coluna operacional com abas):**
+   - **Acervo da disciplina:** seleciona arquivo `.txt` ou `.md` (até 64 KB) ou cola texto (até 16.000 caracteres), informa título (`#rag-title`) e origem (`#rag-source`) e envia para `/classes/:classId/rag-chunks`.
+   - **Lacunas & Diagnóstico:** escolhe `#gap-kind` (`duvida_recorrente`, `tentativa_cola`, `erro_conceitual`), registra `#gap-description` em `/classes/:classId/learning-gaps` e gera o diagnóstico determinístico da turma em `/classes/:classId/diagnosis`.
 
-Os estados visiveis incluem carregamento, salvamento, erro, aviso, resposta,
-diagnostico e lista de lacunas. Trocar de disciplina limpa a resposta anterior.
-A UI alerta para nao registrar nomes ou dados pessoais nas lacunas.
+Os estados visíveis incluem carregamento, salvamento, erro, aviso, resposta com selo de proveniência, diagnóstico e lista de lacunas. Trocar de disciplina limpa a resposta anterior. A UI alerta para não registrar nomes ou dados pessoais nas lacunas.
 
-## Escritorio IA
+## Escritório IA
 
-[`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) implementa a secao
-`cortex-office` para professores e administradores. A planta apresenta seis
-salas, conectores SVG, inspetor de sala, modelo/mecanismo ativo, console para
-cinco seeds, dialogo sintetico de referencia, justificativas, historico
-persistido e eventos recebidos por SSE.
+[`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) implementa a seção `cortex-office` para professores e administradores em layout enxuto sem caixas empilhadas:
+
+- **Barra superior compacta:** exibe turma, seletor `#office-chat-subject`, status do SSE (`Stream conectado/reconectando/indisponível`), selo do modelo ativo na cascata e veredito do Supervisor (`APPROVED`, `BLOCKED`, `REVISION_REQUIRED`).
+- **Palco 2D pixelado (68% à esquerda — [`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx)):** `<canvas>` (`imageSmoothingEnabled = false`) na paleta `#0A192F` + `#00F0FF` + `#FFFFFF`, representando as 2 Alas, o corredor central, as 6 salas numeradas (`01 Recepção`, `02 Segurança e supervisão`, `03 Inteligência do aluno`, `04 Sala de aula`, `05 Lab de personas`, `06 Oficina Bugger`), a Área de Convivência (ping-pong animado e estação de café) e os 7 agentes animados com estados `IDLE`, `WALKING`, `WORKING`, `WAITING` e `ALERT`. Clicar em qualquer agente no canvas seleciona a sala correspondente no HUD e exibe balão de status ao vivo.
+- **HUD lateral direito (32% à direita):** card do agente/sala selecionada (com retrato `/office/agents/<id>-idle.webp`) e duas abas:
+  - **Chat ao Vivo:** histórico de conversa com `#office-chat-prompt` e selo obrigatório de transparência em 100% das respostas (`IA Cloud · gemini-flash-latest`, `IA Cloud · gemini-flash-lite-latest`, `IA Local · qwen2.5:1.5b (contingência)` ou `Sem IA · Consulta determinística do acervo (modelos indisponíveis)`).
+  - **Inspetor & Seeds:** metadados da sala, linha do tempo `office_trace` em tempo real, seletor `#teste1` a `#teste5`, fixture sintética, justificativas `PASS`/`FAIL` e histórico persistido no PostgreSQL.
 
 O escritorio divide a planta em duas alas:
 

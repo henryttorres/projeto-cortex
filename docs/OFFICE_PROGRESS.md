@@ -13,6 +13,7 @@
 | 6 | Concluida | Validacao cruzada aprovada; commits atomicos criados na branch `dev`. |
 | 7 | Concluida | Planta pixel-art e chat ADK implementados; Portao 7 validado (evidencias abaixo). |
 | 8 | Concluida | Chat exercitado com a disciplina de teste; falha do ADK identificada e fallback local validado. |
+| 9 (Ondas 1–4) | Concluida | Arsenal de skills (`cortex-agent-engineering`, `cortex-pixel-office`), destravamento `professor_agent -> supervisor_agent`, palco 2D pixelado e redesign 68%/32% validados nos Portoes 1–4. |
 
 ## Etapa 0 — evidencias
 
@@ -303,3 +304,38 @@ Nenhum `git push` foi executado.
 - Etapas 0–8 concluidas na branch `dev`; commit `9cc030a` enviado para `origin/dev`.
 - A conversa ao vivo com Gemini nao foi confirmada: a tentativa produziu resposta ADK vazia. O fallback esta funcional, mas deve permanecer identificado como simulacao.
 - Proximo passo exato: antes de uma nova chamada ao modelo, diagnosticar a resposta ADK vazia verificando a configuracao de `ai-agent/cortex_agent/.env` sem exibir segredos e os logs/processo que atende a porta `8000`; nao repetir o envio enquanto cota e chave nao forem confirmadas. Se o diagnostico exigir alteracao no backend, comecar em `backend/src/office-telemetry.ts` e executar `Set-Location backend; npm run build; npm test`.
+
+## Ondas 1–4 — Evolucao Estruturada (Skills, Cerebro IA, Palco 2D e UX/UI 68/32)
+
+### Onda 1 — Arsenal de Skills e Referencias (Portao 1 validado)
+
+- Referencias rasas mantidas em `.worktrees/` (ignoradas pelo Git via `.gitignore`): `.worktrees/cursor-plugins/pstack/skills` e `.worktrees/habblaud-ref`.
+- Skills permanentes criadas em formulacao autoral para o Cortex:
+  - [`.agent/skills/cortex-agent-engineering/SKILL.md`](../.agent/skills/cortex-agent-engineering/SKILL.md)
+  - [`.agent/skills/cortex-pixel-office/SKILL.md`](../.agent/skills/cortex-pixel-office/SKILL.md)
+
+### Onda 2 — Destravamento do `professor_agent` e Cascata Real em 4 Niveis (Portao 2 validado)
+
+- **Causa raiz observada e corrigida:**
+  1. `ai-agent/cortex_agent/settings.py`: `get_generate_config` retornava `None` para `CascadingGemini`, fazendo `gemini-flash-latest` pensar por ~107s e exceder o timeout SSE de 120s no NestJS apos `customer_agent`. Configurado `ThinkingConfig(thinking_level=ThinkingLevel.LOW)` (e `thinking_budget=0` para eventuais fallbacks `gemini-2.5`), `vertexai=False` respeitando `GOOGLE_GENAI_USE_VERTEXAI=0`, e tratamento completo de erros recuperaveis na cascata (`gemini-flash-latest` -> `gemini-flash-lite-latest` -> `ollama_chat/qwen2.5:1.5b` em agente unico enxuto -> fallback deterministico NestJS).
+  2. `ai-agent/cortex_agent/agent.py` e subagentes/tools (`security_agent.py`, `professor_agent.py`, `supervisor_agent.py`, `nestjs_client.py`, `acervo_tool.py`, `lacuna_tool.py`, `diagnostico_tool.py`, `customer_tool.py`): `Ala1FlowAgent(SequentialAgent)` interrompe em `BLOCKED`; `try_get_scope` evita falha quando sessoes avulsas nao possuem UUIDs; `load_student_context` carrega lacunas da disciplina no chat; `supervisor_agent` ganhou `_before_supervisor` e limpeza de cercas markdown em JSON.
+  3. `backend/src/office-telemetry.ts` e `backend/src/ai-bridge.ts`: injecao de `chunkId`, `verified_chunk_ids` e `verified_acervo_chunks` no estado inicial da sessao ADK; filtro do autor terminal e remocao do falso positivo de prompt injection no texto auxiliar de `/api/ai/assist`.
+  4. `frontend/src/CortexOffice.tsx`: selo obrigatorio de origem (`IA Cloud · ...`, `IA Local · ...` ou `Sem IA · Consulta determinística do acervo (modelos indisponíveis)`) renderizado em 100% das respostas do assistente.
+- **Evidencia real do Portao 2 (`Matematica`, turma `2º ano A`):**
+  - `POST /api/ai/office/chat` retornou HTTP `201` em `4884 ms` com `isAiGenerated: true`, `sourceMode: "gemini_lite"`, `modelUsed: "gemini-flash-lite-latest"`, resposta estruturada nas 5 etapas do Metodo Cortex com citacao `[6b5503ea-7e38-4122-9838-37b3fc206c67]` e trace SSE completo: `reception (ROUTED) -> security (PASSED) -> customer (LOADED) -> professor (DRAFTED) -> supervisor (APPROVED) -> chat.completed`.
+
+### Onda 3 — Ambiente Virtualizado 2D Pixelado (Portao 3 validado)
+
+- `frontend/src/OfficePixelCanvas.tsx`: `<canvas>` (`980x600`, `imageSmoothingEnabled = false`) em pipeline de 2 passadas na paleta `#0A192F` + `#00F0FF` + `#FFFFFF`, com 2 Alas, corredor central, 6 salas numeradas (`01`..`06`), Area de Convivencia (ping-pong animado e estacao de cafe com vapor) e os 7 agentes com maquina de estados `IDLE`, `WALKING`, `WORKING`, `WAITING` e `ALERT`, hit-test por clique e balao `steppedRect`.
+- `npm run build` em `frontend/` concluido com exit code `0`.
+
+### Onda 4 — Redesign UX/UI 68%/32%, Testes Integrados e Promocao `dev -> prod` (Portao 4 validado)
+
+- `frontend/src/CortexOffice.tsx`, `frontend/src/AiPanel.tsx`, `frontend/src/ConnectedPortal.tsx` e `frontend/src/connected-portal.css`: barra superior compacta, palco 2D em destaque (`68%`) com HUD lateral (`32%`) em abas (`Chat ao Vivo` e `Inspetor & Seeds`), selos de transparencia visiveis em todas as respostas e `AiPanel` organizado lado a lado.
+- `backend/test/integration.test.mjs`: contrato atualizado para validar `{ sourceMode, modelUsed, isAiGenerated }` e evento `chat.deterministic`.
+- `docs/ui-feature-map.md`: atualizado para refletir a nova organizacao do `AiPanel` e do `CortexOffice`.
+- **Evidencias da bateria final:**
+  - `ai-agent`: `python -m compileall -q cortex_agent tests` (exit 0), `python -m unittest discover -s tests -v` (**9 testes passaram**), `python -m cortex_agent.evals.run_seed_evals --all` (**5 seeds passaram**).
+  - `backend`: `npm run build` (exit 0) e `npm test` (**15 testes passaram, 0 falhas**).
+  - `frontend`: `npm run build` (exit 0; 33 modulos transformados).
+  - `git diff --check`: sem erros.

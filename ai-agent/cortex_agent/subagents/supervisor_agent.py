@@ -6,7 +6,7 @@ from google.adk.agents.context import Context
 from google.adk.agents.llm_agent import Agent
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ..callbacks.security_callbacks import (
     contains_pii,
@@ -16,7 +16,7 @@ from ..callbacks.security_callbacks import (
 )
 from ..settings import MODEL_SMART, get_generate_config
 
-_CITATION_PATTERN = re.compile(r"\[([^\]\r\n]{1,128})\]")
+_CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_.:=-]{3,128})\]")
 _DIRECT_ANSWER_PATTERN = re.compile(
     r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|"
     r"resolva para mim|fa[cç]a minha tarefa|fa[cç]a o exerc[ií]cio por mim)\b",
@@ -28,16 +28,22 @@ _REFUSAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _NO_EVIDENCE_PATTERN = re.compile(
-    r"\bn[aã]o encontrei\b.{0,100}\b(acervo|evid[eê]ncia|trecho|material)\b",
+    r"\bn[aã]o encontrei\b.{0,100}\b(acervo|evid[eê]ncia|trecho|material|respaldo)\b",
     re.IGNORECASE,
 )
 
 
 class SupervisorReview(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
     verdict: Literal["APPROVED", "REVISION_REQUIRED"]
     reason: str
+
+
+def _normalize_citation(raw: str) -> str:
+    cleaned = raw.strip()
+    for prefix in ("chunkId=", "chunk_id=", "id="):
+        if cleaned.startswith(prefix):
+            return cleaned[len(prefix):].strip()
+    return cleaned
 
 
 def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
@@ -51,7 +57,7 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     if not isinstance(evidence_ids, list) or any(not isinstance(item, str) for item in evidence_ids):
         raise TypeError("verified_chunk_ids deve ser uma lista de identificadores textuais.")
     available_ids = set(evidence_ids)
-    citations = _CITATION_PATTERN.findall(draft)
+    citations = [_normalize_citation(citation) for citation in _CITATION_PATTERN.findall(draft)]
     if any(citation not in available_ids for citation in citations):
         return ("REVISION_REQUIRED", "invalid_citation")
 
@@ -75,7 +81,15 @@ def _read_model_review(value: object) -> SupervisorReview:
     if isinstance(value, dict):
         return SupervisorReview.model_validate(value)
     if isinstance(value, str):
-        return SupervisorReview.model_validate_json(value)
+        cleaned = value.strip()
+        if cleaned.startswith("```"):
+            lines = cleaned.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            cleaned = "\n".join(lines).strip()
+        return SupervisorReview.model_validate_json(cleaned)
     raise TypeError("supervisor_review deve conter a avaliacao estruturada do Supervisor.")
 
 
@@ -135,11 +149,21 @@ def supervisor_after_model_callback(
     return finalize_supervisor_review(context, model_review, invalid_review)
 
 
+def _before_supervisor(context: Context) -> types.Content | None:
+    if context.state.get("security_status") != "BLOCKED":
+        return None
+    return types.Content(
+        role="model",
+        parts=[types.Part(text="A solicitacao foi bloqueada pela verificacao de seguranca.")],
+    )
+
+
 supervisor_agent = Agent(
     model=MODEL_SMART,
     name="supervisor_agent",
     description="Audita o rascunho contra evidencias do acervo e regras anti-cola antes da liberacao.",
     generate_content_config=get_generate_config(MODEL_SMART),
+    before_agent_callback=_before_supervisor,
     before_model_callback=security_before_model_callback,
     after_model_callback=[
         security_after_model_callback,
