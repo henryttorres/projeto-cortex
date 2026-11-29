@@ -187,7 +187,10 @@ def sanitize_math_delimiters(text: str) -> str:
         deduped = re.sub(r"\s+([,.;:?!])", r"\1", deduped).strip()
         if deduped:
             paragraphs.append(deduped)
-    return "\n\n".join(paragraphs).strip()
+    final_text = "\n\n".join(paragraphs).strip()
+    final_text = re.sub(r"\s*\[[^\]]*$", "", final_text)
+    final_text = re.sub(r"(?:\s|^)(?!\[)[^\s\[]*?(?:\d+[a-f-]*|[0-9a-f-]{4,})\]\s*$", "", final_text, flags=re.IGNORECASE)
+    return final_text.strip()
 
 
 def record_office_trace(

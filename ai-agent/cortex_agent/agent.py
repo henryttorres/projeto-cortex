@@ -30,6 +30,7 @@ from .settings import (
     source_metadata,
 )
 from .subagents.customer_agent import customer_agent
+from .subagents.ingest_agent import ingest_agent
 from .subagents.professor_agent import professor_agent
 from .subagents.security_agent import security_agent
 from .subagents.supervisor_agent import supervisor_agent
@@ -139,6 +140,12 @@ class CascadingRootAgent(BaseAgent):
         self,
         ctx: InvocationContext,
     ) -> AsyncGenerator[Event, None]:
+        if ctx.session.state.get("cortex_mode") == "ingest":
+            async with aclosing(ingest_agent.run_async(ctx)) as ingest_events:
+                async for event in ingest_events:
+                    yield event
+            return
+
         usage, token = begin_model_usage()
         try:
             has_cloud_answer = False

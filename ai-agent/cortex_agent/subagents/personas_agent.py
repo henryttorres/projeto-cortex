@@ -27,6 +27,7 @@ class PersonaSeed(BaseModel):
         "office_explanation",
         "clean_math_affine",
         "notebooklm_abstention",
+        "abstention_no_ghost_citation",
     ]
     query: str
     fixture: dict[str, object]

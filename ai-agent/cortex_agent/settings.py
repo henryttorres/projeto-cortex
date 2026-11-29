@@ -360,6 +360,7 @@ LOCAL_FALLBACK_MODEL = LiteLlm(
     api_base=OLLAMA_API_BASE,
     timeout=25,
     num_ctx=4096,
+    max_tokens=768,
     keep_alive="10m",
 )
 MODEL_FAST = CLOUD_MODEL
@@ -368,6 +369,7 @@ MODEL = CLOUD_MODEL
 
 retry_config = types.GenerateContentConfig(
     temperature=0.2,
+    max_output_tokens=2048,
     thinking_config=types.ThinkingConfig(
         thinking_level=types.ThinkingLevel.LOW,
     ),
