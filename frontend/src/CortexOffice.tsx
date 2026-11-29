@@ -36,6 +36,7 @@ type Subject = { id: string; name: string };
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
 type ChatMessage = { role: 'user' | 'assistant'; text: string; source?: AiSourceMetadata };
+type HudTab = 'chat' | 'inspector';
 type Room = {
   id: string;
   title: string;
@@ -46,12 +47,12 @@ type Room = {
 };
 
 const rooms: Room[] = [
-  { id: 'reception', title: 'Recepção', wing: 'ala1', agents: ['coordinator'], model: 'gemini-2.5-flash → gemini-2.5-flash-lite → qwen2.5:1.5b', purpose: 'Triagem e roteamento do atendimento.' },
-  { id: 'security', title: 'Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras + cascata Gemini / Ollama', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
-  { id: 'customer', title: 'Inteligência do aluno', wing: 'ala1', agents: ['customer'], model: 'NestJS + regras determinísticas', purpose: 'Carrega somente contexto pedagógico minimizado.' },
-  { id: 'classroom', title: 'Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-2.5-flash → gemini-2.5-flash-lite → qwen2.5:1.5b', purpose: 'Orientação pelo Método Cortéx com citações.' },
-  { id: 'personas', title: 'Laboratório de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística local', purpose: 'Executa fixtures sintéticas e seeds auditáveis.' },
-  { id: 'bugger', title: 'Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-2.5-flash → gemini-2.5-flash-lite → qwen2.5:1.5b', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
+  { id: 'reception', title: '01 Recepção', wing: 'ala1', agents: ['coordinator'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:1.5b', purpose: 'Triagem e roteamento do atendimento.' },
+  { id: 'security', title: '02 Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras + cascata Gemini / Ollama', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
+  { id: 'customer', title: '03 Inteligência do aluno', wing: 'ala1', agents: ['customer'], model: 'NestJS + regras determinísticas', purpose: 'Carrega somente contexto pedagógico minimizado.' },
+  { id: 'classroom', title: '04 Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:1.5b', purpose: 'Orientação pelo Método Cortéx com citações.' },
+  { id: 'personas', title: '05 Lab de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística local', purpose: 'Executa fixtures sintéticas e seeds auditáveis.' },
+  { id: 'bugger', title: '06 Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:1.5b', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
 ];
 
 const agentLabels: Record<OfficeAgentId, string> = {
@@ -64,13 +65,19 @@ const agentLabels: Record<OfficeAgentId, string> = {
   bugger: 'Bugger',
 };
 
-function aiSourceLabel(source: AiSourceMetadata): string {
-  if (!source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
+function aiSourceLabel(source?: AiSourceMetadata): string {
+  if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
     return 'Sem IA · Consulta determinística do acervo (modelos indisponíveis)';
   }
-  if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed}`;
-  if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed}`;
-  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '')} (contingência)`;
+  if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed || 'gemini-flash-latest'}`;
+  if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed || 'gemini-flash-lite-latest'}`;
+  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:1.5b'} (contingência)`;
+}
+
+function aiSourceTone(source?: AiSourceMetadata): 'cloud' | 'local' | 'no-ai' {
+  if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') return 'no-ai';
+  if (source.sourceMode === 'ollama_local') return 'local';
+  return 'cloud';
 }
 
 const seedOptions = [
@@ -121,7 +128,8 @@ function RoomAvatar({ agentId, assets, active }: {
   if (active && assets?.active) {
     return <video className="office-avatar__media" src={assets.active} autoPlay loop muted playsInline aria-label={`${agentLabels[agentId]} ativo`} />;
   }
-  if (assets?.idle) return <img className="office-avatar__media" src={assets.idle} alt="" />;
+  const idleSrc = assets?.idle || `/office/agents/${agentId}-idle.webp`;
+  if (idleSrc) return <img className="office-avatar__media" src={idleSrc} alt={agentLabels[agentId]} />;
   return <svg className="office-avatar__fallback" viewBox="0 0 64 64" aria-hidden="true">
     <circle cx="32" cy="32" r="26" />
     <path d="M20 38c3 5 7 7 12 7s9-2 12-7M23 27h.5M40.5 27h.5" />
@@ -136,6 +144,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
 }) {
   const [selectedRoom, setSelectedRoom] = useState('reception');
   const [selectedAgentId, setSelectedAgentId] = useState<OfficeAgentId>('coordinator');
+  const [hudTab, setHudTab] = useState<HudTab>('chat');
   const [activeRoom, setActiveRoom] = useState('');
   const [selectedSeed, setSelectedSeed] = useState<string>(seedOptions[0].id);
   const [runningSeed, setRunningSeed] = useState('');
@@ -258,6 +267,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   const verdict = supervisorEvent?.status
     || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
     || '';
+  const latestAssistantSource = [...chatMessages].reverse().find(msg => msg.role === 'assistant')?.source;
 
   async function runSeed() {
     setRunningSeed(selectedSeed);
@@ -312,19 +322,39 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   function selectAgent(agentId: OfficeAgentId, roomId: string) {
     setSelectedAgentId(agentId);
     setSelectedRoom(roomId);
+    setHudTab('inspector');
   }
 
   return <section className="cortex-office" aria-labelledby="cortex-office-title">
-    <header className="office-header">
-      <div>
+    <header className="office-topbar">
+      <div className="office-topbar__title">
         <p className="eyebrow">Escritório Virtual Cortéx</p>
         <h2 id="cortex-office-title">{className} · Escritório IA</h2>
-        <p>Observe o fluxo dos agentes, revise os resultados das seeds e acompanhe a telemetria desta turma.</p>
       </div>
-      <div className="office-status-group">
+
+      <div className="office-topbar__controls">
+        <label className="office-topbar__subject" htmlFor="office-chat-subject">
+          <span>Disciplina</span>
+          <select
+            id="office-chat-subject"
+            value={selectedSubjectId}
+            onChange={event => setSelectedSubjectId(event.target.value)}
+            disabled={subjectsLoading || !subjects.length || chatPending}
+          >
+            <option value="">{subjectsLoading ? 'Carregando…' : 'Selecione'}</option>
+            {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+          </select>
+        </label>
+
         <span className={`office-status office-status--${streamStatus}`} role="status">
-          <span aria-hidden="true" /> Stream {streamStatus === 'connected' ? 'conectado' : streamStatus === 'connecting' ? 'conectando' : streamStatus === 'reconnecting' ? 'reconectando' : 'indisponível'}
+          <span aria-hidden="true" />
+          SSE {streamStatus === 'connected' ? 'conectado' : streamStatus === 'connecting' ? 'conectando' : streamStatus === 'reconnecting' ? 'reconectando' : 'indisponível'}
         </span>
+
+        <span className={`office-model-pill office-model-pill--${latestAssistantSource ? aiSourceTone(latestAssistantSource) : 'cloud'}`}>
+          {latestAssistantSource ? aiSourceLabel(latestAssistantSource) : 'Modelo: gemini-flash-latest'}
+        </span>
+
         <span className={`office-verdict ${verdict === 'APPROVED' ? 'office-verdict--approved' : verdict === 'BLOCKED' ? 'office-verdict--blocked' : verdict === 'REVISION_REQUIRED' ? 'office-verdict--revision' : ''}`}>
           {verdict || 'SEM VEREDITO'}
         </span>
@@ -334,140 +364,166 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     {error && <p className="office-error" role="alert">{error}</p>}
     {notice && <p className="office-notice" role="status">{notice}</p>}
     {assetError && <p className="office-note" role="status">Usando avatares SVG de fallback. {assetError}</p>}
+    {!subjectsLoading && !subjects.length && <p className="office-note" role="status">Cadastre uma disciplina nesta turma no Painel docente para iniciar uma conversa com o agente.</p>}
 
-    <div className="office-workspace">
-      <section className="office-floor" aria-label="Planta do escritório com seis salas">
+    <div className="office-stage-layout">
+      <section className="office-floor" aria-label="Planta 2D do escritório com seis salas e área de convivência">
         <OfficePixelCanvas
           rooms={rooms}
           agentLabels={agentLabels}
           events={events}
           selectedAgentId={selectedAgentId}
+          busyMode={chatPending ? 'chat' : runningSeed ? 'seed' : 'idle'}
           onAgentSelect={selectAgent}
         />
       </section>
 
-      <aside className="office-inspector" aria-labelledby="office-inspector-title">
-        <p className="eyebrow">Inspetor de sala</p>
-        <h3 id="office-inspector-title">{selectedRoomData.title}</h3>
-        <p>{selectedRoomData.purpose}</p>
-        <div className="office-inspector__agent">
+      <aside className="office-hud" aria-label="HUD operacional do Escritório Cortéx">
+        <div className="office-hud__selected">
           <span className="office-inspector__portrait">
-            <RoomAvatar agentId={selectedAgentId} assets={assets?.agents[selectedAgentId]} active={false} />
+            <RoomAvatar agentId={selectedAgentId} assets={assets?.agents[selectedAgentId]} active={selectedRoomIsActive} />
           </span>
-          <div><strong>{agentLabels[selectedAgentId]}</strong><span>Agente selecionado</span></div>
+          <div className="office-hud__selected-meta">
+            <strong>{agentLabels[selectedAgentId]} · {selectedRoomData.title}</strong>
+            <span>{selectedRoomIsActive ? 'Processando evento ao vivo' : selectedRoomData.purpose}</span>
+          </div>
         </div>
-        <dl>
-          <div><dt>Agentes</dt><dd>{selectedRoomData.agents.map(agent => agentLabels[agent]).join(', ')}</dd></div>
-          <div><dt>Modelo / mecanismo</dt><dd>{selectedRoomData.model}</dd></div>
-          <div><dt>Atividade</dt><dd>{selectedRoomIsActive ? 'Processando evento' : 'Aguardando atividade'}</dd></div>
-        </dl>
-        <div className="office-inspector__logs">
-          <h4>Eventos recentes</h4>
-          {events.length
-            ? <ul>{events.slice(-4).reverse().map((event, index) => <li key={`${event.runId}-${event.timestamp}-${index}`}><strong>{event.room}</strong><span>{event.status} · {event.details}</span></li>)}</ul>
-            : <p>Nenhuma transição recebida para esta sessão.</p>}
-        </div>
-      </aside>
-    </div>
 
-    <section className="office-chat" aria-labelledby="office-chat-title">
-      <div className="office-chat__heading">
-        <div><p className="eyebrow">Conversa ao vivo · ADK</p><h3 id="office-chat-title">Conversar com o Escritório</h3></div>
-        <label htmlFor="office-chat-subject">Disciplina
-          <select
-            id="office-chat-subject"
-            value={selectedSubjectId}
-            onChange={event => setSelectedSubjectId(event.target.value)}
-            disabled={subjectsLoading || !subjects.length || chatPending}
+        <div className="office-hud__tabs" role="tablist" aria-label="Modos do HUD">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hudTab === 'chat'}
+            className={hudTab === 'chat' ? 'office-hud__tab office-hud__tab--active' : 'office-hud__tab'}
+            onClick={() => setHudTab('chat')}
           >
-            <option value="">{subjectsLoading ? 'Carregando disciplinas…' : 'Selecione uma disciplina'}</option>
-            {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
-          </select>
-        </label>
-      </div>
-      {!subjectsLoading && !subjects.length && <p role="status">Cadastre uma disciplina nesta turma para iniciar uma conversa com o agente.</p>}
-      <div className="office-chat__messages" aria-live="polite">
-        {chatMessages.length
-          ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}`} key={`${message.role}-${index}`}>
-            <strong>{message.role === 'user' ? 'Você' : 'Escritório Cortéx'}</strong>
-            {message.source && <span className="office-chat__simulation-note">{aiSourceLabel(message.source)}</span>}
-            <p>{message.text}</p>
-          </article>)
-          : <p className="office-chat__empty">A conversa usará o acervo e as ferramentas da disciplina selecionada.</p>}
-        {chatPending && <p className="office-chat__pending" role="status">O fluxo real dos agentes está em andamento…</p>}
-      </div>
-      <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
-        <label htmlFor="office-chat-prompt">Sua mensagem</label>
-        <textarea
-          id="office-chat-prompt"
-          value={chatPrompt}
-          onChange={event => setChatPrompt(event.target.value)}
-          maxLength={4000}
-          rows={3}
-          required
-          placeholder="Converse com os agentes sobre esta disciplina…"
-        />
-        <button className="office-run-button" type="submit" disabled={!selectedSubjectId || !chatPrompt.trim() || chatPending || Boolean(runningSeed)}>
-          {chatPending ? 'Aguardando resposta…' : 'Enviar ao Escritório'}
-        </button>
-      </form>
-    </section>
-
-    <section className="office-seeds" aria-labelledby="office-seeds-title">
-      <div className="office-seeds__heading">
-        <div><p className="eyebrow">Laboratório de simulação</p><h3 id="office-seeds-title">Console de seeds</h3></div>
-        <span>{loading ? 'Carregando histórico…' : `${runs.length} execução(ões) registrada(s)`}</span>
-      </div>
-      <div className="office-seed-picker" role="group" aria-label="Selecionar seed de avaliação">
-        {seedOptions.map(seed => <button
-          key={seed.id}
-          type="button"
-          className={selectedSeed === seed.id ? 'office-seed office-seed--selected' : 'office-seed'}
-          aria-pressed={selectedSeed === seed.id}
-          onClick={() => setSelectedSeed(seed.id)}
-        >
-          <strong>{seed.id}</strong><span>{seed.persona}</span>
-        </button>)}
-      </div>
-      <div className="office-seed-details">
-        <div>
-          <p className="office-seed-details__persona">{selectedSeedInfo.persona}</p>
-          <p>{selectedSeedInfo.description}</p>
-          <button type="button" className="office-run-button" disabled={Boolean(runningSeed) || chatPending} onClick={() => void runSeed()}>
-            {runningSeed ? `Executando ${runningSeed}…` : `Executar ${selectedSeed}`}
+            Chat ao Vivo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hudTab === 'inspector'}
+            className={hudTab === 'inspector' ? 'office-hud__tab office-hud__tab--active' : 'office-hud__tab'}
+            onClick={() => setHudTab('inspector')}
+          >
+            Inspetor & Seeds
           </button>
         </div>
-        <div className="office-dialogue">
-          <h4>Entrada sintética e resposta de referência</h4>
-          {latestResult?.dialogue
-            ? <>
-              <p><strong>Solicitação:</strong> {latestResult.dialogue.request}</p>
-              <p><strong>Fixture de referência:</strong> {latestResult.dialogue.reference || 'Bloqueio esperado antes de uma resposta do modelo.'}</p>
-              <p className="office-note">Fixture determinística; não é uma resposta gerada em tempo real.</p>
-            </>
-            : <p>Execute esta seed para carregar a solicitação sintética e seu resultado auditável.</p>}
-        </div>
-      </div>
-      {latestResult && <div className="office-evaluation">
-        <h4>Justificativas · {latestResult.status}</h4>
-        <ul>{latestResult.justification.map(check => <li key={check.name}><strong>{check.status}</strong> · {check.details}</li>)}</ul>
-      </div>}
-      <div className="office-history">
-        <h4>Histórico da turma</h4>
-        {runs.length
-          ? <ul>{runs.map(run => <li key={run.id}>
-            <button type="button" aria-pressed={selectedRun?.id === run.id} onClick={() => {
-              setSelectedRunId(run.id);
-              setSelectedSeed(run.seedId);
-              setEvents(eventsForRun(run));
-              setActiveRoom('');
-            }}>
-              <strong>{run.seedId}</strong><span className={`office-history__status office-history__status--${run.status}`}>{run.status.toUpperCase()}</span>
-              <time dateTime={run.createdAt}>{new Date(run.createdAt).toLocaleString('pt-BR')}</time>
-            </button>
-          </li>)}</ul>
-          : <p>Nenhuma seed executada para esta turma.</p>}
-      </div>
-    </section>
+
+        {hudTab === 'chat' ? (
+          <section className="office-hud__panel office-chat" aria-labelledby="office-chat-title">
+            <h3 id="office-chat-title" className="office-hud__sr-heading">Conversar com o Escritório</h3>
+            <div className="office-chat__messages" aria-live="polite">
+              {chatMessages.length
+                ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}`} key={`${message.role}-${index}`}>
+                  <div className="office-chat__message-head">
+                    <strong>{message.role === 'user' ? 'Você' : 'Escritório Cortéx'}</strong>
+                    {message.role === 'assistant' && (
+                      <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
+                        {aiSourceLabel(message.source)}
+                      </span>
+                    )}
+                  </div>
+                  <p>{message.text}</p>
+                </article>)
+                : <p className="office-chat__empty">Envie uma dúvida ou pedido pedagógico. Toda resposta exibe o selo exato do modelo ou fallback utilizado.</p>}
+              {chatPending && <p className="office-chat__pending" role="status">O fluxo real dos agentes está em andamento…</p>}
+            </div>
+
+            <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
+              <label htmlFor="office-chat-prompt">Sua mensagem</label>
+              <textarea
+                id="office-chat-prompt"
+                value={chatPrompt}
+                onChange={event => setChatPrompt(event.target.value)}
+                maxLength={4000}
+                rows={3}
+                required
+                placeholder="Converse com os agentes sobre esta disciplina…"
+              />
+              <button className="office-run-button" type="submit" disabled={!selectedSubjectId || !chatPrompt.trim() || chatPending || Boolean(runningSeed)}>
+                {chatPending ? 'Aguardando resposta…' : 'Enviar ao Escritório'}
+              </button>
+            </form>
+          </section>
+        ) : (
+          <section className="office-hud__panel office-inspector" aria-labelledby="office-inspector-title">
+            <div className="office-inspector__summary">
+              <h3 id="office-inspector-title">{selectedRoomData.title}</h3>
+              <dl>
+                <div><dt>Agentes</dt><dd>{selectedRoomData.agents.map(agent => agentLabels[agent]).join(', ')}</dd></div>
+                <div><dt>Cascata / mecanismo</dt><dd>{selectedRoomData.model}</dd></div>
+                <div><dt>Atividade</dt><dd>{selectedRoomIsActive ? 'Processando evento' : 'Aguardando atividade'}</dd></div>
+              </dl>
+            </div>
+
+            <div className="office-inspector__logs">
+              <h4>Trace ao vivo (office_trace)</h4>
+              {events.length
+                ? <ul>{events.slice(-6).reverse().map((event, index) => <li key={`${event.runId}-${event.timestamp}-${index}`}><strong>{event.room}</strong><span>{event.status} · {event.details}</span></li>)}</ul>
+                : <p>Nenhuma transição recebida para esta sessão.</p>}
+            </div>
+
+            <div className="office-seeds" aria-labelledby="office-seeds-title">
+              <div className="office-seeds__heading">
+                <h4 id="office-seeds-title">Seeds determinísticas</h4>
+                <span>{loading ? 'Carregando…' : `${runs.length} exec.`}</span>
+              </div>
+              <div className="office-seed-picker" role="group" aria-label="Selecionar seed de avaliação">
+                {seedOptions.map(seed => <button
+                  key={seed.id}
+                  type="button"
+                  className={selectedSeed === seed.id ? 'office-seed office-seed--selected' : 'office-seed'}
+                  aria-pressed={selectedSeed === seed.id}
+                  onClick={() => setSelectedSeed(seed.id)}
+                >
+                  <strong>{seed.id}</strong>
+                  <span>{seed.persona}</span>
+                </button>)}
+              </div>
+
+              <div className="office-seed-action">
+                <p><strong>{selectedSeedInfo.persona}:</strong> {selectedSeedInfo.description}</p>
+                <button type="button" className="office-run-button" disabled={Boolean(runningSeed) || chatPending} onClick={() => void runSeed()}>
+                  {runningSeed ? `Executando ${runningSeed}…` : `Executar ${selectedSeed}`}
+                </button>
+              </div>
+
+              {latestResult?.dialogue && (
+                <div className="office-dialogue">
+                  <p><strong>Entrada:</strong> {latestResult.dialogue.request}</p>
+                  <p><strong>Referência:</strong> {latestResult.dialogue.reference || 'Bloqueio esperado antes de uma resposta do modelo.'}</p>
+                </div>
+              )}
+
+              {latestResult && (
+                <div className="office-evaluation">
+                  <h4>Justificativas · {latestResult.status}</h4>
+                  <ul>{latestResult.justification.map(check => <li key={check.name}><strong>{check.status}</strong> · {check.details}</li>)}</ul>
+                </div>
+              )}
+
+              <div className="office-history">
+                <h4>Histórico da turma</h4>
+                {runs.length
+                  ? <ul>{runs.slice(0, 8).map(run => <li key={run.id}>
+                    <button type="button" aria-pressed={selectedRun?.id === run.id} onClick={() => {
+                      setSelectedRunId(run.id);
+                      setSelectedSeed(run.seedId);
+                      setEvents(eventsForRun(run));
+                      setActiveRoom('');
+                    }}>
+                      <strong>{run.seedId}</strong>
+                      <span className={`office-history__status office-history__status--${run.status}`}>{run.status.toUpperCase()}</span>
+                      <time dateTime={run.createdAt}>{new Date(run.createdAt).toLocaleString('pt-BR')}</time>
+                    </button>
+                  </li>)}</ul>
+                  : <p>Nenhuma seed executada para esta turma.</p>}
+              </div>
+            </div>
+          </section>
+        )}
+      </aside>
+    </div>
   </section>;
 }
