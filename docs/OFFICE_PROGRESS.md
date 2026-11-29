@@ -16,6 +16,7 @@
 | 9 (Ondas 1–4) | Concluida | Arsenal de skills (`cortex-agent-engineering`, `cortex-pixel-office`), destravamento `professor_agent -> supervisor_agent`, palco 2D pixelado e redesign 68%/32% validados nos Portoes 1–4. |
 | 10 (Fechamento Ondas 1–4) | Concluida | Tutoria progressiva 1 etapa/turno, filtro de stopwords no RAG, seed de `História`, NotebookLM dual, Recepção Guiada, proteção contra truncamento, upload híbrido até `20 MB` e 8º agente **Receptor Data** (`ingest_agent`) validados em testes e execução ao vivo na branch `dev`. |
 | 11 (Maquete Isométrica 2.5D) | Concluida | Refatoração de `OfficePixelCanvas.tsx` e ajuste em `CortexOffice.tsx` para motor isométrico 2:1 estilo Habbo Hotel com Átrio Central, emblema do Cérebro Cortéx, letreiro `Instituto Córtex de Aprendizagem`, 6 zonas + Lounge, 8 agentes em Z-sorting e validação visual completa na branch `dev`. |
+| 12 (Tileset Pixel-Art 16×16 + Átrio 2.5D) | Concluida | Integração de 20 sprites pixel-art (`modern-office-tileset-16x16` + `LICENSE.txt`) na planta 2.5D 3/4 de alta legibilidade, letreiro de fachada `INSTITUTO CÓRTEX DE APRENDIZAGEM`, Átrio Central com Cérebro Cortéx, espaçamento >= 154 px entre os 8 agentes e validação visual na branch `dev`. |
 
 ## Etapa 0 — evidencias
 
@@ -425,3 +426,17 @@ Nenhum `git push` foi executado.
 - `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
 - `git diff --check`: exit code 0; `referencias/` e `.adk/` fora do índice Git.
 - **Validação visual no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):** confirmados o letreiro `Instituto Córtex de Aprendizagem`, o emblema do Cérebro Cortéx no Átrio Central, os 8 avatares isométricos, câmera (`94%` -> `111%` -> `94%`, `Seguir`, toggles `Roster`/`Atividade`/`Inspetor`), clique no canvas selecionando `Professor · 04 Sala de aula` com retrato `/office/agents/professor-idle.webp` (`512px`) e zero erros de página (`pageErrors: []`).
+
+## Etapa 12 — Ambientação 2.5D com Tileset Pixel-Art 16×16 (`modern-office-tileset-16x16`) e Alta Legibilidade (`dev` -> `prod`)
+
+### Arquivos criados ou alterados
+
+- [`frontend/public/office/tiles/`](../frontend/public/office/tiles/): importação dos 20 sprites pixel-art em perspectiva 3/4 (`bookshelf`, `desk_monitor`, `desk`, `chair_office_up`, `chair_office_down`, `sofa`, `coffee_table`, `water_dispenser`, `printer`, `whiteboard`, `window`, `clock`, `filing_cabinet`, `laptop_open`, `mug`, `trash_bin`, `plant_big`, `plant_small`, `box_stack`, `door_wood`) + `LICENSE.txt` (Rubber Studio).
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx): evolução da planta 2.5D estilo Habblaud com fachada institucional **`INSTITUTO CÓRTEX DE APRENDIZAGEM`**, **Átrio Central** (`y: 368..454`) com divisórias de vidro translúcido e **emblema do Cérebro Cortéx**, mobiliário pixel-art do tileset renderizado em Offscreen Canvas (`imageSmoothingEnabled = false`), estação óptica `SCAN` do `Receptor Data`, espaçamento mínimo `>= 154 px` entre os 8 agentes sem sobreposição, ampulheta pixelada em `WAITING`, balões Habbo (`steppedRectPath`) e seleção direta para `ingest` e `supervisor`.
+
+### Evidências dos portões de verificação
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**); confirmados **24/24 assets** em `frontend/dist/office/agents/` e **20/20 sprites PNG** em `frontend/dist/office/tiles/`.
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- `git diff --check`: exit code 0; `referencias/` e `.adk/` fora do índice Git.
+- **Validação visual no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):** confirmados leitura clara à distância (zoom inicial `70%` -> `82%` -> `70%`), letreiro `INSTITUTO CÓRTEX DE APRENDIZAGEM` livre de sobreposição, Cérebro Cortéx no Átrio Central, 8 agentes bem distribuídos, mobiliário do tileset nítido, seleção do `Professor` com retrato `/office/agents/professor-idle.webp` (`512px`) e `pageErrors: []`.

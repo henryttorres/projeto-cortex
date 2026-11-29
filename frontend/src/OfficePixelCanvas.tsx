@@ -38,24 +38,18 @@ type Props = {
 };
 
 type Point = { x: number; y: number };
-type IsoPoint = { u: number; v: number };
-type ZoneId = 'reception' | 'security' | 'customer' | 'classroom' | 'personas' | 'bugger' | 'lounge' | 'atrium';
-
-type IsoZoneGeom = {
-  id: ZoneId;
+type RoomGeom = {
+  id: string;
   label: string;
-  u0: number;
-  v0: number;
-  u1: number;
-  v1: number;
-  door: IsoPoint;
-  floorMode: 'grid' | 'checker' | 'circuit' | 'tech';
-  wallHeight: number;
-  hasBackLeftWall: boolean;
-  hasBackRightWall: boolean;
-  hasFrontGlass?: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  doorX: number;
+  doorY: number;
+  floorType: 'wood' | 'slate' | 'checkered' | 'parquet' | 'tech';
+  accent: string;
 };
-
 type HitBox = { x: number; y: number; w: number; h: number; agentId: OfficeAgentId; roomId: string };
 type Walk = { key: string; agentId: OfficeAgentId; startedAt: number };
 type HoverCard = {
@@ -67,157 +61,54 @@ type HoverCard = {
   screenY: number;
 };
 
-// Isometric 2:1 projection constants
 const WORLD_W = 1480;
-const WORLD_H = 840;
+const WORLD_H = 920;
 const VIEW_W = 1040;
 const VIEW_H = 640;
-const ORIGIN_X = 740;
-const ORIGIN_Y = 132;
-const HALF_W = 26;
-const HALF_H = 13;
+const ATRIUM_Y = 411;
+const NAVY = '#0A192F';
+const NAVY_MID = '#102647';
+const CYAN = '#00F0FF';
+const WHITE = '#FFFFFF';
 const ZOOM_MIN = 0.55;
 const ZOOM_MAX = 2.6;
-const MODEL_CENTER_X = 740;
-const MODEL_CENTER_Y = 412;
 
-// Strictly Cortéx Dark Mode cold palette (zero warm colors)
-const BG_EXTERIOR = '#0A192F';
-const BG_VOID = '#061020';
-const WALL_MAIN = '#102647';
-const WALL_DARK = '#0B1C36';
-const WALL_TOP = '#183864';
-const WALL_TRIM = '#1E467A';
-const FLOOR_A = '#0D213D';
-const FLOOR_B = '#112A4C';
-const FLOOR_ATRIUM = '#0C1E38';
-const GLASS_FILL = 'rgba(0, 240, 255, 0.14)';
-const GLASS_REFLECT = 'rgba(255, 255, 255, 0.24)';
-const CYAN = '#00F0FF';
-const CYAN_SOFT = '#5CEEFF';
-const CYAN_DIM = '#1B5A7A';
-const SLATE_BLUE = '#1C3E66';
-const WHITE = '#FFFFFF';
-const SHADOW_COLOR = '#040B16';
+const TILE_FILES = [
+  'desk_monitor',
+  'desk',
+  'chair_office_up',
+  'chair_office_down',
+  'bookshelf',
+  'filing_cabinet',
+  'plant_big',
+  'plant_small',
+  'water_dispenser',
+  'printer',
+  'whiteboard',
+  'window',
+  'door_wood',
+  'clock',
+  'trash_bin',
+  'mug',
+  'laptop_open',
+  'sofa',
+  'coffee_table',
+  'box_stack',
+] as const;
 
-const ATRIUM_CENTER: IsoPoint = { u: 12, v: 12 };
+type TileKey = typeof TILE_FILES[number];
+type TileCache = Partial<Record<TileKey, HTMLImageElement>>;
 
-const ISO_ZONES: readonly IsoZoneGeom[] = [
-  {
-    id: 'customer',
-    label: '03 INTELIGÊNCIA & ACERVO',
-    u0: 0.5,
-    v0: 0,
-    u1: 6.5,
-    v1: 5,
-    door: { u: 6.5, v: 4.2 },
-    floorMode: 'grid',
-    wallHeight: 46,
-    hasBackLeftWall: true,
-    hasBackRightWall: true,
-    hasFrontGlass: true,
-  },
-  {
-    id: 'security',
-    label: '02 SEGURANÇA & SUPERVISÃO',
-    u0: 0,
-    v0: 8,
-    u1: 5.5,
-    v1: 15,
-    door: { u: 5.5, v: 11.5 },
-    floorMode: 'tech',
-    wallHeight: 46,
-    hasBackLeftWall: true,
-    hasBackRightWall: true,
-    hasFrontGlass: true,
-  },
-  {
-    id: 'personas',
-    label: '05 LAB DE PERSONAS',
-    u0: 9,
-    v0: 0,
-    u1: 16,
-    v1: 5,
-    door: { u: 12.5, v: 5 },
-    floorMode: 'tech',
-    wallHeight: 46,
-    hasBackLeftWall: true,
-    hasBackRightWall: true,
-    hasFrontGlass: true,
-  },
-  {
-    id: 'atrium',
-    label: 'ÁTRIO CENTRAL',
-    u0: 8,
-    v0: 8,
-    u1: 16,
-    v1: 16,
-    door: { u: 12, v: 12 },
-    floorMode: 'circuit',
-    wallHeight: 54,
-    hasBackLeftWall: true,
-    hasBackRightWall: true,
-    hasFrontGlass: true,
-  },
-  {
-    id: 'bugger',
-    label: '06 OFICINA BUGGER',
-    u0: 18.5,
-    v0: 4,
-    u1: 24.5,
-    v1: 10,
-    door: { u: 18.5, v: 8 },
-    floorMode: 'tech',
-    wallHeight: 46,
-    hasBackLeftWall: true,
-    hasBackRightWall: true,
-    hasFrontGlass: true,
-  },
-  {
-    id: 'reception',
-    label: '01 RECEPÇÃO & TRIAGEM',
-    u0: 4,
-    v0: 17,
-    u1: 11,
-    v1: 24,
-    door: { u: 9.5, v: 17 },
-    floorMode: 'checker',
-    wallHeight: 44,
-    hasBackLeftWall: true,
-    hasBackRightWall: false,
-    hasFrontGlass: true,
-  },
-  {
-    id: 'classroom',
-    label: '04 SALA DE AULA SOCRÁTICA',
-    u0: 18.5,
-    v0: 11.5,
-    u1: 25,
-    v1: 17.5,
-    door: { u: 18.5, v: 14.2 },
-    floorMode: 'grid',
-    wallHeight: 48,
-    hasBackLeftWall: false,
-    hasBackRightWall: true,
-    hasFrontGlass: true,
-  },
-  {
-    id: 'lounge',
-    label: 'CONVIVÊNCIA & LOUNGE',
-    u0: 13,
-    v0: 18,
-    u1: 20,
-    v1: 24,
-    door: { u: 15, v: 18 },
-    floorMode: 'checker',
-    wallHeight: 44,
-    hasBackLeftWall: false,
-    hasBackRightWall: false,
-    hasFrontGlass: true,
-  },
+const ROOM_GEOMS: readonly RoomGeom[] = [
+  { id: 'reception', label: '01 RECEPÇÃO & TRIAGEM', x: 220, y: 130, w: 340, h: 238, doorX: 390, doorY: 368, floorType: 'wood', accent: '#38bdf8' },
+  { id: 'security', label: '02 SEGURANÇA & SUPERVISÃO', x: 572, y: 130, w: 340, h: 238, doorX: 742, doorY: 368, floorType: 'slate', accent: '#2dd4bf' },
+  { id: 'customer', label: '03 INTELIGÊNCIA & ACERVO', x: 924, y: 130, w: 336, h: 238, doorX: 1092, doorY: 368, floorType: 'parquet', accent: '#60a5fa' },
+  { id: 'classroom', label: '04 SALA DE AULA SOCRÁTICA', x: 220, y: 454, w: 290, h: 286, doorX: 365, doorY: 454, floorType: 'wood', accent: '#34d399' },
+  { id: 'personas', label: '05 LAB DE PERSONAS', x: 834, y: 454, w: 210, h: 286, doorX: 939, doorY: 454, floorType: 'tech', accent: '#f59e0b' },
+  { id: 'bugger', label: '06 OFICINA BUGGER', x: 1050, y: 454, w: 210, h: 286, doorX: 1155, doorY: 454, floorType: 'tech', accent: '#fb7185' },
 ];
 
-const HOME_ROOM: Record<OfficeAgentId, Exclude<ZoneId, 'atrium' | 'lounge'>> = {
+const HOME_ROOM: Record<OfficeAgentId, string> = {
   coordinator: 'reception',
   ingest: 'reception',
   security: 'security',
@@ -228,26 +119,26 @@ const HOME_ROOM: Record<OfficeAgentId, Exclude<ZoneId, 'atrium' | 'lounge'>> = {
   bugger: 'bugger',
 };
 
-const WORK_SPOTS_ISO: Record<OfficeAgentId, IsoPoint> = {
-  coordinator: { u: 6.4, v: 20.4 },
-  ingest: { u: 9.4, v: 20.6 },
-  security: { u: 2.6, v: 10.6 },
-  supervisor: { u: 4.3, v: 13.4 },
-  customer: { u: 4.1, v: 3.4 },
-  professor: { u: 21.0, v: 13.0 },
-  personas: { u: 12.5, v: 3.3 },
-  bugger: { u: 21.4, v: 7.2 },
+const WORK_SPOTS: Record<OfficeAgentId, Point> = {
+  coordinator: { x: 334, y: 302 },
+  ingest: { x: 488, y: 296 },
+  security: { x: 668, y: 300 },
+  supervisor: { x: 822, y: 300 },
+  customer: { x: 1124, y: 302 },
+  professor: { x: 365, y: 592 },
+  personas: { x: 938, y: 634 },
+  bugger: { x: 1156, y: 634 },
 };
 
-const IDLE_SPOTS_ISO: Record<OfficeAgentId, IsoPoint> = {
-  coordinator: { u: 6.8, v: 19.8 },
-  ingest: { u: 14.0, v: 19.9 },
-  security: { u: 2.8, v: 11.2 },
-  supervisor: { u: 18.0, v: 19.2 },
-  customer: { u: 10.8, v: 11.2 },
-  professor: { u: 21.0, v: 13.7 },
-  personas: { u: 15.0, v: 21.7 },
-  bugger: { u: 18.9, v: 21.7 },
+const SOCIAL_SPOTS: Record<OfficeAgentId, Point> = {
+  coordinator: { x: 334, y: 302 },
+  ingest: { x: 748, y: 540 },
+  security: { x: 668, y: 300 },
+  supervisor: { x: 584, y: 540 },
+  customer: { x: 1124, y: 302 },
+  professor: { x: 365, y: 592 },
+  personas: { x: 588, y: 686 },
+  bugger: { x: 756, y: 686 },
 };
 
 const TRACE_AGENT: Record<string, OfficeAgentId> = {
@@ -264,34 +155,18 @@ const TRACE_AGENT: Record<string, OfficeAgentId> = {
 };
 
 const AGENT_BADGE_COLORS: Record<OfficeAgentId, string> = {
-  coordinator: CYAN,
-  ingest: '#67E8F9',
-  security: '#38BDF8',
-  supervisor: WHITE,
-  customer: '#7DD3FC',
-  professor: '#A5F3FC',
-  personas: '#22D3EE',
-  bugger: '#BAE6FD',
+  coordinator: '#00F0FF',
+  ingest: '#38bdf8',
+  security: '#2dd4bf',
+  supervisor: '#ffffff',
+  customer: '#60a5fa',
+  professor: '#34d399',
+  personas: '#fbbf24',
+  bugger: '#fb7185',
 };
 
 const CHAT_PIPELINE: readonly OfficeAgentId[] = ['coordinator', 'security', 'customer', 'professor', 'supervisor'];
 const PINGPONG_AGENTS: readonly OfficeAgentId[] = ['personas', 'bugger'];
-
-function isoToScreen(u: number, v: number, z = 0): Point {
-  return {
-    x: Math.round(ORIGIN_X + (u - v) * HALF_W),
-    y: Math.round(ORIGIN_Y + (u + v) * HALF_H - z),
-  };
-}
-
-function screenToIso(wx: number, wy: number): IsoPoint {
-  const dx = (wx - ORIGIN_X) / HALF_W;
-  const dy = (wy - ORIGIN_Y) / HALF_H;
-  return {
-    u: (dx + dy) / 2,
-    v: (dy - dx) / 2,
-  };
-}
 
 function isAlertStatus(status: string): boolean {
   return /BLOCKED|FAIL|FAILED|REVISION_REQUIRED|ERROR|NO_AI|ALERT/.test(status);
@@ -365,555 +240,405 @@ function txt(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, 
   ctx.textAlign = 'left';
 }
 
-function drawIsoPoly(
+function drawTileSprite(
   ctx: CanvasRenderingContext2D,
-  pts: readonly Point[],
-  fill?: string,
-  stroke?: string,
-  lineWidth = 1,
-  alpha = 1,
-): void {
-  if (!pts.length) return;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.beginPath();
-  ctx.moveTo(Math.round(pts[0].x), Math.round(pts[0].y));
-  for (let i = 1; i < pts.length; i++) {
-    ctx.lineTo(Math.round(pts[i].x), Math.round(pts[i].y));
-  }
-  ctx.closePath();
-  if (fill) {
-    ctx.fillStyle = fill;
-    ctx.fill();
-  }
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
-  }
-  ctx.restore();
+  tiles: TileCache,
+  key: TileKey,
+  x: number,
+  y: number,
+  scale = 2,
+): boolean {
+  const img = tiles[key];
+  if (!img || !img.complete || img.naturalWidth === 0) return false;
+  ctx.drawImage(
+    img,
+    Math.round(x),
+    Math.round(y),
+    Math.round(img.naturalWidth * scale),
+    Math.round(img.naturalHeight * scale),
+  );
+  return true;
 }
 
-function drawIsoTile(
-  ctx: CanvasRenderingContext2D,
-  u: number,
-  v: number,
-  w: number,
-  h: number,
-  z: number,
-  fill: string,
-  stroke?: string,
-  lineWidth = 1,
-  alpha = 1,
-): void {
-  const p0 = isoToScreen(u, v, z);
-  const p1 = isoToScreen(u + w, v, z);
-  const p2 = isoToScreen(u + w, v + h, z);
-  const p3 = isoToScreen(u, v + h, z);
-  drawIsoPoly(ctx, [p0, p1, p2, p3], fill, stroke, lineWidth, alpha);
+function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number, scale = 1): void {
+  const s = scale;
+  r(ctx, '#061512', x - 14 * s, y + 8 * s, 28 * s, 8 * s, 0.55);
+  r(ctx, '#4f3524', x - 4 * s, y - 6 * s, 8 * s, 16 * s);
+  r(ctx, '#1b4d3e', x - 16 * s, y - 28 * s, 32 * s, 24 * s);
+  r(ctx, '#276b53', x - 12 * s, y - 34 * s, 24 * s, 22 * s);
+  r(ctx, '#358a69', x - 8 * s, y - 32 * s, 14 * s, 10 * s);
 }
 
-function drawIsoBox(
-  ctx: CanvasRenderingContext2D,
-  u: number,
-  v: number,
-  du: number,
-  dv: number,
-  zBase: number,
-  height: number,
-  topColor: string,
-  leftColor: string,
-  rightColor: string,
-  edgeColor = CYAN,
-  edgeAlpha = 0.45,
-): void {
-  const t0 = isoToScreen(u, v, zBase + height);
-  const t1 = isoToScreen(u + du, v, zBase + height);
-  const t2 = isoToScreen(u + du, v + dv, zBase + height);
-  const t3 = isoToScreen(u, v + dv, zBase + height);
-
-  const b1 = isoToScreen(u + du, v, zBase);
-  const b2 = isoToScreen(u + du, v + dv, zBase);
-  const b3 = isoToScreen(u, v + dv, zBase);
-
-  drawIsoPoly(ctx, [t3, t2, b2, b3], leftColor, edgeColor, 1, edgeAlpha * 0.6);
-  drawIsoPoly(ctx, [t2, t1, b1, b2], rightColor, edgeColor, 1, edgeAlpha * 0.6);
-  drawIsoPoly(ctx, [t0, t1, t2, t3], topColor, edgeColor, 1, edgeAlpha);
-}
-
-function drawIsoGlassDivider(
-  ctx: CanvasRenderingContext2D,
-  u0: number,
-  v0: number,
-  u1: number,
-  v1: number,
-  height = 24,
-  zBase = 0,
-): void {
-  const b0 = isoToScreen(u0, v0, zBase);
-  const b1 = isoToScreen(u1, v1, zBase);
-  const t0 = isoToScreen(u0, v0, zBase + height);
-  const t1 = isoToScreen(u1, v1, zBase + height);
-  drawIsoPoly(ctx, [t0, t1, b1, b0], GLASS_FILL, CYAN, 1.2, 0.9);
-  ctx.save();
-  ctx.strokeStyle = GLASS_REFLECT;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(Math.round(t0.x + (t1.x - t0.x) * 0.25), Math.round(t0.y + (t1.y - t0.y) * 0.25 + 3));
-  ctx.lineTo(Math.round(b0.x + (b1.x - b0.x) * 0.45), Math.round(b0.y + (b1.y - b0.y) * 0.45 - 3));
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawIsoWallSegment(
-  ctx: CanvasRenderingContext2D,
-  u0: number,
-  v0: number,
-  u1: number,
-  v1: number,
-  height: number,
-  fill: string,
-  trimTop: string,
-  neonEdge = true,
-): void {
-  const b0 = isoToScreen(u0, v0, 0);
-  const b1 = isoToScreen(u1, v1, 0);
-  const t0 = isoToScreen(u0, v0, height);
-  const t1 = isoToScreen(u1, v1, height);
-  drawIsoPoly(ctx, [t0, t1, b1, b0], fill, WALL_TRIM, 1, 1);
-
-  // Top neon / coping edge
-  ctx.save();
-  ctx.strokeStyle = trimTop;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(t0.x, t0.y);
-  ctx.lineTo(t1.x, t1.y);
-  ctx.stroke();
-
-  if (neonEdge) {
-    ctx.strokeStyle = CYAN;
-    ctx.lineWidth = 1.5;
-    ctx.globalAlpha = 0.88;
-    ctx.beginPath();
-    ctx.moveTo(t0.x, t0.y);
-    ctx.lineTo(t1.x, t1.y);
-    ctx.stroke();
-    // Base neon baseboard
-    ctx.globalAlpha = 0.55;
-    ctx.beginPath();
-    ctx.moveTo(b0.x, b0.y);
-    ctx.lineTo(b1.x, b1.y);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function drawZoneShell(ctx: CanvasRenderingContext2D, zone: IsoZoneGeom): void {
-  const { u0, v0, u1, v1 } = zone;
-  const du = u1 - u0;
-  const dv = v1 - v0;
-
-  // Slab foundation (2.5D thickness)
-  const f1 = isoToScreen(u1, v0, 0);
-  const f2 = isoToScreen(u1, v1, 0);
-  const f3 = isoToScreen(u0, v1, 0);
-  const d1 = isoToScreen(u1, v0, -16);
-  const d2 = isoToScreen(u1, v1, -16);
-  const d3 = isoToScreen(u0, v1, -16);
-  drawIsoPoly(ctx, [f3, f2, d2, d3], WALL_DARK, CYAN_DIM, 1, 1);
-  drawIsoPoly(ctx, [f2, f1, d1, d2], '#071428', CYAN_DIM, 1, 1);
-
-  // Tile floor grid
-  for (let u = Math.floor(u0); u < u1; u += 1) {
-    for (let v = Math.floor(v0); v < v1; v += 1) {
-      const tw = Math.min(1, u1 - u);
-      const th = Math.min(1, v1 - v);
-      const even = (u + v) % 2 === 0;
-      const color = zone.id === 'atrium'
-        ? (even ? '#0B1D36' : FLOOR_ATRIUM)
-        : zone.floorMode === 'checker'
-          ? (even ? FLOOR_A : FLOOR_B)
-          : zone.floorMode === 'tech'
-            ? (even ? '#09182F' : '#0E2442')
-            : (even ? '#0B1E39' : '#0E2546');
-      drawIsoTile(ctx, u, v, tw, th, 0, color, '#173A63', 0.8, 0.96);
+function drawFloorPattern(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, type: RoomGeom['floorType']): void {
+  if (type === 'wood') {
+    r(ctx, '#262332', x, y, w, h);
+    for (let py = y; py < y + h; py += 12) {
+      r(ctx, '#1e1b28', x, py + 11, w, 1);
+      const offset = (Math.floor(py / 12) % 2) * 20;
+      for (let px = x + offset; px < x + w; px += 40) {
+        r(ctx, '#312c3f', px + 2, py + 2, 16, 4);
+        r(ctx, '#1b1824', px, py, 1, 11);
+      }
     }
-  }
-
-  // Glowing floor perimeter
-  drawIsoTile(ctx, u0, v0, du, dv, 0, 'transparent', CYAN, 1.6, zone.id === 'atrium' ? 0.85 : 0.52);
-
-  // Back-left wall (u = u0, v = v0..v1)
-  if (zone.hasBackLeftWall) {
-    drawIsoWallSegment(ctx, u0, v0, u0, v1, zone.wallHeight, WALL_DARK, WALL_TOP, true);
-  }
-  // Back-right wall (v = v0, u = u0..u1)
-  if (zone.hasBackRightWall) {
-    drawIsoWallSegment(ctx, u0, v0, u1, v0, zone.wallHeight, WALL_MAIN, WALL_TOP, true);
-  }
-
-  // Front translucent glass partitions leaving clear door gap
-  if (zone.hasFrontGlass) {
-    if (zone.id === 'atrium') {
-      drawIsoGlassDivider(ctx, 8, 16, 8.9, 16, 18);
-      drawIsoGlassDivider(ctx, 10.6, 16, 14.2, 16, 18);
-      drawIsoGlassDivider(ctx, 16, 8, 16, 13.2, 18);
-      drawIsoGlassDivider(ctx, 16, 15.2, 16, 16, 18);
-    } else if (zone.id === 'reception') {
-      drawIsoGlassDivider(ctx, 4, 24, 11, 24, 14);
-      drawIsoGlassDivider(ctx, 11, 17, 11, 24, 14);
-      drawIsoGlassDivider(ctx, 4, 17, 8.4, 17, 18);
-      drawIsoGlassDivider(ctx, 10.4, 17, 11, 17, 18);
-    } else if (zone.id === 'lounge') {
-      drawIsoGlassDivider(ctx, 13, 18, 14.2, 18, 16);
-      drawIsoGlassDivider(ctx, 15.8, 18, 20, 18, 16);
-      drawIsoGlassDivider(ctx, 13, 18, 13, 24, 14);
-    } else if (zone.id === 'classroom') {
-      drawIsoGlassDivider(ctx, 18.5, 11.5, 18.5, 13.4, 18);
-      drawIsoGlassDivider(ctx, 18.5, 15.1, 18.5, 17.5, 18);
-    } else if (zone.id === 'security') {
-      drawIsoGlassDivider(ctx, 5.5, 8, 5.5, 10.6, 18);
-      drawIsoGlassDivider(ctx, 5.5, 12.4, 5.5, 15, 18);
-    } else if (zone.id === 'personas') {
-      drawIsoGlassDivider(ctx, 9, 5, 11.6, 5, 18);
-      drawIsoGlassDivider(ctx, 13.4, 5, 16, 5, 18);
-    } else if (zone.id === 'bugger') {
-      drawIsoGlassDivider(ctx, 18.5, 4, 18.5, 7.1, 18);
-      drawIsoGlassDivider(ctx, 18.5, 8.9, 18.5, 10, 18);
+  } else if (type === 'checkered') {
+    r(ctx, '#13273d', x, y, w, h);
+    for (let py = y; py < y + h; py += 16) {
+      for (let px = x; px < x + w; px += 16) {
+        if (((px >> 4) + (py >> 4)) % 2 === 0) {
+          r(ctx, '#1a3450', px, py, Math.min(16, x + w - px), Math.min(16, y + h - py));
+        }
+      }
+    }
+  } else if (type === 'parquet') {
+    r(ctx, '#1a293d', x, y, w, h);
+    for (let py = y; py < y + h; py += 16) {
+      for (let px = x; px < x + w; px += 16) {
+        r(ctx, ((px + py) >> 4) % 2 ? '#1f324a' : '#162436', px + 1, py + 1, 14, 14);
+      }
+    }
+  } else if (type === 'tech') {
+    r(ctx, '#0c1d34', x, y, w, h);
+    for (let gx = x + 16; gx < x + w; gx += 16) r(ctx, '#14314f', gx, y, 1, h);
+    for (let gy = y + 16; gy < y + h; gy += 16) r(ctx, '#14314f', x, gy, w, 1);
+  } else {
+    r(ctx, '#13263d', x, y, w, h);
+    for (let py = y; py < y + h; py += 20) {
+      for (let px = x; px < x + w; px += 20) {
+        r(ctx, '#19314e', px + 2, py + 2, 16, 16);
+      }
     }
   }
 }
 
-function drawConnectorWalkways(ctx: CanvasRenderingContext2D): void {
-  const walkways: Array<[number, number, number, number]> = [
-    [6.5, 3.6, 8.2, 8.2],
-    [5.5, 11.0, 8.0, 12.2],
-    [12.0, 5.0, 13.2, 8.0],
-    [16.0, 7.4, 18.5, 8.6],
-    [9.0, 16.0, 10.2, 17.0],
-    [14.4, 16.0, 15.6, 18.0],
-    [16.0, 13.6, 18.5, 14.8],
-  ];
-  for (const [u0, v0, u1, v1] of walkways) {
-    drawIsoTile(ctx, u0, v0, u1 - u0, v1 - v0, -0.5, '#091B33', CYAN, 1.2, 0.72);
+function drawWall25D(ctx: CanvasRenderingContext2D, tiles: TileCache, x: number, y: number, w: number, hasWindows = true): void {
+  r(ctx, '#07111f', x, y, w, 6);
+  r(ctx, NAVY_MID, x, y + 6, w, 26);
+  r(ctx, '#2e5982', x, y + 6, w, 2);
+  r(ctx, '#0c1c33', x, y + 32, w, 4);
+  if (hasWindows && w >= 180) {
+    const winPositions = w >= 280 ? [x + 36, x + w - 92] : [x + w / 2 - 26];
+    for (const wx of winPositions) {
+      if (!drawTileSprite(ctx, tiles, 'window', wx, y - 6, 1.5)) {
+        r(ctx, '#07111f', wx - 2, y + 9, 54, 18);
+        r(ctx, '#72c5e8', wx, y + 11, 50, 14, 0.35);
+        r(ctx, WHITE, wx + 6, y + 13, 14, 2, 0.45);
+        r(ctx, '#0e223d', wx + 24, y + 11, 2, 14);
+      }
+    }
   }
 }
 
-function drawAtriumBrainEmblem(ctx: CanvasRenderingContext2D): void {
-  const center = isoToScreen(ATRIUM_CENTER.u, ATRIUM_CENTER.v, 0.5);
-  // Glowing tile frame
-  drawIsoTile(ctx, 9.7, 9.7, 4.6, 4.6, 0.4, '#08172E', CYAN, 2.2, 0.96);
-  drawIsoTile(ctx, 10.0, 10.0, 4.0, 4.0, 0.5, '#0B1F3D', CYAN_SOFT, 1, 0.45);
+function drawGlassPartition(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  r(ctx, 'rgba(0, 240, 255, 0.14)', x, y, w, h);
+  sr(ctx, CYAN, x, y, w, h, 1, 0.55);
+  r(ctx, WHITE, x + 2, y + 2, Math.max(2, w - 4), 1, 0.28);
+}
 
-  // Isometric plane matrix for crisp pixel-art circuit brain
-  ctx.save();
-  ctx.translate(center.x, center.y);
-  ctx.transform(HALF_W / 16, HALF_H / 16, -HALF_W / 16, HALF_H / 16, 0, 0);
+function drawFallbackDesk(ctx: CanvasRenderingContext2D, x: number, y: number, w = 80): void {
+  r(ctx, '#071324', x + 4, y + 32, w - 8, 6, 0.45);
+  r(ctx, '#9f7045', x, y, w, 28);
+  r(ctx, '#c79260', x + 2, y + 2, w - 4, 8);
+  const mx = x + w / 2 - 14;
+  r(ctx, '#071324', mx, y - 16, 28, 20);
+  r(ctx, '#102640', mx + 2, y - 14, 24, 14);
+  r(ctx, CYAN, mx + 4, y - 11, 14, 2, 0.8);
+}
 
-  // Circuit traces radiating from brain
-  ctx.strokeStyle = CYAN;
-  ctx.lineWidth = 1.6;
-  ctx.globalAlpha = 0.85;
-  for (const [x1, y1, x2, y2] of [
-    [-26, 0, -17, 0],
-    [17, 0, 26, 0],
-    [0, -26, 0, -17],
-    [0, 17, 0, 26],
-    [-22, -16, -13, -10],
-    [22, -16, 13, -10],
-    [-22, 16, -13, 10],
-    [22, 16, 13, 10],
+function drawAtriumBrainEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  r(ctx, '#07172b', cx - 48, cy - 28, 96, 56, 0.92);
+  sr(ctx, CYAN, cx - 48, cy - 28, 96, 56, 1.5, 0.8);
+  sr(ctx, CYAN, cx - 42, cy - 23, 84, 46, 1, 0.35);
+
+  // Circuit traces
+  for (const [lx, ly, lw, lh] of [
+    [cx - 38, cy - 1, 16, 2],
+    [cx + 22, cy - 1, 16, 2],
+    [cx - 1, cy - 20, 2, 8],
+    [cx - 1, cy + 12, 2, 8],
+    [cx - 32, cy - 14, 10, 2],
+    [cx + 22, cy - 14, 10, 2],
+    [cx - 32, cy + 12, 10, 2],
+    [cx + 22, cy + 12, 10, 2],
   ] as const) {
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-    ctx.fillStyle = WHITE;
-    ctx.fillRect(x1 - 1.5, y1 - 1.5, 3, 3);
+    r(ctx, CYAN, lx, ly, lw, lh, 0.72);
   }
 
-  // Left & Right brain hemispheres (circuit style)
-  ctx.fillStyle = '#0D2F52';
-  ctx.strokeStyle = CYAN;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(-16, -14, 14, 28, 6);
-  ctx.fill();
-  ctx.stroke();
+  // Left & Right brain hemispheres
+  r(ctx, '#0d3154', cx - 20, cy - 13, 18, 26);
+  sr(ctx, CYAN, cx - 20, cy - 13, 18, 26, 1.5, 0.95);
+  r(ctx, '#0d3154', cx + 2, cy - 13, 18, 26);
+  sr(ctx, CYAN, cx + 2, cy - 13, 18, 26, 1.5, 0.95);
 
-  ctx.beginPath();
-  ctx.roundRect(2, -14, 14, 28, 6);
-  ctx.fill();
-  ctx.stroke();
-
-  // Inner synaptic circuit lines & glowing nodes
-  ctx.strokeStyle = WHITE;
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(-12, -7);
-  ctx.lineTo(-6, -7);
-  ctx.lineTo(-6, 0);
-  ctx.lineTo(-12, 5);
-  ctx.moveTo(12, -7);
-  ctx.lineTo(6, -7);
-  ctx.lineTo(6, 4);
-  ctx.lineTo(11, 8);
-  ctx.moveTo(-2, 0);
-  ctx.lineTo(2, 0);
-  ctx.stroke();
-
-  ctx.fillStyle = WHITE;
-  for (const [nx, ny] of [[-12, -7], [-6, 0], [-12, 5], [12, -7], [6, 4], [11, 8]] as const) {
-    ctx.fillRect(nx - 1.5, ny - 1.5, 3, 3);
-  }
-  ctx.restore();
+  // Synaptic nodes
+  r(ctx, WHITE, cx - 15, cy - 7, 7, 2, 0.9);
+  r(ctx, WHITE, cx - 10, cy - 1, 6, 2, 0.9);
+  r(ctx, WHITE, cx - 15, cy + 5, 8, 2, 0.9);
+  r(ctx, WHITE, cx + 8, cy - 7, 7, 2, 0.9);
+  r(ctx, WHITE, cx + 6, cy + 2, 7, 2, 0.9);
+  r(ctx, CYAN, cx - 2, cy - 2, 4, 4, 0.95);
 }
 
-function drawAtriumWallSign(ctx: CanvasRenderingContext2D): void {
-  // Back-right wall of Atrium is v = 8, u = 8..16, height = 54
-  const signLeft = isoToScreen(9.0, 8.0, 44);
-  const signRight = isoToScreen(15.2, 8.0, 44);
-  const panelB0 = isoToScreen(8.8, 8.0, 14);
-  const panelB1 = isoToScreen(15.4, 8.0, 14);
-  const panelT0 = isoToScreen(8.8, 8.0, 48);
-  const panelT1 = isoToScreen(15.4, 8.0, 48);
-
-  drawIsoPoly(ctx, [panelT0, panelT1, panelB1, panelB0], '#08162B', CYAN, 1.5, 0.95);
-
-  const dx = signRight.x - signLeft.x;
-  const dy = signRight.y - signLeft.y;
-  const midX = (signLeft.x + signRight.x) / 2;
-  const midY = (signLeft.y + signRight.y) / 2 + 11;
-
-  ctx.save();
-  ctx.translate(midX, midY);
-  ctx.transform(1, dy / dx, 0, 1, 0, 0);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  // Crisp pixel-art institutional sign
-  ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-  ctx.fillStyle = '#040B16';
-  ctx.fillText('Instituto Córtex', 1, -6);
-  ctx.fillText('de Aprendizagem', 1, 9);
-
-  ctx.fillStyle = CYAN;
-  ctx.fillText('Instituto Córtex', 0, -7);
-  ctx.fillStyle = WHITE;
-  ctx.fillText('de Aprendizagem', 0, 8);
-  ctx.restore();
-}
-
-function drawIsoDesk(ctx: CanvasRenderingContext2D, u: number, v: number, du = 1.4, dv = 0.8, withChair = true): void {
-  drawIsoBox(ctx, u, v, du, dv, 0, 12, '#1D4476', '#132D52', '#0D213D', CYAN, 0.6);
-  // Monitor on desk
-  drawIsoBox(ctx, u + du * 0.28, v + dv * 0.25, 0.52, 0.26, 12, 11, '#102647', '#08172B', '#00F0FF', CYAN, 0.85);
-  if (withChair) {
-    drawIsoBox(ctx, u + du * 0.32, v + dv + 0.16, 0.48, 0.42, 0, 8, SLATE_BLUE, WALL_MAIN, WALL_DARK, CYAN, 0.45);
+function drawBookcaseFallback(ctx: CanvasRenderingContext2D, x: number, y: number, w = 58): void {
+  r(ctx, '#5c3d28', x, y, w, 46);
+  r(ctx, '#3c2618', x + 3, y + 4, w - 6, 12);
+  r(ctx, '#3c2618', x + 3, y + 20, w - 6, 12);
+  const colors = [CYAN, '#f59e0b', '#34d399', '#fb7185', WHITE];
+  for (let i = 0; i < 6; i++) {
+    r(ctx, colors[i % colors.length], x + 5 + i * 8, y + 6, 6, 9, 0.85);
+    r(ctx, colors[(i + 2) % colors.length], x + 5 + i * 8, y + 22, 6, 9, 0.85);
   }
 }
 
-function drawIsoBookcase(ctx: CanvasRenderingContext2D, u: number, v: number, du = 1.2, dv = 0.55): void {
-  drawIsoBox(ctx, u, v, du, dv, 0, 28, WALL_TOP, WALL_MAIN, WALL_DARK, CYAN, 0.5);
-  const bookColors = [CYAN, WHITE, '#67E8F9', '#38BDF8', '#93C5FD'];
-  for (let shelf = 0; shelf < 2; shelf++) {
-    const zShelf = 8 + shelf * 10;
-    for (let i = 0; i < 4; i++) {
-      drawIsoBox(
-        ctx,
-        u + 0.12 + i * 0.24,
-        v + dv * 0.62,
-        0.16,
-        0.18,
-        zShelf,
-        6,
-        bookColors[(i + shelf) % bookColors.length],
-        '#143963',
-        '#0E2847',
-        CYAN,
-        0.35,
-      );
-    }
-  }
+function drawHourglassIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, time: number): void {
+  const phase = Math.floor(time / 340) % 2;
+  const x = Math.round(cx - 5);
+  const y = Math.round(cy - 6);
+  r(ctx, '#071324', x - 1, y - 1, 12, 14, 0.88);
+  r(ctx, WHITE, x, y, 10, 2);
+  r(ctx, WHITE, x, y + 10, 10, 2);
+  r(ctx, CYAN, x + 1, y + 2, 8, 2);
+  r(ctx, CYAN, x + 3, y + 4, 4, 2);
+  r(ctx, phase === 0 ? WHITE : CYAN, x + 4, y + 6, 2, 2);
+  r(ctx, phase === 1 ? WHITE : CYAN, x + 2, y + 8, 6, 2);
 }
 
-function drawIsoServerRack(ctx: CanvasRenderingContext2D, u: number, v: number): void {
-  drawIsoBox(ctx, u, v, 0.72, 0.72, 0, 32, WALL_TRIM, '#0B1D36', '#081428', CYAN, 0.7);
-  // LED strips on front-left face
-  for (let i = 0; i < 4; i++) {
-    const p = isoToScreen(u + 0.22, v + 0.74, 6 + i * 6);
-    r(ctx, i % 2 === 0 ? CYAN : WHITE, p.x, p.y, 7, 2, 0.9);
-  }
-}
-
-function drawIsoPlant(ctx: CanvasRenderingContext2D, u: number, v: number): void {
-  drawIsoBox(ctx, u, v, 0.46, 0.46, 0, 8, '#1B416E', '#102847', '#0A1C33', CYAN, 0.4);
-  drawIsoBox(ctx, u + 0.04, v + 0.04, 0.38, 0.38, 8, 9, '#0F4D66', '#0A394D', '#072A3A', CYAN, 0.7);
-  drawIsoBox(ctx, u + 0.1, v + 0.1, 0.24, 0.24, 17, 6, '#1B7B91', '#11586B', '#0C4150', CYAN_SOFT, 0.75);
-}
-
-function drawAllStaticFurniture(ctx: CanvasRenderingContext2D): void {
-  // Zone 03: Customer / RAG Intelligence (u: 0.5..6.5, v: 0..5)
-  drawIsoBookcase(ctx, 1.0, 0.35, 1.3, 0.52);
-  drawIsoBookcase(ctx, 2.6, 0.35, 1.3, 0.52);
-  drawIsoBox(ctx, 4.3, 0.38, 1.1, 0.56, 0, 26, WALL_TRIM, '#0A203D', '#07162B', CYAN, 0.85);
-  const ragLabelPos = isoToScreen(4.85, 1.05, 22);
-  txt(ctx, 'RAG 20MB', ragLabelPos.x, ragLabelPos.y, CYAN, 7.5, 'center');
-  drawIsoDesk(ctx, 3.3, 2.2, 1.5, 0.85, true);
-  drawIsoPlant(ctx, 0.8, 3.9);
-
-  // Zone 02: Security & Supervision (u: 0..5.5, v: 8..15)
-  drawIsoServerRack(ctx, 0.35, 8.6);
-  drawIsoServerRack(ctx, 0.35, 9.7);
-  drawIsoServerRack(ctx, 0.35, 10.8);
-  // Wall audit monitors
-  const auditScreenA = isoToScreen(2.2, 8.05, 25);
-  r(ctx, '#061428', auditScreenA.x - 16, auditScreenA.y - 10, 32, 16);
-  sr(ctx, CYAN, auditScreenA.x - 16, auditScreenA.y - 10, 32, 16, 1, 0.8);
-  r(ctx, CYAN, auditScreenA.x - 12, auditScreenA.y - 5, 18, 2, 0.85);
-  r(ctx, WHITE, auditScreenA.x - 12, auditScreenA.y, 12, 2, 0.75);
-  drawIsoDesk(ctx, 1.9, 9.6, 1.3, 0.8, true);
-  drawIsoDesk(ctx, 3.6, 12.2, 1.3, 0.8, true);
-  const auditTag = isoToScreen(3.7, 8.05, 36);
-  txt(ctx, 'AUDIT', auditTag.x, auditTag.y, WHITE, 7.5, 'center');
-
-  // Zone 05: Personas Lab (#teste1..#teste5) (u: 9..16, v: 0..5)
-  drawIsoBox(ctx, 9.8, 1.3, 5.2, 0.9, 0, 12, '#1A3E6B', '#122B4D', '#0B1D36', CYAN, 0.7);
-  for (let i = 0; i < 5; i++) {
-    const tu = 10.05 + i * 0.98;
-    drawIsoBox(ctx, tu, 1.48, 0.58, 0.36, 12, 10, '#0C2442', '#091A32', '#00F0FF', CYAN, 0.9);
-    const numPos = isoToScreen(tu + 0.3, 2.0, 14);
-    txt(ctx, `#${i + 1}`, numPos.x, numPos.y, WHITE, 7, 'center');
-  }
-  // Central holographic pedestal
-  drawIsoBox(ctx, 12.1, 3.4, 0.9, 0.9, 0, 9, '#163D69', '#0E294A', '#091C34', CYAN, 0.9);
-  drawIsoTile(ctx, 12.25, 3.55, 0.6, 0.6, 10, CYAN, WHITE, 1, 0.45);
-  drawIsoPlant(ctx, 15.2, 0.5);
-
-  // Zone 06: Bugger Workshop (u: 18.5..24.5, v: 4..10)
-  drawIsoServerRack(ctx, 23.3, 4.4);
-  drawIsoDesk(ctx, 20.6, 5.6, 1.6, 0.88, true);
-  drawIsoBox(ctx, 19.2, 4.4, 1.1, 0.65, 0, 12, '#1B406D', '#122D4F', '#0B1D36', CYAN, 0.65);
-  const uiMapPos = isoToScreen(21.4, 4.05, 31);
-  r(ctx, '#061428', uiMapPos.x - 20, uiMapPos.y - 9, 40, 16);
-  sr(ctx, CYAN, uiMapPos.x - 20, uiMapPos.y - 9, 40, 16, 1, 0.8);
-  txt(ctx, 'UI MAP', uiMapPos.x, uiMapPos.y - 1, CYAN, 7, 'center');
-
-  // Zone 01: Reception & Receptor Data Optical Scanner (u: 4..11, v: 17..24)
-  // Curved/stepped Reception desk for Coordinator
-  drawIsoBox(ctx, 5.2, 18.8, 2.3, 0.78, 0, 14, '#1D497D', '#133259', '#0D2442', CYAN, 0.85);
-  drawIsoBox(ctx, 4.6, 19.2, 0.75, 1.4, 0, 14, '#1D497D', '#133259', '#0D2442', CYAN, 0.85);
-  drawIsoBox(ctx, 6.0, 19.0, 0.52, 0.25, 14, 10, '#0B1F3A', '#08162B', CYAN, WHITE, 0.8);
-  // Receptor Data optical scanner station
-  drawIsoBox(ctx, 8.6, 18.4, 1.7, 1.35, 0, 13, '#13375E', '#0B2340', '#08192E', CYAN, 0.95);
-  drawIsoTile(ctx, 8.85, 18.65, 1.2, 0.85, 13.5, '#092B45', CYAN, 1.6, 0.95);
-  const scanLabelPos = isoToScreen(9.45, 19.8, 13);
-  txt(ctx, 'SCAN', scanLabelPos.x, scanLabelPos.y, CYAN, 8, 'center');
-  // Visitor waiting chairs
-  drawIsoBox(ctx, 4.6, 22.3, 0.65, 0.65, 0, 8, SLATE_BLUE, WALL_MAIN, WALL_DARK, CYAN, 0.4);
-  drawIsoBox(ctx, 5.5, 22.3, 0.65, 0.65, 0, 8, SLATE_BLUE, WALL_MAIN, WALL_DARK, CYAN, 0.4);
-  drawIsoPlant(ctx, 4.4, 17.5);
-
-  // Zone 04: Socratic Classroom (u: 18.5..25, v: 11.5..17.5)
-  // Digital blackboard on back-right wall (v = 11.55)
-  const bbB0 = isoToScreen(20.0, 11.55, 16);
-  const bbB1 = isoToScreen(24.0, 11.55, 16);
-  const bbT0 = isoToScreen(20.0, 11.55, 40);
-  const bbT1 = isoToScreen(24.0, 11.55, 40);
-  drawIsoPoly(ctx, [bbT0, bbT1, bbB1, bbB0], '#081D33', CYAN, 1.8, 0.98);
-  const bbMidX = (bbT0.x + bbB1.x) / 2;
-  const bbMidY = (bbT0.y + bbB1.y) / 2;
-  ctx.save();
-  ctx.translate(bbMidX, bbMidY);
-  ctx.transform(1, (bbT1.y - bbT0.y) / Math.max(1, bbT1.x - bbT0.x), 0, 1, 0, 0);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-  ctx.fillStyle = WHITE;
-  ctx.fillText('f(x) = ax + b', 0, -2);
-  ctx.fillStyle = CYAN;
-  ctx.font = '700 7px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-  ctx.fillText('MÉTODO CÓRTEX', 0, 8);
-  ctx.restore();
-  // Professor desk + 4 student desks
-  drawIsoDesk(ctx, 20.4, 12.1, 1.4, 0.78, false);
-  for (const [du, dv] of [[19.5, 14.3], [21.6, 14.3], [19.5, 15.8], [21.6, 15.8]] as const) {
-    drawIsoDesk(ctx, du, dv, 1.05, 0.62, true);
-  }
-  drawIsoPlant(ctx, 24.1, 12.0);
-
-  // Social Lounge: Coffee counter + Sofas + Ping-Pong Table (u: 13..20, v: 18..24)
-  // Coffee counter & machine
-  drawIsoBox(ctx, 13.5, 18.6, 1.7, 0.8, 0, 13, '#1C4473', '#122F52', '#0C213B', CYAN, 0.7);
-  drawIsoBox(ctx, 13.8, 18.75, 0.55, 0.45, 13, 10, '#09182E', '#061121', '#14385E', CYAN, 0.85);
-  // Lounge rug + dark navy/cyan sofas
-  drawIsoTile(ctx, 14.6, 20.2, 4.6, 3.1, 0.3, '#0B2340', CYAN, 1, 0.5);
-  drawIsoBox(ctx, 15.6, 18.7, 2.2, 0.75, 0, 10, '#193C66', '#112B4A', '#0C1F38', CYAN, 0.6);
-  drawIsoBox(ctx, 18.8, 19.6, 0.75, 1.9, 0, 10, '#193C66', '#112B4A', '#0C1F38', CYAN, 0.6);
-  // Ping-Pong Table (u: 15.6..18.2, v: 20.6..22.0)
-  drawIsoBox(ctx, 15.6, 20.6, 2.6, 1.4, 0, 11, '#0E486B', '#0B3552', '#08273D', WHITE, 0.88);
-  // White net line across middle of ping-pong table (u = 16.9)
-  const netA = isoToScreen(16.9, 20.6, 13);
-  const netB = isoToScreen(16.9, 22.0, 13);
-  ctx.save();
-  ctx.strokeStyle = WHITE;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(netA.x, netA.y);
-  ctx.lineTo(netB.x, netB.y);
-  ctx.stroke();
-  ctx.restore();
-  drawIsoPlant(ctx, 13.4, 23.1);
-  drawIsoPlant(ctx, 19.2, 23.1);
-}
-
-function buildStaticWorldCanvas(): HTMLCanvasElement {
+function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   const off = document.createElement('canvas');
   off.width = WORLD_W;
   off.height = WORLD_H;
   const ctx = off.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
-  // Deep Cortéx Navy void with subtle cyber blueprint grid
-  r(ctx, BG_EXTERIOR, 0, 0, WORLD_W, WORLD_H);
-  r(ctx, BG_VOID, 0, 0, WORLD_W, 84, 0.4);
-  ctx.save();
-  ctx.strokeStyle = CYAN;
-  ctx.globalAlpha = 0.045;
-  ctx.lineWidth = 1;
-  for (let u = -8; u <= 34; u += 2) {
-    const a = isoToScreen(u, -8, 0);
-    const b = isoToScreen(u, 32, 0);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-  }
-  for (let v = -8; v <= 32; v += 2) {
-    const a = isoToScreen(-8, v, 0);
-    const b = isoToScreen(34, v, 0);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Isometric walkway bridges linking Atrium to all 6 zones + Lounge
-  drawConnectorWalkways(ctx);
-
-  // Zones drawn back-to-front (painter's order)
-  for (const zone of ISO_ZONES) {
-    drawZoneShell(ctx, zone);
+  // Exterior campus ground (rich dark emerald contrast)
+  r(ctx, '#122b25', 0, 0, WORLD_W, WORLD_H);
+  for (let y = 0; y < WORLD_H; y += 24) {
+    for (let x = 0; x < WORLD_W; x += 24) {
+      if ((x + y) % 48 === 0) r(ctx, '#16352d', x + 4, y + 4, 6, 3);
+      if ((x * 3 + y) % 72 === 0) r(ctx, '#1c4439', x + 12, y + 14, 4, 4);
+    }
   }
 
-  // Central Atrium Brain Emblem & Institutional Wall Sign
-  drawAtriumBrainEmblem(ctx);
-  drawAtriumWallSign(ctx);
+  // Bottom street road & sidewalk
+  r(ctx, '#303b4a', 0, 788, WORLD_W, 18);
+  r(ctx, '#141b26', 0, 806, WORLD_W, 114);
+  for (let x = 20; x < WORLD_W; x += 68) {
+    r(ctx, '#e2c15a', x, 856, 36, 4);
+  }
 
-  // All 2.5D isometric furniture
-  drawAllStaticFurniture(ctx);
+  // Sidewalk path from left entrance
+  r(ctx, '#36495c', 96, 384, 124, 54);
+  r(ctx, '#465e75', 96, 384, 34, 404);
+  r(ctx, '#1f2d3d', 84, 382, 12, 58);
+  txt(ctx, 'CX', 90, 411, CYAN, 8, 'center');
+
+  // Campus trees
+  for (const [tx, ty, sc] of [
+    [62, 140, 1.1], [150, 92, 0.9], [74, 290, 1.0], [160, 560, 1.15], [64, 675, 0.95],
+    [1345, 130, 1.1], [1420, 250, 0.95], [1330, 420, 1.05], [1410, 590, 1.1], [1350, 710, 0.9],
+    [350, 68, 0.95], [1130, 68, 0.95],
+  ] as const) {
+    drawTree(ctx, tx, ty, sc);
+  }
+
+  // Institutional Facade Sign at top of building (clearly readable with room labels clear below)
+  r(ctx, '#061121', 494, 52, 492, 42);
+  r(ctx, NAVY, 496, 54, 488, 38);
+  sr(ctx, CYAN, 496, 54, 488, 38, 2, 0.95);
+  r(ctx, CYAN, 520, 92, 6, 32, 0.65);
+  r(ctx, CYAN, 954, 92, 6, 32, 0.65);
+  txt(ctx, 'INSTITUTO CÓRTEX DE APRENDIZAGEM', 740, 73, WHITE, 16, 'center');
+
+  // Building outer shadow & frame
+  r(ctx, '#040b16', 210, 122, 1060, 630, 0.88);
+  sr(ctx, '#2b5970', 214, 124, 1052, 622, 4);
+
+  // Central Atrium floor (y: 368..454)
+  drawFloorPattern(ctx, 220, 368, 1040, 86, 'checkered');
+  r(ctx, '#2b5970', 218, 368, 6, 86);
+  drawAtriumBrainEmblem(ctx, 740, 404);
+  // Atrium benches & plants positioned away from Brain Emblem
+  r(ctx, '#8f6342', 432, 376, 46, 14);
+  r(ctx, '#8f6342', 994, 376, 46, 14);
+  if (!drawTileSprite(ctx, tiles, 'plant_small', 238, 376, 2)) {
+    r(ctx, '#2aa876', 240, 378, 16, 16);
+  }
+  if (!drawTileSprite(ctx, tiles, 'plant_small', 1216, 376, 2)) {
+    r(ctx, '#2aa876', 1218, 378, 16, 16);
+  }
+
+  // Draw the 6 main rooms
+  for (const room of ROOM_GEOMS) {
+    drawFloorPattern(ctx, room.x, room.y, room.w, room.h, room.floorType);
+    drawWall25D(ctx, tiles, room.x, room.y, room.w, room.id !== 'personas' && room.id !== 'bugger');
+    sr(ctx, '#2b5970', room.x, room.y, room.w, room.h, 2);
+
+    // Translucent glass partitions flanking the doorway toward the Central Atrium
+    if (room.y < ATRIUM_Y) {
+      drawGlassPartition(ctx, room.x + 8, room.y + room.h - 6, room.doorX - room.x - 36, 6);
+      drawGlassPartition(ctx, room.doorX + 28, room.y + room.h - 6, room.x + room.w - (room.doorX + 36), 6);
+    } else {
+      drawGlassPartition(ctx, room.x + 8, room.y, room.doorX - room.x - 36, 6);
+      drawGlassPartition(ctx, room.doorX + 28, room.y, room.x + room.w - (room.doorX + 36), 6);
+    }
+
+    // Illuminated cyan doorway threshold
+    r(ctx, '#1c3a57', room.doorX - 24, room.doorY - 3, 48, 8);
+    r(ctx, CYAN, room.doorX - 24, room.doorY - 2, 4, 4, 0.85);
+    r(ctx, CYAN, room.doorX + 20, room.doorY - 2, 4, 4, 0.85);
+  }
+
+  // Copa & Lounge (Social Wing at x=522..822, y=454..740)
+  drawFloorPattern(ctx, 522, 454, 300, 128, 'checkered');
+  drawFloorPattern(ctx, 522, 582, 300, 158, 'parquet');
+  drawWall25D(ctx, tiles, 522, 454, 300, true);
+  sr(ctx, '#2b5970', 522, 454, 300, 286, 2);
+  drawGlassPartition(ctx, 530, 454, 114, 6);
+  drawGlassPartition(ctx, 700, 454, 114, 6);
+  r(ctx, '#1c3a57', 648, 451, 48, 8);
+  r(ctx, CYAN, 648, 452, 4, 4, 0.85);
+  r(ctx, CYAN, 692, 452, 4, 4, 0.85);
+
+  // =========================================================================
+  // 01 RECEPTION & TRIAGE (Coordinator + Receptor Data Scanner)
+  // =========================================================================
+  r(ctx, '#163859', 268, 198, 260, 134, 0.55);
+  sr(ctx, CYAN, 268, 198, 260, 134, 1, 0.35);
+  drawTileSprite(ctx, tiles, 'clock', 374, 134, 2);
+  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 302, 224, 2)) {
+    drawFallbackDesk(ctx, 294, 240, 84);
+  }
+  drawTileSprite(ctx, tiles, 'mug', 344, 224, 1.5);
+  drawTileSprite(ctx, tiles, 'printer', 406, 226, 2);
+  drawTileSprite(ctx, tiles, 'trash_bin', 274, 296, 1.75);
+  drawTileSprite(ctx, tiles, 'sofa', 234, 174, 1.5);
+  drawTileSprite(ctx, tiles, 'plant_big', 506, 156, 1.6);
+  // Receptor Data optical scanner station
+  r(ctx, '#0a192f', 454, 218, 66, 44);
+  sr(ctx, CYAN, 454, 218, 66, 44, 1.5, 0.85);
+  r(ctx, '#102640', 460, 224, 54, 24);
+  r(ctx, CYAN, 466, 232, 42, 4, 0.55);
+  txt(ctx, 'SCAN', 487, 255, CYAN, 8, 'center');
+  r(ctx, '#071324', 340, 140, 100, 16);
+  txt(ctx, 'CORTÉX TRIAGEM', 390, 148, CYAN, 8, 'center');
+
+  // =========================================================================
+  // 02 SECURITY & SUPERVISION
+  // =========================================================================
+  r(ctx, '#132e4a', 606, 196, 272, 134, 0.65);
+  // Server racks with cyan LEDs
+  r(ctx, '#0a192f', 580, 166, 28, 54);
+  sr(ctx, CYAN, 580, 166, 28, 54, 1, 0.45);
+  r(ctx, '#0a192f', 612, 166, 28, 54);
+  sr(ctx, CYAN, 612, 166, 28, 54, 1, 0.45);
+  drawTileSprite(ctx, tiles, 'whiteboard', 710, 156, 1.75);
+  drawTileSprite(ctx, tiles, 'filing_cabinet', 862, 160, 1.75);
+  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 636, 224, 2)) {
+    drawFallbackDesk(ctx, 634, 240, 80);
+  }
+  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 790, 224, 2)) {
+    drawFallbackDesk(ctx, 768, 240, 80);
+  }
+  drawTileSprite(ctx, tiles, 'laptop_open', 762, 234, 1.75);
+  r(ctx, '#0e223d', 710, 136, 64, 17);
+  txt(ctx, 'AUDIT', 742, 145, WHITE, 9, 'center');
+
+  // =========================================================================
+  // 03 CUSTOMER INTELLIGENCE & RAG
+  // =========================================================================
+  r(ctx, '#1a3654', 964, 198, 258, 132, 0.6);
+  if (!drawTileSprite(ctx, tiles, 'bookshelf', 936, 154, 1.85)) {
+    drawBookcaseFallback(ctx, 942, 166, 62);
+  }
+  if (!drawTileSprite(ctx, tiles, 'bookshelf', 998, 154, 1.85)) {
+    drawBookcaseFallback(ctx, 1004, 166, 56);
+  }
+  r(ctx, '#0a192f', 1064, 164, 42, 52);
+  sr(ctx, CYAN, 1064, 164, 42, 52, 1, 0.6);
+  for (let i = 0; i < 4; i++) r(ctx, '#60a5fa', 1070, 172 + i * 9, 30, 4);
+  txt(ctx, 'RAG 20M', 1085, 224, CYAN, 7, 'center');
+  drawTileSprite(ctx, tiles, 'filing_cabinet', 1114, 160, 1.75);
+  drawTileSprite(ctx, tiles, 'plant_big', 1196, 156, 1.65);
+  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 1092, 224, 2)) {
+    drawFallbackDesk(ctx, 1076, 240, 84);
+  }
+  drawTileSprite(ctx, tiles, 'mug', 1152, 234, 1.5);
+
+  // =========================================================================
+  // 04 SOCRATIC CLASSROOM (Professor + f(x) = ax + b)
+  // =========================================================================
+  r(ctx, '#183e35', 274, 464, 186, 26);
+  sr(ctx, '#8f6342', 274, 464, 186, 26, 2);
+  txt(ctx, 'f(x) = ax + b', 367, 477, WHITE, 10, 'center');
+  r(ctx, '#18374d', 252, 526, 226, 188, 0.55);
+  drawTileSprite(ctx, tiles, 'bookshelf', 224, 492, 1.5);
+  drawTileSprite(ctx, tiles, 'plant_small', 468, 496, 2);
+  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 333, 520, 2)) {
+    drawFallbackDesk(ctx, 323, 536, 84);
+  }
+  for (const [dx, dy] of [[266, 614], [398, 614], [266, 672], [398, 672]] as const) {
+    if (!drawTileSprite(ctx, tiles, 'desk', dx, dy, 1.75)) {
+      r(ctx, '#8f6342', dx, dy, 48, 22);
+    }
+    drawTileSprite(ctx, tiles, 'laptop_open', dx + 14, dy + 2, 1.5);
+    drawTileSprite(ctx, tiles, 'chair_office_up', dx + 16, dy + 32, 1.35);
+  }
+
+  // =========================================================================
+  // COPA & LOUNGE (Ping-Pong, Sofas & Coffee)
+  // =========================================================================
+  r(ctx, '#c79260', 540, 492, 144, 24);
+  r(ctx, '#071324', 554, 476, 28, 18);
+  r(ctx, CYAN, 560, 480, 16, 6);
+  drawTileSprite(ctx, tiles, 'mug', 598, 472, 1.5);
+  drawTileSprite(ctx, tiles, 'mug', 624, 472, 1.5);
+  if (!drawTileSprite(ctx, tiles, 'water_dispenser', 768, 468, 1.8)) {
+    r(ctx, '#60a5fa', 762, 482, 42, 24);
+  }
+  drawTileSprite(ctx, tiles, 'trash_bin', 730, 496, 1.65);
+  drawTileSprite(ctx, tiles, 'plant_small', 528, 536, 1.75);
+
+  // Lounge carpet + sofas + coffee table + ping-pong
+  r(ctx, '#18394f', 544, 594, 256, 132, 0.7);
+  if (!drawTileSprite(ctx, tiles, 'sofa', 538, 578, 1.75)) {
+    r(ctx, '#224c6b', 544, 596, 72, 24);
+  }
+  if (!drawTileSprite(ctx, tiles, 'sofa', 722, 578, 1.75)) {
+    r(ctx, '#224c6b', 728, 596, 72, 24);
+  }
+  drawTileSprite(ctx, tiles, 'coffee_table', 644, 598, 1.75);
+  // Ping-pong table static base
+  r(ctx, '#0e4c6b', 606, 660, 132, 44);
+  sr(ctx, WHITE, 606, 660, 132, 44, 2);
+  r(ctx, WHITE, 671, 658, 2, 48);
+  drawTileSprite(ctx, tiles, 'plant_small', 526, 698, 1.75);
+  drawTileSprite(ctx, tiles, 'plant_small', 786, 698, 1.75);
+
+  // =========================================================================
+  // 05 PERSONAS LAB & 06 BUGGER WORKSHOP
+  // =========================================================================
+  r(ctx, CYAN, 1044, 490, 3, 246, 0.45);
+  // 05 Personas
+  drawTileSprite(ctx, tiles, 'whiteboard', 892, 464, 1.75);
+  drawTileSprite(ctx, tiles, 'box_stack', 996, 486, 1.65);
+  r(ctx, '#9f7045', 854, 566, 168, 24);
+  for (let i = 0; i < 5; i++) {
+    const tx = 864 + i * 32;
+    r(ctx, '#071324', tx, 548, 22, 16);
+    r(ctx, CYAN, tx + 3, 551, 16, 10, 0.72);
+    txt(ctx, `#${i + 1}`, tx + 11, 578, WHITE, 7, 'center');
+  }
+  drawTileSprite(ctx, tiles, 'chair_office_up', 924, 628, 1.5);
+
+  // 06 Bugger
+  r(ctx, '#0e223d', 1068, 462, 86, 22);
+  txt(ctx, 'UI MAP', 1111, 473, CYAN, 8, 'center');
+  drawTileSprite(ctx, tiles, 'clock', 1168, 462, 1.6);
+  drawTileSprite(ctx, tiles, 'filing_cabinet', 1216, 486, 1.75);
+  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 1124, 542, 2)) {
+    drawFallbackDesk(ctx, 1114, 558, 84);
+  }
+  drawTileSprite(ctx, tiles, 'printer', 1072, 562, 2);
+  drawTileSprite(ctx, tiles, 'plant_big', 1198, 666, 1.5);
 
   return off;
 }
@@ -936,60 +661,50 @@ function steppedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w:
 }
 
 function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, rawText: string, alert: boolean): void {
-  ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-  const maxWidth = 224;
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+  const maxWidth = 236;
   let text = rawText;
   while (text.length > 8 && ctx.measureText(text).width > maxWidth - 18) {
     text = `${text.slice(0, -2)}…`;
   }
   const w = Math.min(maxWidth, Math.max(88, Math.ceil(ctx.measureText(text).width) + 20));
-  const h = 22;
+  const h = 23;
   const bx = Math.max(12, Math.min(VIEW_W - w - 12, Math.round(x - w / 2)));
-  const by = Math.max(36, Math.round(y - h - 10));
+  const by = Math.max(46, Math.round(y - h - 10));
 
   ctx.save();
   steppedRectPath(ctx, bx, by, w, h, 3);
-  ctx.fillStyle = alert ? WHITE : '#07172E';
+  ctx.fillStyle = alert ? WHITE : '#0b182c';
   ctx.fill();
   ctx.lineWidth = 1.8;
-  ctx.strokeStyle = alert ? CYAN : CYAN;
+  ctx.strokeStyle = alert ? WHITE : CYAN;
   ctx.stroke();
 
   const tx = Math.max(bx + 10, Math.min(bx + w - 10, Math.round(x)));
   r(ctx, alert ? WHITE : CYAN, tx - 2, by + h, 4, 4);
-  txt(ctx, text, bx + w / 2, by + h / 2, alert ? BG_EXTERIOR : WHITE, 10, 'center');
+  txt(ctx, text, bx + w / 2, by + h / 2, alert ? NAVY : WHITE, 10, 'center');
   ctx.restore();
-}
-
-function drawHourglassIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, time: number): void {
-  const phase = Math.floor(time / 340) % 2;
-  const x = Math.round(cx - 5);
-  const y = Math.round(cy - 6);
-  r(ctx, BG_VOID, x - 1, y - 1, 12, 14, 0.85);
-  r(ctx, WHITE, x, y, 10, 2);
-  r(ctx, WHITE, x, y + 10, 10, 2);
-  r(ctx, CYAN, x + 1, y + 2, 8, 2);
-  r(ctx, CYAN, x + 3, y + 4, 4, 2);
-  r(ctx, phase === 0 ? WHITE : CYAN, x + 4, y + 6, 2, 2);
-  r(ctx, phase === 1 ? WHITE : CYAN, x + 2, y + 8, 6, 2);
 }
 
 function traceKey(event?: OfficePixelEvent): string {
   return event ? `${event.runId}:${event.timestamp}:${event.type}:${event.room}:${event.status}` : '';
 }
 
-function interpolateIsoWaypoints(pts: readonly IsoPoint[], progress: number): IsoPoint {
-  if (pts.length === 0) return ATRIUM_CENTER;
-  if (pts.length === 1 || progress <= 0) return pts[0];
-  if (progress >= 1) return pts[pts.length - 1];
-  const segments = pts.length - 1;
-  const scaled = progress * segments;
-  const idx = Math.min(segments - 1, Math.floor(scaled));
-  const localT = scaled - idx;
-  return {
-    u: pts[idx].u + (pts[idx + 1].u - pts[idx].u) * localT,
-    v: pts[idx].v + (pts[idx + 1].v - pts[idx].v) * localT,
-  };
+function interpolatePath(start: Point, midA: Point, midB: Point, end: Point, progress: number): Point {
+  if (progress < 0.25) {
+    const t = progress / 0.25;
+    return { x: start.x + (midA.x - start.x) * t, y: start.y + (midA.y - start.y) * t };
+  }
+  if (progress < 0.55) {
+    const t = (progress - 0.25) / 0.3;
+    return { x: midA.x + (740 - midA.x) * t, y: midA.y + (ATRIUM_Y - midA.y) * t };
+  }
+  if (progress < 0.8) {
+    const t = (progress - 0.55) / 0.25;
+    return { x: 740 + (midB.x - 740) * t, y: ATRIUM_Y + (midB.y - ATRIUM_Y) * t };
+  }
+  const t = (progress - 0.8) / 0.2;
+  return { x: midB.x + (end.x - midB.x) * t, y: midB.y + (end.y - midB.y) * t };
 }
 
 export default function OfficePixelCanvas({
@@ -1011,6 +726,7 @@ export default function OfficePixelCanvas({
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const tileCacheRef = useRef<TileCache>({});
   const spriteCacheRef = useRef<Partial<Record<OfficeAgentId, HTMLImageElement>>>({});
   const hitBoxesRef = useRef<HitBox[]>([]);
   const lastWalkKeyRef = useRef('');
@@ -1018,10 +734,10 @@ export default function OfficePixelCanvas({
   const drawNowRef = useRef<((now?: number) => void) | null>(null);
   const latestEvent = events[events.length - 1];
 
-  const fitZoom = Math.max(ZOOM_MIN, Math.min((VIEW_W - 64) / 1040, (VIEW_H - 52) / 624));
+  const fitZoom = Math.max(ZOOM_MIN, Math.min(VIEW_W / WORLD_W, VIEW_H / WORLD_H));
   const cameraRef = useRef({
-    x: MODEL_CENTER_X,
-    y: MODEL_CENTER_Y,
+    x: WORLD_W / 2,
+    y: WORLD_H / 2 - 12,
     zoom: fitZoom,
     follow: false,
   });
@@ -1041,15 +757,15 @@ export default function OfficePixelCanvas({
   const clampCamera = useCallback(() => {
     const cam = cameraRef.current;
     cam.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cam.zoom));
-    cam.x = Math.max(160, Math.min(WORLD_W - 160, cam.x));
-    cam.y = Math.max(110, Math.min(WORLD_H - 110, cam.y));
+    cam.x = Math.max(120, Math.min(WORLD_W - 120, cam.x));
+    cam.y = Math.max(90, Math.min(WORLD_H - 90, cam.y));
     setZoomLabel(`${Math.round(cam.zoom * 100)}%`);
     drawNowRef.current?.(performance.now());
   }, []);
 
   const resetCamera = useCallback(() => {
-    cameraRef.current.x = MODEL_CENTER_X;
-    cameraRef.current.y = MODEL_CENTER_Y;
+    cameraRef.current.x = WORLD_W / 2;
+    cameraRef.current.y = WORLD_H / 2 - 12;
     cameraRef.current.zoom = fitZoom;
     cameraRef.current.follow = false;
     setFollowSelected(false);
@@ -1063,7 +779,27 @@ export default function OfficePixelCanvas({
   }, [clampCamera]);
 
   useEffect(() => {
-    baseCanvasRef.current = buildStaticWorldCanvas();
+    baseCanvasRef.current = buildStaticWorldCanvas(tileCacheRef.current);
+
+    let pendingTiles = TILE_FILES.length;
+    const rebuildIfNeeded = () => {
+      pendingTiles -= 1;
+      if (pendingTiles === 0) {
+        baseCanvasRef.current = buildStaticWorldCanvas(tileCacheRef.current);
+        drawNowRef.current?.(performance.now());
+      }
+    };
+
+    for (const key of TILE_FILES) {
+      const img = new Image();
+      img.src = `/office/tiles/${key}.png`;
+      img.onload = () => {
+        tileCacheRef.current[key] = img;
+        rebuildIfNeeded();
+      };
+      img.onerror = rebuildIfNeeded;
+    }
+
     for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
       const img = new Image();
       img.src = `/office/agents/${agentId}-sprite.png`;
@@ -1072,7 +808,6 @@ export default function OfficePixelCanvas({
         drawNowRef.current?.(performance.now());
       };
     }
-    drawNowRef.current?.(performance.now());
   }, []);
 
   useEffect(() => {
@@ -1094,7 +829,7 @@ export default function OfficePixelCanvas({
     setWalk({ key, agentId, startedAt: performance.now() });
     const timeout = window.setTimeout(() => {
       setWalk(current => (current?.key === key ? null : current));
-    }, 820);
+    }, 780);
     return () => window.clearTimeout(timeout);
   }, [latestEvent?.runId, latestEvent?.timestamp, latestEvent?.type, latestEvent?.room]);
 
@@ -1114,14 +849,14 @@ export default function OfficePixelCanvas({
       if (followSelected) {
         const target = agentScreenPosRef.current[selectedAgentId];
         if (target) {
-          cam.x += (target.worldX - cam.x) * 0.14;
-          cam.y += (target.worldY - cam.y) * 0.14;
+          cam.x += (target.worldX - cam.x) * 0.12;
+          cam.y += (target.worldY - cam.y) * 0.12;
         }
       }
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.imageSmoothingEnabled = false;
-      r(ctx, BG_EXTERIOR, 0, 0, VIEW_W, VIEW_H);
+      r(ctx, '#091523', 0, 0, VIEW_W, VIEW_H);
 
       const offsetX = Math.round(VIEW_W / 2 - cam.x * cam.zoom);
       const offsetY = Math.round(VIEW_H / 2 - cam.y * cam.zoom);
@@ -1132,104 +867,80 @@ export default function OfficePixelCanvas({
         ctx.drawImage(baseCanvasRef.current, 0, 0);
       }
 
-      // Live Server LEDs pulse in Zone 02
+      // Live Server LEDs in 02 Security
       const ledTick = Math.floor(time / 420) % 2;
-      for (let i = 0; i < 3; i++) {
-        const lp = isoToScreen(0.58, 9.3 + i * 1.1, 20);
-        r(ctx, (i + ledTick) % 2 === 0 ? CYAN : WHITE, lp.x, lp.y, 4, 2, 0.85);
+      for (let i = 0; i < 4; i++) {
+        r(ctx, (i + ledTick) % 2 === 0 ? CYAN : '#38d99f', 586, 174 + i * 10, 14, 3);
+        r(ctx, (i + ledTick) % 2 === 1 ? CYAN : '#38d99f', 618, 174 + i * 10, 14, 3);
       }
 
-      // Active route highlight through Central Atrium
+      // Active route highlight passing through Central Atrium
       if (activeRoute && time - activeRoute.startedAt < 4000) {
-        const fromZone = ISO_ZONES.find(z => z.id === activeRoute.fromRoomId);
-        const toZone = ISO_ZONES.find(z => z.id === activeRoute.toRoomId);
-        if (fromZone && toZone) {
-          const waypoints: IsoPoint[] = [
-            fromZone.door,
-            ATRIUM_CENTER,
-            toZone.door,
+        const fromRoom = ROOM_GEOMS.find(rm => rm.id === activeRoute.fromRoomId);
+        const toRoom = ROOM_GEOMS.find(rm => rm.id === activeRoute.toRoomId);
+        if (fromRoom && toRoom) {
+          const waypoints: Point[] = [
+            { x: fromRoom.doorX, y: fromRoom.doorY },
+            { x: fromRoom.doorX, y: ATRIUM_Y },
+            { x: 740, y: ATRIUM_Y },
+            { x: toRoom.doorX, y: ATRIUM_Y },
+            { x: toRoom.doorX, y: toRoom.doorY },
           ];
-          const phase = (time / 45) % 0.8;
+          const phaseOffset = (time / 40) % 12;
           for (let s = 0; s < waypoints.length - 1; s++) {
             const p0 = waypoints[s];
             const p1 = waypoints[s + 1];
-            const dist = Math.hypot(p1.u - p0.u, p1.v - p0.v);
-            if (dist < 0.05) continue;
-            for (let d = phase; d <= dist; d += 0.65) {
+            const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+            if (dist < 1) continue;
+            for (let d = phaseOffset; d <= dist; d += 12) {
               const t = d / dist;
-              const sp = isoToScreen(p0.u + (p1.u - p0.u) * t, p0.v + (p1.v - p0.v) * t, 2);
-              r(ctx, WHITE, sp.x - 2, sp.y - 2, 4, 4, 0.9);
-              r(ctx, CYAN, sp.x - 3, sp.y - 3, 6, 6, 0.45);
+              const px = p0.x + (p1.x - p0.x) * t;
+              const py = p0.y + (p1.y - p0.y) * t;
+              r(ctx, CYAN, px - 2.5, py - 2.5, 5, 5, 0.9);
             }
           }
-          const pulse = 0.55 + 0.4 * Math.sin(time / 120);
-          drawIsoTile(
-            ctx,
-            toZone.u0,
-            toZone.v0,
-            toZone.u1 - toZone.u0,
-            toZone.v1 - toZone.v0,
-            1,
-            'transparent',
-            CYAN,
-            2.4,
-            pulse,
-          );
+          sr(ctx, CYAN, toRoom.x - 3, toRoom.y - 3, toRoom.w + 6, toRoom.h + 6, 3, 0.5 + 0.4 * Math.sin(time / 120));
         }
       }
 
-      // Animated espresso steam in Social Lounge
-      const coffeeOrigin = isoToScreen(14.08, 18.95, 24);
+      // Dynamic street shuttle on bottom road
+      const carX = ((time * 0.09) % (WORLD_W + 180)) - 90;
+      r(ctx, '#071324', carX - 2, 828, 48, 20);
+      r(ctx, CYAN, carX, 830, 44, 14, 0.85);
+      r(ctx, WHITE, carX + 8, 832, 22, 6, 0.8);
+      r(ctx, WHITE, carX + 40, 834, 4, 4);
+
+      // Animated espresso steam in Copa
       for (let s = 0; s < 3; s++) {
         const phase = (time / 340 + s * 0.9) % 3;
-        const sy = coffeeOrigin.y - phase * 6;
-        const sx = coffeeOrigin.x - 3 + s * 3 + Math.round(Math.sin(time / 240 + s) * 2);
-        r(ctx, s % 2 === 0 ? WHITE : CYAN_SOFT, sx, sy, 2.5, 2.5, Math.max(0.15, 0.85 - phase * 0.25));
+        const sy = 472 - phase * 7;
+        const sx = 602 + s * 10 + Math.round(Math.sin(time / 240 + s) * 2);
+        r(ctx, WHITE, sx, sy, 3, 3, Math.max(0.15, 0.85 - phase * 0.25));
       }
 
-      // Animated Ping-Pong paddles & parabolic ball in Lounge
-      const pt = time / 180;
-      const ballU = 16.9 + Math.sin(pt) * 1.15;
-      const ballV = 21.3 + Math.cos(pt * 0.5) * 0.25;
-      const ballZ = 12 + Math.abs(Math.cos(pt * 2)) * 9;
-      const paddleLeft = isoToScreen(15.5, 21.3 + Math.sin(pt) * 0.35, 13);
-      const paddleRight = isoToScreen(18.3, 21.3 - Math.sin(pt) * 0.35, 13);
-      r(ctx, CYAN, paddleLeft.x - 2, paddleLeft.y - 6, 4, 9);
-      r(ctx, CYAN, paddleRight.x - 2, paddleRight.y - 6, 4, 9);
-      const ballPos = isoToScreen(ballU, ballV, ballZ);
-      const ballTrail = isoToScreen(ballU - Math.cos(pt) * 0.25, ballV, ballZ);
-      r(ctx, CYAN, ballTrail.x - 1, ballTrail.y - 1, 3, 3, 0.45);
-      r(ctx, WHITE, ballPos.x - 2, ballPos.y - 2, 4, 4, 0.98);
+      // Animated ping-pong paddles & ball in Lounge
+      const pt = time / 170;
+      const pLeftY = 678 + Math.round(Math.sin(pt) * 10);
+      const pRightY = 678 - Math.round(Math.sin(pt) * 10);
+      r(ctx, CYAN, 598, pLeftY, 5, 14);
+      r(ctx, CYAN, 741, pRightY, 5, 14);
+      const bx = 672 + Math.sin(pt) * 54;
+      const by = 682 - Math.abs(Math.cos(pt * 2)) * 12;
+      r(ctx, CYAN, bx - Math.cos(pt) * 5, by + 1, 3, 3, 0.45);
+      r(ctx, WHITE, bx, by, 4, 4);
 
-      // Determine SSE state for all 8 agents
       const currentAgent = activeAgentFor(latestEvent);
       const isStreamRunning = busyMode !== 'idle' || Boolean(
         latestEvent && ['chat.started', 'seed.started', 'ingest.started', 'room.transition'].includes(latestEvent.type),
       );
       const isAlert = Boolean(latestEvent && isAlertStatus(latestEvent.status));
       const pipelineIndex = currentAgent ? CHAT_PIPELINE.indexOf(currentAgent) : -1;
-
-      // Optical Scanner beam for Receptor Data (ingest)
       const isIngestScanning = (isStreamRunning && currentAgent === 'ingest' && !isAlert)
         || time < ingestPulseUntilRef.current;
       if (isIngestScanning) {
-        const scanU = 8.95 + ((Math.sin(time / 120) + 1) / 2) * 1.0;
-        const bA = isoToScreen(scanU, 18.65, 15);
-        const bB = isoToScreen(scanU, 19.5, 15);
-        ctx.save();
-        ctx.strokeStyle = CYAN;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(bA.x, bA.y);
-        ctx.lineTo(bB.x, bB.y);
-        ctx.stroke();
-        ctx.strokeStyle = WHITE;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(bA.x, bA.y);
-        ctx.lineTo(bB.x, bB.y);
-        ctx.stroke();
-        ctx.restore();
+        const beamY = 225 + Math.round(((Math.sin(time / 120) + 1) / 2) * 20);
+        r(ctx, CYAN, 461, beamY, 52, 3, 0.94);
+        r(ctx, WHITE, 465, beamY + 1, 44, 1, 0.88);
       }
 
       const renderQueue: Array<{
@@ -1245,7 +956,7 @@ export default function OfficePixelCanvas({
 
       for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
         const roomId = HOME_ROOM[agentId];
-        const zoneGeom = ISO_ZONES.find(z => z.id === roomId) || ISO_ZONES[0];
+        const roomGeom = ROOM_GEOMS.find(rm => rm.id === roomId) || ROOM_GEOMS[0];
         const isCurrent = (isStreamRunning || isAlert) && currentAgent === agentId;
         const isWaitingInChat =
           (busyMode === 'chat' || (isStreamRunning && latestEvent?.type !== 'seed.started' && latestEvent?.type !== 'ingest.started' && currentAgent !== 'personas' && currentAgent !== 'ingest'))
@@ -1254,63 +965,48 @@ export default function OfficePixelCanvas({
           && (pipelineIndex < 0 ? agentId === 'professor' : CHAT_PIPELINE.indexOf(agentId) > pipelineIndex);
 
         let mode: AgentVisualState = 'IDLE';
-        let isoPos = IDLE_SPOTS_ISO[agentId];
+        let pos = SOCIAL_SPOTS[agentId];
         let isPingPong = PINGPONG_AGENTS.includes(agentId);
-
-        // Subtle social roaming in Idle
-        if (mode === 'IDLE') {
-          if (agentId === 'customer') {
-            isoPos = {
-              u: IDLE_SPOTS_ISO.customer.u + Math.sin(time / 1800) * 0.9,
-              v: IDLE_SPOTS_ISO.customer.v + Math.cos(time / 2100) * 0.7,
-            };
-          } else if (agentId === 'ingest' || agentId === 'supervisor') {
-            isoPos = {
-              u: IDLE_SPOTS_ISO[agentId].u + Math.sin(time / 2200 + (agentId === 'ingest' ? 0 : 2)) * 0.45,
-              v: IDLE_SPOTS_ISO[agentId].v + Math.cos(time / 2400) * 0.35,
-            };
-          }
-        }
 
         if (isCurrent) {
           mode = isAlert ? 'ALERT' : 'WORKING';
-          isoPos = WORK_SPOTS_ISO[agentId];
+          pos = WORK_SPOTS[agentId];
           isPingPong = false;
         } else if (isWaitingInChat) {
           mode = 'WAITING';
-          isoPos = WORK_SPOTS_ISO[agentId];
+          pos = WORK_SPOTS[agentId];
           isPingPong = false;
         }
 
         if (walk?.agentId === agentId && walkProgressFactor(walk, time) < 1) {
-          const loungeDoor: IsoPoint = { u: 15, v: 18 };
-          const start = IDLE_SPOTS_ISO[agentId];
-          const path = [start, loungeDoor, ATRIUM_CENTER, zoneGeom.door, WORK_SPOTS_ISO[agentId]];
-          isoPos = interpolateIsoWaypoints(path, walkProgressFactor(walk, time));
+          const start = SOCIAL_SPOTS[agentId];
+          const midA = { x: 672, y: ATRIUM_Y };
+          const midB = { x: roomGeom.doorX, y: roomGeom.doorY };
+          pos = interpolatePath(start, midA, midB, WORK_SPOTS[agentId], walkProgressFactor(walk, time));
           mode = 'WALKING';
           isPingPong = false;
         }
 
-        const screenPos = isoToScreen(isoPos.u, isoPos.v, 0);
         const detail = isCurrent && latestEvent?.details
           ? latestEvent.details
           : mode === 'IDLE'
-            ? (isPingPong ? 'Partida de ping-pong no Lounge' : agentId === 'supervisor' || agentId === 'ingest' ? 'Pausa no café do Lounge' : agentId === 'customer' ? 'Circulando pelo Átrio' : 'Posto de prontidão')
+            ? (isPingPong ? 'Partida de ping-pong no Lounge' : agentId === 'supervisor' || agentId === 'ingest' ? 'Pausa na Copa' : 'Posto ativo')
             : mode === 'WAITING'
               ? 'Aguardando etapa anterior'
-              : 'Em operação ao vivo';
+              : 'Em atendimento';
 
         if (mode === 'WORKING') {
           const pulse = 0.55 + 0.45 * Math.sin(time / 130);
-          const ws = WORK_SPOTS_ISO[agentId];
-          drawIsoTile(ctx, ws.u - 0.65, ws.v - 0.65, 1.3, 1.3, 1.5, CYAN, WHITE, 1.4, 0.24 * pulse);
+          const ws = WORK_SPOTS[agentId];
+          r(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 0.16 * pulse);
+          sr(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 2, 0.75 * pulse);
         }
 
         renderQueue.push({
           agentId,
           roomId,
-          x: screenPos.x,
-          feetY: screenPos.y,
+          x: pos.x,
+          feetY: pos.y,
           mode,
           isPingPong,
           detail,
@@ -1318,7 +1014,6 @@ export default function OfficePixelCanvas({
         });
       }
 
-      // Z-Sorting by screen feetY (Habbo isometric depth)
       renderQueue.sort((a, b) => a.feetY - b.feetY);
 
       const worldBoxes: HitBox[] = [];
@@ -1330,27 +1025,20 @@ export default function OfficePixelCanvas({
         const dx = Math.round(item.x - drawW / 2);
         const dy = Math.round(item.feetY - drawH + 4 + bob);
 
-        // Oval blob shadow under feet
+        // Oval blob shadow
         ctx.save();
-        ctx.globalAlpha = 0.62;
-        ctx.fillStyle = SHADOW_COLOR;
+        ctx.globalAlpha = 0.58;
+        ctx.fillStyle = '#040b16';
         ctx.beginPath();
-        ctx.ellipse(Math.round(item.x), Math.round(item.feetY - 1), 14, 7, 0, 0, Math.PI * 2);
+        ctx.ellipse(Math.round(item.x), Math.round(item.feetY), 14, 6, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        // Selection or alert ring
         if (selectedAgentId === item.agentId) {
-          ctx.save();
-          ctx.strokeStyle = WHITE;
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.ellipse(Math.round(item.x), Math.round(item.feetY - 1), 17, 9, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
+          sr(ctx, WHITE, dx - 3, dy - 3, drawW + 6, drawH + 6, 2, 0.92);
         }
         if (item.mode === 'ALERT' && Math.sin(time / 100) > 0) {
-          sr(ctx, WHITE, dx - 3, dy - 3, drawW + 6, drawH + 6, 2, 0.95);
+          sr(ctx, '#fb7185', dx - 4, dy - 4, drawW + 8, drawH + 8, 2, 1);
         }
 
         const sprite = spriteCacheRef.current[item.agentId];
@@ -1371,10 +1059,8 @@ export default function OfficePixelCanvas({
         if (item.mode === 'WAITING') {
           drawHourglassIcon(ctx, item.x, dy - 8, time);
         } else if (item.mode === 'ALERT') {
-          const pulse = Math.sin(time / 120) > 0;
-          r(ctx, pulse ? WHITE : CYAN, item.x + 13, dy - 12, 14, 15);
-          sr(ctx, BG_VOID, item.x + 13, dy - 12, 14, 15, 1);
-          txt(ctx, '!', item.x + 20, dy - 4, BG_EXTERIOR, 11, 'center');
+          r(ctx, WHITE, item.x + 15, dy - 10, 14, 15);
+          txt(ctx, '!', item.x + 22, dy - 2, NAVY, 12, 'center');
         }
 
         const screenX = item.x * cam.zoom + offsetX;
@@ -1392,39 +1078,46 @@ export default function OfficePixelCanvas({
           x: dx * cam.zoom + offsetX,
           y: dy * cam.zoom + offsetY,
           w: drawW * cam.zoom,
-          h: (drawH + 16) * cam.zoom,
+          h: (drawH + 18) * cam.zoom,
           agentId: item.agentId,
           roomId: item.roomId,
         });
       }
 
-      // Pass 2: crisp screen-space zone tags, agent nameplates & Habbo status bubbles
+      // Pass 2: crisp screen-space titles, nameplates, and Habbo bubbles
       ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-      for (const zone of ISO_ZONES) {
-        if (zone.id === 'atrium') continue;
-        const anchor = isoToScreen((zone.u0 + zone.u1) / 2, zone.v0, zone.wallHeight + 16);
-        const sx = anchor.x * cam.zoom + offsetX;
-        const sy = anchor.y * cam.zoom + offsetY;
-        if (sy < 12 || sy > VIEW_H - 12 || sx < 40 || sx > VIEW_W - 40) continue;
-        const tw = Math.min(200, zone.label.length * 6.5 + 18);
-        r(ctx, '#061428', sx - tw / 2, sy - 9, tw, 17, 0.9);
-        sr(ctx, CYAN, sx - tw / 2, sy - 9, tw, 17, 1, 0.65);
-        txt(ctx, zone.label, sx, sy, WHITE, 8.5, 'center');
+      for (const room of ROOM_GEOMS) {
+        const sx = room.x * cam.zoom + offsetX + (room.w * cam.zoom) / 2;
+        const labelWorldY = room.y < ATRIUM_Y ? room.y - 12 : room.y - 2;
+        const sy = labelWorldY * cam.zoom + offsetY;
+        if (sy < 12 || sy > VIEW_H - 10) continue;
+        const tw = Math.min(220, room.label.length * 6.8 + 20);
+        r(ctx, '#091525', sx - tw / 2, sy - 10, tw, 18, 0.9);
+        sr(ctx, room.accent, sx - tw / 2, sy - 10, tw, 18, 1, 0.78);
+        txt(ctx, room.label, sx, sy, WHITE, 8.5, 'center');
+      }
+
+      const loungeSx = 672 * cam.zoom + offsetX;
+      const loungeSy = (454 - 2) * cam.zoom + offsetY;
+      if (loungeSy >= 12 && loungeSy <= VIEW_H - 10) {
+        r(ctx, '#091525', loungeSx - 92, loungeSy - 10, 184, 18, 0.9);
+        sr(ctx, CYAN, loungeSx - 92, loungeSy - 10, 184, 18, 1, 0.78);
+        txt(ctx, 'COPA & LOUNGE · PING-PONG', loungeSx, loungeSy, WHITE, 8.5, 'center');
       }
 
       for (const item of renderQueue) {
         const sx = item.x * cam.zoom + offsetX;
-        const sy = (item.feetY + 11) * cam.zoom + offsetY;
+        const sy = (item.feetY + 12) * cam.zoom + offsetY;
         const label = agentLabels[item.agentId];
-        const pillW = Math.max(66, label.length * 6.6 + 20);
-        r(ctx, '#061325', sx - pillW / 2, sy - 8, pillW, 15, 0.9);
-        sr(ctx, selectedAgentId === item.agentId ? WHITE : CYAN, sx - pillW / 2, sy - 8, pillW, 15, 1, selectedAgentId === item.agentId ? 1 : 0.6);
-        r(ctx, AGENT_BADGE_COLORS[item.agentId], sx - pillW / 2 + 5, sy - 3, 5, 5);
-        txt(ctx, label, sx + 3, sy, WHITE, 8.5, 'center');
+        const pillW = Math.max(66, label.length * 6.8 + 22);
+        r(ctx, '#081322', sx - pillW / 2, sy - 8, pillW, 16, 0.88);
+        sr(ctx, selectedAgentId === item.agentId ? WHITE : AGENT_BADGE_COLORS[item.agentId], sx - pillW / 2, sy - 8, pillW, 16, 1, 0.85);
+        r(ctx, AGENT_BADGE_COLORS[item.agentId], sx - pillW / 2 + 5, sy - 3, 6, 6);
+        txt(ctx, label, sx + 4, sy, WHITE, 9, 'center');
       }
 
-      // Habbo-style status bubbles for active/waiting/alerted agents
+      // Speech / activity bubbles for active, waiting, or alerted agents
       const shownX: number[] = [];
       const sortedForBubbles = [...renderQueue].sort((a, b) => {
         const prio = (m: AgentVisualState) => (m === 'ALERT' ? 3 : m === 'WORKING' ? 2 : m === 'WAITING' ? 1 : 0);
@@ -1433,8 +1126,8 @@ export default function OfficePixelCanvas({
       for (const item of sortedForBubbles) {
         if (item.mode !== 'WORKING' && item.mode !== 'ALERT' && item.mode !== 'WAITING') continue;
         const sx = item.x * cam.zoom + offsetX;
-        const sy = (item.feetY - 52) * cam.zoom + offsetY;
-        if (shownX.some(px => Math.abs(px - sx) < 120)) continue;
+        const sy = (item.feetY - 50) * cam.zoom + offsetY;
+        if (shownX.some(px => Math.abs(px - sx) < 135)) continue;
         shownX.push(sx);
         drawBubble(ctx, sx, sy, `${agentLabels[item.agentId]} · ${item.bubbleText}`, item.mode === 'ALERT');
       }
@@ -1463,7 +1156,7 @@ export default function OfficePixelCanvas({
   }, [rooms, agentLabels, events, latestEvent, selectedAgentId, busyMode, activeRoute, walk, followSelected]);
 
   function walkProgressFactor(activeWalk: Walk, now: number): number {
-    return Math.min(1, Math.max(0, (now - activeWalk.startedAt) / 760));
+    return Math.min(1, Math.max(0, (now - activeWalk.startedAt) / 720));
   }
 
   function pointerToCanvas(clientX: number, clientY: number): Point | null {
@@ -1491,18 +1184,16 @@ export default function OfficePixelCanvas({
     };
   }
 
-  function findZoneAtWorld(world: Point): { zone: IsoZoneGeom; iso: IsoPoint } | undefined {
-    const iso = screenToIso(world.x, world.y);
-    const zone = ISO_ZONES.find(
-      z => z.id !== 'atrium' && z.id !== 'lounge' && iso.u >= z.u0 && iso.u <= z.u1 && iso.v >= z.v0 && iso.v <= z.v1,
+  function findRoomAtWorld(world: Point): RoomGeom | undefined {
+    return ROOM_GEOMS.find(
+      room => world.x >= room.x && world.x <= room.x + room.w && world.y >= room.y && world.y <= room.y + room.h,
     );
-    return zone ? { zone, iso } : undefined;
   }
 
-  function pickZoneAgent(zone: IsoZoneGeom, iso: IsoPoint): OfficeAgentId | null {
-    if (zone.id === 'reception' && iso.u >= 8.2) return 'ingest';
-    if (zone.id === 'security' && iso.v >= 12.0) return 'supervisor';
-    const matched = rooms.find(rm => rm.id === zone.id);
+  function pickRoomAgent(roomGeom: RoomGeom, world: Point): OfficeAgentId | null {
+    if (roomGeom.id === 'reception' && world.x >= 440) return 'ingest';
+    if (roomGeom.id === 'security' && world.x >= 750) return 'supervisor';
+    const matched = rooms.find(rm => rm.id === roomGeom.id);
     return matched?.agents[0] || null;
   }
 
@@ -1569,11 +1260,12 @@ export default function OfficePixelCanvas({
       });
       return;
     }
-    const found = findZoneAtWorld(canvasToWorld(pt));
-    if (found) {
-      const picked = pickZoneAgent(found.zone, found.iso);
+    const world = canvasToWorld(pt);
+    const roomGeom = findRoomAtWorld(world);
+    if (roomGeom) {
+      const picked = pickRoomAgent(roomGeom, world);
       if (picked) {
-        onAgentSelect(picked, found.zone.id);
+        onAgentSelect(picked, roomGeom.id);
       }
     }
   }
@@ -1581,17 +1273,17 @@ export default function OfficePixelCanvas({
   function handleDoubleClick(clientX: number, clientY: number): void {
     const pt = pointerToCanvas(clientX, clientY);
     if (!pt) return;
-    const found = findZoneAtWorld(canvasToWorld(pt));
-    if (found) {
-      const center = isoToScreen((found.zone.u0 + found.zone.u1) / 2, (found.zone.v0 + found.zone.v1) / 2, 16);
+    const world = canvasToWorld(pt);
+    const roomGeom = findRoomAtWorld(world);
+    if (roomGeom) {
       setFollowSelected(false);
-      cameraRef.current.x = center.x;
-      cameraRef.current.y = center.y;
-      cameraRef.current.zoom = 1.35;
+      cameraRef.current.x = roomGeom.x + roomGeom.w / 2;
+      cameraRef.current.y = roomGeom.y + roomGeom.h / 2;
+      cameraRef.current.zoom = 1.25;
       clampCamera();
-      const picked = pickZoneAgent(found.zone, found.iso);
+      const picked = pickRoomAgent(roomGeom, world);
       if (picked) {
-        onAgentSelect(picked, found.zone.id);
+        onAgentSelect(picked, roomGeom.id);
       }
     }
   }
@@ -1634,7 +1326,7 @@ export default function OfficePixelCanvas({
 
   return <div className="office-pixel-scene">
     <div className="office-camera-bar" role="toolbar" aria-label="Controles de visualização do escritório">
-      <button type="button" onClick={resetCamera} title="Enquadrar maquete completa">⛶ Enquadrar</button>
+      <button type="button" onClick={resetCamera} title="Enquadrar escritório completo">⛶ Enquadrar</button>
       <button type="button" onClick={() => stepZoom(0.85)} title="Reduzir zoom">−</button>
       <span className="office-camera-bar__zoom">{zoomLabel}</span>
       <button type="button" onClick={() => stepZoom(1.18)} title="Aproximar zoom">+</button>
@@ -1668,7 +1360,7 @@ export default function OfficePixelCanvas({
       className="office-pixel-scene__canvas"
       width={VIEW_W}
       height={VIEW_H}
-      aria-label="Maquete isométrica 2.5D do Instituto Córtex de Aprendizagem com 8 agentes"
+      aria-label="Maquete 2.5D do Instituto Córtex de Aprendizagem com 8 agentes e tileset pixel-art"
       onPointerDown={event => handlePointerDown(event.clientX, event.clientY)}
       onPointerMove={event => handlePointerMove(event.clientX, event.clientY)}
       onPointerUp={event => handlePointerUp(event.clientX, event.clientY)}
