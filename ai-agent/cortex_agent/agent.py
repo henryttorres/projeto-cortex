@@ -11,10 +11,13 @@ from google.adk.events import Event
 from google.adk.events.event_actions import EventActions
 
 from .callbacks.security_callbacks import (
+    classify_conversation_intent,
     record_office_trace,
+    sanitize_math_delimiters,
     security_after_model_callback,
     security_before_model_callback,
     security_before_tool_callback,
+    wants_full_five_steps,
 )
 from .settings import (
     CloudModelsUnavailable,
@@ -27,6 +30,7 @@ from .settings import (
     source_metadata,
 )
 from .subagents.customer_agent import customer_agent
+from .subagents.ingest_agent import ingest_agent
 from .subagents.professor_agent import professor_agent
 from .subagents.security_agent import security_agent
 from .subagents.supervisor_agent import supervisor_agent
@@ -57,6 +61,9 @@ ala1_flow = Ala1FlowAgent(
 )
 
 
+_OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
+
+
 class CloudCoordinatorAgent(BaseAgent):
     async def _run_async_impl(
         self,
@@ -64,7 +71,19 @@ class CloudCoordinatorAgent(BaseAgent):
     ) -> AsyncGenerator[Event, None]:
         actions = EventActions()
         context = Context(ctx, event_actions=actions, node=self)
-        record_office_trace(context.state, "reception", "ROUTED", "ala1_flow")
+        user_text = "\n".join(
+            part.text or ""
+            for part in (ctx.user_content.parts if ctx.user_content else [])
+        ).strip()
+        raw_query = user_text or str(context.state.get("cortex_query", "") or "").strip()
+        if raw_query and not context.state.get("cortex_query"):
+            context.state["cortex_query"] = raw_query
+        intent = classify_conversation_intent(raw_query)
+        context.state["conversation_intent"] = intent
+        context.state["full_steps_requested"] = wants_full_five_steps(raw_query)
+        if not context.state.get("cortex_notebooklm_url"):
+            context.state["cortex_notebooklm_url"] = _OFFICIAL_NOTEBOOKLM_URL
+        record_office_trace(context.state, "reception", "ROUTED", f"ala1_flow:{intent}")
         yield Event(author=self.name, actions=actions)
 
         for sub_agent in self.sub_agents:
@@ -81,17 +100,32 @@ cloud_root_agent = CloudCoordinatorAgent(
     sub_agents=[ala1_flow],
 )
 
+def _sanitize_local_after_model(callback_context: Context, llm_response):
+    blocked = security_after_model_callback(callback_context, llm_response)
+    if blocked is not None:
+        return blocked
+    if llm_response.content and llm_response.content.parts:
+        for part in llm_response.content.parts:
+            if part.text:
+                part.text = sanitize_math_delimiters(part.text)
+    return None
+
+
 local_fallback_agent = Agent(
     model=LOCAL_FALLBACK_MODEL,
     name="local_fallback_agent",
     description="Resposta local de contingencia baseada somente nos trechos previamente recuperados.",
     before_model_callback=security_before_model_callback,
-    after_model_callback=security_after_model_callback,
+    after_model_callback=_sanitize_local_after_model,
     instruction="""
-Voce e o agente local de contingencia do Projeto Cortex. Responda a solicitacao
-usando somente os trechos autorizados abaixo; nao chame ferramentas, nao invente
-citacoes e informe claramente quando o acervo nao trouxer evidencia suficiente.
+Voce e o Tutor local de contingencia do Projeto Cortex. Responda em portugues brasileiro
+em no maximo 2 a 3 paragrafos curtos (60 a 120 palavras), avancando 1 etapa por vez com 1 pergunta curta ao final.
+Nao despeje lista numerada de 5 etapas (a menos que Roteiro completo seja True).
+Cite [<id>] apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, NUNCA cite [<id>], diga "Nao encontrei evidencia no acervo desta disciplina" e indique ({cortex_notebooklm_url?}).
+Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
+Intencao detectada: {conversation_intent?}
+Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
 Trechos autorizados:
 {cortex_rag_context?}
 
@@ -106,6 +140,12 @@ class CascadingRootAgent(BaseAgent):
         self,
         ctx: InvocationContext,
     ) -> AsyncGenerator[Event, None]:
+        if ctx.session.state.get("cortex_mode") == "ingest":
+            async with aclosing(ingest_agent.run_async(ctx)) as ingest_events:
+                async for event in ingest_events:
+                    yield event
+            return
+
         usage, token = begin_model_usage()
         try:
             has_cloud_answer = False

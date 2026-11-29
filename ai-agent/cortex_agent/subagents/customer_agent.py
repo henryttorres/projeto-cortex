@@ -5,7 +5,6 @@ from google.adk.agents.context import Context
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.events import Event, EventActions
 from google.adk.tools import ToolContext
-from google.genai import types
 
 from ..callbacks.security_callbacks import record_office_trace
 from ..tools.customer_tool import load_student_context
@@ -19,13 +18,20 @@ class CustomerAgent(BaseAgent):
         actions = EventActions()
         callback_context = Context(ctx, event_actions=actions, node=self)
         state = callback_context.state
+        previous_turns = int(state.get("turn_count", 0) or 0)
+        state["turn_count"] = previous_turns + 1
+        state["greeting_already_sent"] = bool(state.get("greeting_already_sent")) or previous_turns > 0
 
         if state.get("security_status") == "BLOCKED":
             record_office_trace(state, "customer", "SKIPPED", "security_block")
+        elif state.get("customer_context_loaded"):
+            record_office_trace(state, "customer", "REUSED", "multiturn_context_cached")
         else:
             tool_context = ToolContext(ctx, event_actions=actions, node=self)
             result = await load_student_context(tool_context)
-            status = "LOADED" if result["loaded"] else "SKIPPED"
+            loaded = bool(result["loaded"])
+            state["customer_context_loaded"] = loaded
+            status = "LOADED" if loaded else "SKIPPED"
             record_office_trace(
                 state,
                 "customer",
@@ -35,10 +41,6 @@ class CustomerAgent(BaseAgent):
 
         yield Event(
             author=self.name,
-            content=types.Content(
-                role="model",
-                parts=[types.Part(text="Contexto do estudante preparado.")],
-            ),
             actions=actions,
         )
 

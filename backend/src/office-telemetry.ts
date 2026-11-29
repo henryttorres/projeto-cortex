@@ -16,17 +16,22 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { Transform } from 'class-transformer';
-import { IsIn, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { Observable, Subject, filter, from, map, switchMap } from 'rxjs';
+import { Observable, filter, from, map, switchMap } from 'rxjs';
+import { sanitizeStreamCloseText } from './ai-bridge';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
+import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
+import { resolveSubjectNotebookUrl } from './subjects';
+
+export { OfficeTelemetryService };
 
 const SEED_IDS = ['#teste1', '#teste2', '#teste3', '#teste4', '#teste5'] as const;
 type SeedId = typeof SEED_IDS[number];
@@ -49,16 +54,6 @@ interface SeedEvaluationReport {
   mode: string;
   summary: { total: number; passed: number; failed: number };
   results: SeedEvaluationResult[];
-}
-
-interface OfficeEvent {
-  type: string;
-  runId: string;
-  seedId?: SeedId;
-  room: string;
-  status: string;
-  details: string;
-  timestamp: string;
 }
 
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
@@ -86,11 +81,23 @@ export class OfficeStateQueryDto {
   @IsUUID('4') classId!: string;
 }
 
+export class OfficeChatHistoryItemDto {
+  @IsIn(['user', 'assistant']) role!: 'user' | 'assistant';
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MinLength(1) @MaxLength(2000) text!: string;
+}
+
 export class OfficeChatDto {
   @IsUUID('4') classId!: string;
   @IsUUID('4') subjectId!: string;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MinLength(1) @MaxLength(4000) message!: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @ValidateNested({ each: true })
+  @Type(() => OfficeChatHistoryItemDto)
+  history?: OfficeChatHistoryItemDto[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -274,25 +281,6 @@ function parseSeedReport(value: unknown, seedId: SeedId): SeedEvaluationReport {
 }
 
 @Injectable()
-export class OfficeTelemetryService {
-  private readonly events = new Subject<{ classId: string; event: MessageEvent }>();
-
-  stream(classId: string): Observable<MessageEvent> {
-    return this.events.pipe(
-      filter(entry => entry.classId === classId),
-      map(entry => entry.event),
-    );
-  }
-
-  publish(classId: string, event: OfficeEvent): void {
-    this.events.next({
-      classId,
-      event: { type: event.type, data: event },
-    });
-  }
-}
-
-@Injectable()
 export class SeedEvaluationService {
   async evaluate(seedId: SeedId): Promise<{
     result: SeedEvaluationResult;
@@ -435,9 +423,16 @@ export class OfficeTelemetryController {
     }
     const subject = await this.db.subject.findFirst({
       where: { id: dto.subjectId, classId: dto.classId },
-      select: { id: true },
+      select: { id: true, notebookLmUrl: true },
     });
     if (!subject) throw new ForbiddenException('A disciplina nao pertence a turma selecionada.');
+    const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
+    const historyItems = dto.history ?? [];
+    const turnCount = historyItems.filter(item => item.role === 'user').length;
+    const historySummary = historyItems
+      .slice(-6)
+      .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${item.text.slice(0, 320)}`)
+      .join('\n');
     const chunks = await searchRagChunks(this.db, {
       classId: dto.classId,
       subjectId: dto.subjectId,
@@ -468,7 +463,7 @@ export class OfficeTelemetryController {
     const requestAdk = async (url: string, init: RequestInit): Promise<Response> => {
       let response: Response;
       try {
-        response = await fetch(url, { ...init, signal: AbortSignal.timeout(120000) });
+        response = await fetch(url, { ...init, signal: AbortSignal.timeout(65000) });
       } catch (error) {
         if (error instanceof Error) {
           throw new AdkUnavailableError('O servico ADK esta indisponivel ou excedeu o tempo limite.');
@@ -511,6 +506,11 @@ export class OfficeTelemetryController {
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
             cortex_rag_context: ragContext,
+            cortex_rag_seeded: true,
+            cortex_notebooklm_url: notebookLmUrl,
+            cortex_history_summary: historySummary,
+            turn_count: turnCount,
+            greeting_already_sent: turnCount > 0,
             verified_chunk_ids: verifiedChunkIds,
             verified_acervo_chunks: verifiedAcervoChunks,
           },
@@ -530,6 +530,7 @@ export class OfficeTelemetryController {
         }),
       });
       const publishedTrace = new Set<string>();
+      let partialBuffer = '';
       for await (const event of readAdkEvents(runResponse)) {
         const errorCode = event.errorCode ?? event.error_code;
         if (typeof errorCode === 'string') {
@@ -552,8 +553,15 @@ export class OfficeTelemetryController {
         const text = adkEventText(event);
         const author = typeof event.author === 'string' ? event.author : '';
         const isFinalAuthor = !author || author === 'supervisor_agent' || author === 'local_fallback_agent' || author === 'security_agent';
-        if (adkTurnComplete(event) && text && isFinalAuthor) answer = text;
+        if (event.partial === true && isFinalAuthor && text) {
+          partialBuffer += text;
+        } else if (adkTurnComplete(event) && isFinalAuthor) {
+          const candidate = text || partialBuffer;
+          if (candidate) answer = sanitizeStreamCloseText(candidate);
+          partialBuffer = '';
+        }
       }
+      if (answer) answer = sanitizeStreamCloseText(answer);
       if (!answer) throw new AdkUnavailableError('O servico ADK nao retornou uma resposta textual.');
       if (!provenance) throw new BadGatewayException('O servico ADK nao informou a origem do modelo.');
     } catch (error) {

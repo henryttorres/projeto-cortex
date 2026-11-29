@@ -330,10 +330,24 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       .send({ classId: classA.id, subjectId: subject.id, message: 'x'.repeat(4001) })
       .expect(400);
 
+    const notebookSpace = await marina.get(`/api/classes/${classA.id}/subjects/${subject.id}/notebooklm`).expect(200);
+    assert.equal(notebookSpace.body.notebookLmUrl, 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774');
+    assert.equal(notebookSpace.body.isOfficialDefault, true);
+    assert.equal(notebookSpace.body.ragChunkCount, 1);
+    assert.equal(notebookSpace.body.syncHook.ready, true);
+
     const response = await marina.post('/api/ai/office/chat')
       .set('Origin', origin)
       .set('X-CSRF-Token', csrfMarina)
-      .send({ classId: classA.id, subjectId: subject.id, message: 'Explique a ideia principal.' })
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Explique a ideia principal.',
+        history: [
+          { role: 'user', text: 'Oi' },
+          { role: 'assistant', text: 'Olá! Como posso apoiar?' },
+        ],
+      })
       .expect(201);
     assert.equal(response.body.answer, 'Resposta simulada do ADK.');
     assert.equal(response.body.sourceMode, 'gemini');
@@ -343,6 +357,10 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.equal(createdSession.state.cortex_user_id, (await marina.get('/api/auth/me').expect(200)).body.user.id);
     assert.equal(createdSession.state.cortex_class_id, classA.id);
     assert.equal(createdSession.state.cortex_subject_id, subject.id);
+    assert.equal(createdSession.state.cortex_notebooklm_url, 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774');
+    assert.equal(createdSession.state.turn_count, 1);
+    assert.equal(createdSession.state.greeting_already_sent, true);
+    assert.match(createdSession.state.cortex_history_summary, /Usuario: Oi/);
 
     for (const mode of ['empty', 'rate-limit']) {
       adkMode = mode;
@@ -366,6 +384,11 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.ok(received.some(event => event.type === 'chat.completed'));
     assert.equal(received.filter(event => event.type === 'chat.deterministic').length, 2);
     assert.ok(transitions.every(event => event.seedId === undefined));
+
+    const offTopicSearch = await marina.get(
+      `/api/classes/${classA.id}/rag-chunks?subjectId=${subject.id}&query=${encodeURIComponent('Na Constituição de 1824, qualquer cidadão votava com base no material?')}`,
+    ).expect(200);
+    assert.equal(offTopicSearch.body.length, 0);
   } finally {
     subscription.unsubscribe();
     if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
@@ -375,5 +398,107 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     await new Promise((resolve, reject) => fakeAdk.close(error => error ? reject(error) : resolve()));
     await db.subject.delete({ where: { id: subject.id } });
     createdOfficeChatSubject = undefined;
+  }
+});
+
+test('multimodal 20MB upload handles large text (>64KB), rejects invalid files, and routes images to ingest_agent', async () => {
+  const subject = await db.subject.create({
+    data: { classId: classA.id, name: `Ingest test ${randomUUID()}` },
+  });
+  let createdIngestSession;
+  const fakeAdk = createServer(async (req, res) => {
+    if (req.method === 'POST' && req.url?.endsWith('/sessions')) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      createdIngestSession = JSON.parse(body);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/run') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([
+        {
+          author: 'ingest_agent',
+          turnComplete: true,
+          customMetadata: {
+            sourceMode: 'gemini_lite',
+            modelUsed: 'gemini-2.5-flash-lite',
+            isAiGenerated: true,
+          },
+          content: {
+            parts: [{ text: '## Slide 1\nFluxograma visual mostrando f(x) = ax + b e interseção (0, b).' }],
+          },
+        },
+      ]));
+      return;
+    }
+    if (req.method === 'DELETE' && req.url?.includes('/sessions/')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const previousAdkUrl = process.env.CORTEX_ADK_URL;
+  await new Promise((resolve, reject) => {
+    fakeAdk.once('error', reject);
+    fakeAdk.listen(0, '127.0.0.1', resolve);
+  });
+  const address = fakeAdk.address();
+  assert.ok(address && typeof address !== 'string');
+  process.env.CORTEX_ADK_URL = `http://127.0.0.1:${address.port}`;
+
+  const received = [];
+  const subscription = app.get(OfficeTelemetryService).stream(classA.id).subscribe(event => received.push(event));
+  try {
+    const bigText = Buffer.from(`${'Função afim e gráfico linear em geometria analítica.\n'.repeat(1400)}`, 'utf8');
+    assert.ok(bigText.length > 65536);
+    const largeRes = await marina.post(`/api/classes/${classA.id}/rag-chunks/upload`)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfMarina)
+      .field('subjectId', subject.id)
+      .field('title', 'Apostila extensa')
+      .attach('file', bigText, { filename: 'apostila.txt', contentType: 'text/plain' })
+      .expect(201);
+    assert.ok(largeRes.body.totalChunks > 5);
+    assert.equal(largeRes.body.ingestMode, 'deterministic');
+
+    await marina.post(`/api/classes/${classA.id}/rag-chunks/upload`)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfMarina)
+      .field('subjectId', subject.id)
+      .attach('file', Buffer.from('MZfakeexe'), { filename: 'virus.exe', contentType: 'application/octet-stream' })
+      .expect(400);
+
+    await marina.post(`/api/classes/${classA.id}/rag-chunks/upload`)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfMarina)
+      .field('subjectId', subject.id)
+      .attach('file', Buffer.from('not-a-valid-pdf'), { filename: 'quebrado.pdf', contentType: 'application/pdf' })
+      .expect(400);
+
+    const imgRes = await marina.post(`/api/classes/${classA.id}/rag-chunks/upload`)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfMarina)
+      .field('subjectId', subject.id)
+      .field('transcribeWithAi', 'true')
+      .attach('file', Buffer.from('\x89PNG\r\n\x1a\nfakepngdata'), { filename: 'diagrama.png', contentType: 'image/png' })
+      .expect(201);
+    assert.equal(imgRes.body.ingestMode, 'multimodal_ai');
+    assert.equal(imgRes.body.sourceMode, 'gemini_lite');
+    assert.equal(imgRes.body.modelUsed, 'gemini-2.5-flash-lite');
+    assert.equal(createdIngestSession.state.cortex_mode, 'ingest');
+    assert.equal(createdIngestSession.state.ingest_file_name, 'diagrama.png');
+    assert.ok(received.some(ev => ev.type === 'ingest.started' && ev.data.room === 'ingest'));
+    assert.ok(received.some(ev => ev.type === 'ingest.completed' && ev.data.room === 'ingest'));
+  } finally {
+    subscription.unsubscribe();
+    if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
+    else process.env.CORTEX_ADK_URL = previousAdkUrl;
+    await new Promise((resolve, reject) => fakeAdk.close(error => error ? reject(error) : resolve()));
+    await db.subject.delete({ where: { id: subject.id } });
   }
 });

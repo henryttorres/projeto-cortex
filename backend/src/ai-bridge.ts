@@ -7,6 +7,7 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
+import { resolveSubjectNotebookUrl } from './subjects';
 
 export class AiAssistDto {
   @IsUUID('4') classId!: string;
@@ -92,6 +93,130 @@ function adkTurnComplete(event: Record<string, unknown>): boolean {
   return event.turnComplete === true || event.turn_complete === true;
 }
 
+export function sanitizeStreamCloseText(value: string): string {
+  return value
+    .replace(/\s*\[[^\]]*$/u, '')
+    .replace(/(?:\s|^)(?!\[)[^\s\[]*?(?:\d+[a-f-]*|[0-9a-f-]{4,})\]\s*$/iu, '')
+    .trim();
+}
+
+@Injectable()
+export class AiIngestClient {
+  private readonly logger = new Logger(AiIngestClient.name);
+
+  private async requestAdk(url: string, init: RequestInit) {
+    let response: Response;
+    try {
+      response = await fetch(url, { ...init, signal: AbortSignal.timeout(70000) });
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new AdkUnavailableError('O serviço multimodal está indisponível ou excedeu o tempo limite.');
+      }
+      throw error;
+    }
+    if (!response.ok) {
+      const status = response.status;
+      await response.body?.cancel();
+      if (status === 429 || status >= 500) {
+        throw new AdkUnavailableError(`O serviço ADK respondeu com HTTP ${status}.`);
+      }
+      throw new BadGatewayException('O serviço multimodal não conseguiu processar o arquivo.');
+    }
+    return response;
+  }
+
+  async transcribeDocument(input: {
+    userId: string;
+    classId: string;
+    subjectId: string;
+    fileName: string;
+    mimeType: string;
+    fileBuffer?: Buffer;
+    extractedText?: string;
+    preferLocal?: boolean;
+  }): Promise<{ text: string } & AiSourceMetadata> {
+    const baseUrl = (process.env.CORTEX_ADK_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+    const sessionId = randomUUID();
+    const encodedUserId = encodeURIComponent(input.userId);
+    const sessionUrl = `${baseUrl}/apps/cortex_agent/users/${encodedUserId}/sessions`;
+    const sessionItemUrl = `${sessionUrl}/${encodeURIComponent(sessionId)}`;
+    const headers = { 'Content-Type': 'application/json' };
+    let sessionCreated = false;
+    let answer = '';
+    let provenance: AiSourceMetadata | null = null;
+    try {
+      const createResponse = await this.requestAdk(sessionUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionId,
+          state: {
+            cortex_mode: 'ingest',
+            cortex_user_id: input.userId,
+            cortex_class_id: input.classId,
+            cortex_subject_id: input.subjectId,
+            ingest_file_name: input.fileName,
+            ingest_mime_type: input.mimeType,
+            ingest_file_base64: input.fileBuffer ? input.fileBuffer.toString('base64') : '',
+            ingest_extracted_text: (input.extractedText || '').slice(0, 12000),
+            ingest_prefer_local: Boolean(input.preferLocal),
+          },
+        }),
+      });
+      sessionCreated = true;
+      await createResponse.body?.cancel();
+
+      const runResponse = await this.requestAdk(`${baseUrl}/run`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          appName: 'cortex_agent',
+          userId: input.userId,
+          sessionId,
+          newMessage: { role: 'user', parts: [{ text: `Transcrever ${input.fileName}` }] },
+        }),
+      });
+      const rawEvents = await runResponse.json().catch(() => null);
+      if (!Array.isArray(rawEvents)) throw new BadGatewayException('Resposta inválida do Receptor Data.');
+      for (const event of rawEvents.filter(isRecord)) {
+        const errorCode = event.errorCode ?? event.error_code;
+        if (typeof errorCode === 'string') {
+          if (isRetryableAdkErrorCode(errorCode)) {
+            throw new AdkUnavailableError(`ADK retornou ${errorCode}`);
+          }
+          throw new BadGatewayException('Erro no Receptor Data.');
+        }
+        provenance = aiSourceFromAdkEvent(event) || provenance;
+        const text = adkEventText(event);
+        if (text && (adkTurnComplete(event) || event.author === 'ingest_agent')) {
+          answer = text;
+        }
+      }
+      if (!answer) throw new AdkUnavailableError('O Receptor Data não retornou transcrição textual.');
+      return {
+        text: sanitizeStreamCloseText(answer),
+        ...(provenance ?? {
+          sourceMode: input.preferLocal ? 'ollama_local' : 'gemini_lite',
+          modelUsed: input.preferLocal ? 'ollama_chat/qwen2.5:3b' : 'gemini-flash-lite-latest',
+          isAiGenerated: true,
+        }),
+      };
+    } catch (error) {
+      this.logger.warn(`Receptor Data indisponivel (${error instanceof Error ? error.message : 'erro'}).`);
+      throw error;
+    } finally {
+      if (sessionCreated) {
+        try {
+          const del = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
+          await del.body?.cancel();
+        } catch {
+          // Session cleanup failure should not mask primary result.
+        }
+      }
+    }
+  }
+}
+
 @Injectable()
 export class AiInternalGuard implements CanActivate {
   canActivate(context: ExecutionContext) {
@@ -143,9 +268,10 @@ export class AiBridgeController {
     await this.access.requireClass(dto.classId, req.principal);
     const subject = await this.db.subject.findFirst({
       where: { id: dto.subjectId, classId: dto.classId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, notebookLmUrl: true },
     });
     if (!subject) throw new ForbiddenException('A disciplina não pertence à turma selecionada.');
+    const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
     if (dto.studentId) {
       const student = await this.db.student.findFirst({
         where: {
@@ -228,6 +354,7 @@ export class AiBridgeController {
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
             cortex_rag_context: retrievedContext,
+            cortex_notebooklm_url: notebookLmUrl,
             verified_chunk_ids: verifiedChunkIds,
             verified_acervo_chunks: verifiedAcervoChunks,
             ...(dto.studentId ? { cortex_student_id: dto.studentId } : {}),
@@ -255,6 +382,7 @@ export class AiBridgeController {
       }
       if (!Array.isArray(events)) throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
       const records = events.filter(isRecord);
+      let partialBuffer = '';
       for (const event of records) {
         const errorCode = event.errorCode ?? event.error_code;
         if (typeof errorCode === 'string') {
@@ -264,7 +392,14 @@ export class AiBridgeController {
           throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
         }
         provenance = aiSourceFromAdkEvent(event) || provenance;
-        if (adkTurnComplete(event)) answer = adkEventText(event) || answer;
+        const text = adkEventText(event);
+        if (event.partial === true && text) {
+          partialBuffer += text;
+        } else if (adkTurnComplete(event)) {
+          const candidate = text || partialBuffer;
+          if (candidate) answer = sanitizeStreamCloseText(candidate);
+          partialBuffer = '';
+        }
       }
       if (!answer) throw new AdkUnavailableError('O serviço de IA não retornou uma resposta textual.');
       if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
@@ -299,7 +434,33 @@ export class AiBridgeController {
     }
     if (failure !== undefined && provenance?.sourceMode !== 'deterministic_no_ai') throw failure;
     if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
-    return { answer, citations: citationList, ...provenance };
+    return { answer: sanitizeStreamCloseText(answer), citations: citationList, ...provenance };
+  }
+
+  @Post('ingest-transcribe')
+  async ingestTranscribe(
+    @Body() dto: AiAssistDto,
+    @Req() req: AuthRequest,
+  ) {
+    if (!req.principal.roles.some(role => role === 'teacher' || role === 'admin')) {
+      throw new ForbiddenException('Este perfil não pode acionar o Receptor Data.');
+    }
+    await this.access.requireClass(dto.classId, req.principal);
+    const subject = await this.db.subject.findFirst({
+      where: { id: dto.subjectId, classId: dto.classId },
+      select: { id: true, name: true },
+    });
+    if (!subject) throw new ForbiddenException('A disciplina não pertence à turma selecionada.');
+    const client = new AiIngestClient();
+    return client.transcribeDocument({
+      userId: req.principal.id,
+      classId: dto.classId,
+      subjectId: dto.subjectId,
+      fileName: `${subject.name}.txt`,
+      mimeType: 'text/plain',
+      extractedText: dto.message,
+      preferLocal: true,
+    });
   }
 }
 

@@ -1,7 +1,9 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from './api';
+import FormattedChatText from './FormattedChatText';
+import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 
-type Subject = { id: string; name: string };
+type Subject = { id: string; name: string; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
 type GapKind = 'duvida_recorrente' | 'tentativa_cola' | 'erro_conceitual';
 type LearningGap = { id: string; subjectId: string | null; kind: GapKind; description: string; createdAt: string };
 type Diagnosis = {
@@ -24,6 +26,16 @@ type Citation = { id: string; title: string; sourceName: string; chunkIndex: num
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
 type AssistantResponse = { answer: string; citations: Citation[] } & AiSourceMetadata;
+type UploadIngestResult = {
+  totalChunks: number;
+  ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
+  sourceMode: AiSourceMode;
+  modelUsed: string;
+  isAiGenerated: boolean;
+  pageCount: number;
+  densityCharsPerPage: number;
+  truncatedToCap: boolean;
+};
 type AiToolTab = 'rag' | 'gaps';
 
 function aiSourceLabel(source?: AiSourceMetadata): string {
@@ -63,6 +75,9 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
   const [title, setTitle] = useState('');
   const [sourceName, setSourceName] = useState('');
   const [content, setContent] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [transcribeWithAi, setTranscribeWithAi] = useState(false);
+  const [uploadSummary, setUploadSummary] = useState<UploadIngestResult | null>(null);
   const [gapKind, setGapKind] = useState<GapKind>('duvida_recorrente');
   const [gapDescription, setGapDescription] = useState('');
   const [loading, setLoading] = useState(true);
@@ -121,22 +136,53 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
   async function submitIngestion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!subjectId) return;
-    if (content.length > 16000) {
-      setError('O texto deve ter no máximo 16.000 caracteres.');
+    if (!selectedFile && content.trim().length < 20) {
+      setError('Selecione um arquivo válido ou cole pelo menos 20 caracteres de texto.');
+      return;
+    }
+    if (!selectedFile && content.length > 250000) {
+      setError('O texto deve ter no máximo 250.000 caracteres.');
       return;
     }
     setSaving(true);
     setError('');
     setNotice('');
+    setUploadSummary(null);
     try {
-      const chunks = await api<Array<{ id: string }>>(`/classes/${classId}/rag-chunks`, {
-        method: 'POST',
-        body: JSON.stringify({ subjectId, title, sourceName, content }),
-      });
-      setNotice(`${chunks.length} trecho(s) adicionados ao acervo da disciplina.`);
+      if (selectedFile) {
+        const formData = new FormData();
+        formData.append('subjectId', subjectId);
+        if (title.trim()) formData.append('title', title.trim());
+        if (sourceName.trim()) formData.append('sourceName', sourceName.trim());
+        formData.append('transcribeWithAi', transcribeWithAi ? 'true' : 'false');
+        formData.append('file', selectedFile);
+        const result = await api<UploadIngestResult>(`/classes/${classId}/rag-chunks/upload`, {
+          method: 'POST',
+          body: formData,
+        });
+        setUploadSummary(result);
+        setNotice(`${result.totalChunks} trecho(s) indexados a partir de ${selectedFile.name}.`);
+      } else {
+        const chunks = await api<Array<{ id: string }>>(`/classes/${classId}/rag-chunks`, {
+          method: 'POST',
+          body: JSON.stringify({ subjectId, title, sourceName, content }),
+        });
+        setUploadSummary({
+          totalChunks: chunks.length,
+          ingestMode: 'deterministic',
+          sourceMode: 'deterministic_no_ai',
+          modelUsed: 'deterministic',
+          isAiGenerated: false,
+          pageCount: 1,
+          densityCharsPerPage: content.length,
+          truncatedToCap: false,
+        });
+        setNotice(`${chunks.length} trecho(s) adicionados ao acervo da disciplina.`);
+      }
       setTitle('');
       setSourceName('');
       setContent('');
+      setSelectedFile(null);
       const file = document.getElementById('rag-file') as HTMLInputElement | null;
       if (file) file.value = '';
     } catch (err) {
@@ -148,25 +194,35 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
 
   async function loadTextFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (!file) return;
-    if (file.size > 64000) {
-      setError('O arquivo deve ter no máximo 64 KB.');
-      event.target.value = '';
+    if (!file) {
+      setSelectedFile(null);
       return;
     }
-    try {
-      const text = await file.text();
-      if (text.length > 16000) {
-        setError('O arquivo deve conter no máximo 16.000 caracteres.');
-        event.target.value = '';
-        return;
+    if (file.size > 20 * 1024 * 1024) {
+      setError('O arquivo selecionado excede o limite máximo de 20 MB.');
+      event.target.value = '';
+      setSelectedFile(null);
+      return;
+    }
+    const lower = file.name.toLowerCase();
+    if (!/\.(pdf|docx|txt|md|png|jpe?g|webp)$/.test(lower)) {
+      setError('Formato não suportado. Envie .pdf, .docx, .txt, .md, .png, .jpg ou .webp.');
+      event.target.value = '';
+      setSelectedFile(null);
+      return;
+    }
+    setSelectedFile(file);
+    setSourceName(file.name);
+    setTitle(previous => previous || file.name.replace(/\.[^.]+$/, '').slice(0, 160));
+    setError('');
+    if (/\.(txt|md)$/.test(lower) && file.size <= 250000) {
+      try {
+        setContent((await file.text()).slice(0, 250000));
+      } catch {
+        setContent('');
       }
-      setSourceName(file.name);
-      setTitle(previous => previous || file.name.replace(/\.[^.]+$/, ''));
-      setContent(text);
-      setError('');
-    } catch (err) {
-      handleError(err);
+    } else {
+      setContent('');
     }
   }
 
@@ -243,6 +299,11 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
     {error && <p className="field__error" role="alert">{error}</p>}
     {notice && <p className="confirmation" role="status">{notice}</p>}
     {!loading && !subjects.length && <p role="status">Cadastre uma disciplina no Painel docente antes de usar o acervo e a IA.</p>}
+    {subjectId && <NotebookLmSpace
+      subjectName={subjects.find(item => item.id === subjectId)?.name}
+      notebookUrl={subjects.find(item => item.id === subjectId)?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
+      customNotebookUrl={subjects.find(item => item.id === subjectId)?.customNotebookLmUrl}
+    />}
     {subjectId && <div className="ai-panel__grid">
       <section className="ai-card" aria-labelledby="assistant-title">
         <h3 id="assistant-title">Assistente docente</h3>
@@ -258,7 +319,7 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
               {aiSourceLabel(response)}
             </span>
           </div>
-          <p>{response.answer}</p>
+          <FormattedChatText text={response.answer} />
           {response.citations.length > 0
             ? <div><h4>Trechos consultados</h4><ul>{response.citations.map(citation => <li key={citation.id}>
               <span>{citation.title} · {citation.sourceName} · trecho {citation.chunkIndex + 1}</span> <code>{citation.id}</code>
@@ -291,14 +352,42 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
 
         <div hidden={activeTab !== 'rag'} aria-labelledby="rag-title">
           <h3 id="rag-title">Acervo da disciplina</h3>
-          <p className="ai-panel__note">Adicione texto colado ou arquivos .txt/.md. O conteúdo é dividido em trechos e vinculado à disciplina selecionada.</p>
+          <p className="ai-panel__note">Envie arquivos (.pdf, .docx, .txt, .md ou imagem — máx. 20 MB) ou cole texto. PDFs densos usam extração rápida; slides/imagens acionam o Receptor Data.</p>
           <form className="ai-form" onSubmit={event => void submitIngestion(event)}>
-            <div className="field"><label htmlFor="rag-file">Arquivo de texto (máx. 64 KB)</label><input id="rag-file" type="file" accept=".txt,.md,text/plain,text/markdown" onChange={event => void loadTextFile(event)} /></div>
-            <div className="field"><label htmlFor="rag-title">Título do material</label><input id="rag-title" required minLength={2} maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></div>
-            <div className="field"><label htmlFor="rag-source">Nome do arquivo ou origem</label><input id="rag-source" required maxLength={255} value={sourceName} onChange={event => setSourceName(event.target.value)} /></div>
-            <div className="field"><label htmlFor="rag-content">Conteúdo</label><textarea id="rag-content" required minLength={20} maxLength={16000} rows={6} value={content} onChange={event => setContent(event.target.value)} /></div>
-            <button className="button button--primary" disabled={saving || loading}>{saving ? 'Indexando…' : 'Adicionar ao acervo'}</button>
+            <div className="field">
+              <label htmlFor="rag-file">Arquivo do acervo (.pdf, .docx, .txt, .md ou imagem — máx. 20 MB)</label>
+              <input id="rag-file" type="file" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp" onChange={event => void loadTextFile(event)} />
+            </div>
+            {selectedFile && (
+              <p className="ai-panel__note">
+                Arquivo pronto: <strong>{selectedFile.name}</strong> ({Math.max(1, Math.round(selectedFile.size / 1024))} KB)
+              </p>
+            )}
+            <label className="ai-checkbox">
+              <input
+                type="checkbox"
+                checked={transcribeWithAi}
+                onChange={event => setTranscribeWithAi(event.target.checked)}
+              />
+              <span>Transcrever imagens, tabelas e diagramas com IA (Receptor Data)</span>
+            </label>
+            <div className="field"><label htmlFor="rag-title">Título do material</label><input id="rag-title" required={!selectedFile} minLength={2} maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></div>
+            <div className="field"><label htmlFor="rag-source">Nome do arquivo ou origem</label><input id="rag-source" required={!selectedFile} maxLength={255} value={sourceName} onChange={event => setSourceName(event.target.value)} /></div>
+            <div className="field"><label htmlFor="rag-content">Conteúdo (ou deixe vazio ao enviar arquivo)</label><textarea id="rag-content" required={!selectedFile} minLength={selectedFile ? undefined : 20} maxLength={250000} rows={5} value={content} onChange={event => setContent(event.target.value)} /></div>
+            <button className="button button--primary" disabled={saving || loading}>{saving ? 'Processando acervo…' : 'Adicionar ao acervo'}</button>
           </form>
+          {uploadSummary && (
+            <div className="ai-ingest-status" role="status">
+              <span className={`office-source-badge office-source-badge--${aiSourceTone(uploadSummary)}`}>
+                {uploadSummary.ingestMode === 'multimodal_ai'
+                  ? `Transcrição multimodal · Receptor Data (${uploadSummary.modelUsed})`
+                  : uploadSummary.ingestMode === 'local_condensed'
+                    ? `Condensação local · Receptor Data (${uploadSummary.modelUsed})`
+                    : 'Extração rápida · 0 tokens'}
+              </span>
+              <span>{uploadSummary.totalChunks} trecho(s) indexados · {uploadSummary.pageCount} pág(s)</span>
+            </div>
+          )}
         </div>
 
         <div hidden={activeTab !== 'gaps'} aria-labelledby="gaps-title">

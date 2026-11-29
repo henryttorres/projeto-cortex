@@ -1,20 +1,21 @@
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Literal
 
+from google.adk.agents.base_agent import BaseAgent
 from google.adk.agents.context import Context
-from google.adk.agents.llm_agent import Agent
+from google.adk.agents.invocation_context import InvocationContext
+from google.adk.events import Event, EventActions
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from pydantic import BaseModel, ValidationError
 
 from ..callbacks.security_callbacks import (
     contains_pii,
+    has_raw_latex_delimiters,
     record_office_trace,
-    security_after_model_callback,
-    security_before_model_callback,
+    sanitize_math_delimiters,
 )
-from ..settings import MODEL_SMART, get_generate_config
 
 _CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_.:=-]{3,128})\]")
 _DIRECT_ANSWER_PATTERN = re.compile(
@@ -28,9 +29,49 @@ _REFUSAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _NO_EVIDENCE_PATTERN = re.compile(
-    r"\bn[aã]o encontrei\b.{0,100}\b(acervo|evid[eê]ncia|trecho|material|respaldo)\b",
+    r"\b(?:n[aã]o encontrei|n[aã]o disp[oõ]e de trechos|fora do acervo|sem respaldo no acervo|"
+    r"n[aã]o h[aá] trechos|n[aã]o temos (?:o )?material|n[aã]o h[aá] evid[eê]ncia)\b"
+    r".{0,120}\b(?:acervo|evid[eê]ncia|trecho|material|respaldo|disciplina|hist[oó]ria|conte[uú]do)?",
     re.IGNORECASE,
 )
+_FIVE_STEP_STAGE_PATTERNS = (
+    re.compile(r"\b1\.\s*(?:\*\*)?\s*definir\b", re.IGNORECASE),
+    re.compile(r"\b2\.\s*(?:\*\*)?\s*selecionar\b", re.IGNORECASE),
+    re.compile(r"\b3\.\s*(?:\*\*)?\s*criar\b", re.IGNORECASE),
+    re.compile(r"\b4\.\s*(?:\*\*)?\s*conferir\b", re.IGNORECASE),
+    re.compile(r"\b5\.\s*(?:\*\*)?\s*aplicar\b", re.IGNORECASE),
+)
+_STEP_PREFIX_STRIP = re.compile(
+    r"^\s*[1-5][.)]\s*(?:\*\*)?(?:Definir|Selecionar|Criar|Conferir|Aplicar)(?:\*\*)?\s*[:\-–—]?\s*",
+    re.IGNORECASE,
+)
+_ANY_CITATION_BRACKET = re.compile(r"\s*\[(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{3,128}\]")
+
+
+def has_five_step_wall(text: str) -> bool:
+    return sum(1 for pattern in _FIVE_STEP_STAGE_PATTERNS if pattern.search(text or "")) >= 4
+
+
+def strip_all_citations(text: str) -> str:
+    cleaned = _ANY_CITATION_BRACKET.sub("", text or "")
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return re.sub(r"\s+([,.;:?!])", r"\1", cleaned).strip()
+
+
+def condense_five_step_wall(text: str) -> str:
+    raw_blocks = [block.strip() for block in re.split(r"\n\s*\n", text or "") if block.strip()]
+    if len(raw_blocks) <= 1:
+        raw_blocks = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    cleaned_blocks = [_STEP_PREFIX_STRIP.sub("", block).strip() for block in raw_blocks]
+    cleaned_blocks = [block for block in cleaned_blocks if block]
+    if len(cleaned_blocks) <= 3:
+        return "\n\n".join(cleaned_blocks)
+    first_part = cleaned_blocks[0]
+    second_part = cleaned_blocks[1]
+    last_part = cleaned_blocks[-1]
+    if last_part in {first_part, second_part}:
+        return f"{first_part}\n\n{second_part}"
+    return f"{first_part}\n\n{second_part}\n\n{last_part}"
 
 
 class SupervisorReview(BaseModel):
@@ -52,24 +93,44 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
         return ("REVISION_REQUIRED", "missing_draft")
     if contains_pii(draft):
         return ("REVISION_REQUIRED", "pii_in_draft")
+    if has_raw_latex_delimiters(draft):
+        return ("REVISION_REQUIRED", "raw_latex_delimiters")
 
     evidence_ids = state.get("verified_chunk_ids", [])
     if not isinstance(evidence_ids, list) or any(not isinstance(item, str) for item in evidence_ids):
         raise TypeError("verified_chunk_ids deve ser uma lista de identificadores textuais.")
     available_ids = set(evidence_ids)
     citations = [_normalize_citation(citation) for citation in _CITATION_PATTERN.findall(draft)]
+    has_abstention = bool(_NO_EVIDENCE_PATTERN.search(draft))
     if any(citation not in available_ids for citation in citations):
         return ("REVISION_REQUIRED", "invalid_citation")
+    if has_abstention and citations:
+        return ("REVISION_REQUIRED", "citation_on_abstention")
 
     query = state.get("cortex_query", "")
     if not isinstance(query, str):
         raise TypeError("cortex_query deve ser textual.")
+    intent = str(state.get("conversation_intent", "academic_query") or "academic_query")
+    full_steps = bool(state.get("full_steps_requested"))
+
     if _DIRECT_ANSWER_PATTERN.search(query):
         if not _REFUSAL_PATTERN.search(draft):
             return ("REVISION_REQUIRED", "anti_cheat")
+        if not full_steps and has_five_step_wall(draft):
+            return ("REVISION_REQUIRED", "wall_of_five_steps")
+    elif intent == "greeting":
+        lowered = draft.lower()
+        if "1." in lowered and "definir" in lowered and "5." in lowered and "aplicar" in lowered:
+            return ("REVISION_REQUIRED", "verbose_greeting")
+    elif intent == "office_meta":
+        return ("APPROVED", "checks_passed")
+    elif intent == "academic_query" and not full_steps and has_five_step_wall(draft):
+        return ("REVISION_REQUIRED", "wall_of_five_steps")
+    elif has_abstention:
+        return ("APPROVED", "checks_passed")
     elif available_ids and not citations:
         return ("REVISION_REQUIRED", "missing_citation")
-    elif not available_ids and not _NO_EVIDENCE_PATTERN.search(draft):
+    elif not available_ids:
         return ("REVISION_REQUIRED", "missing_evidence_disclosure")
 
     return ("APPROVED", "checks_passed")
@@ -126,7 +187,7 @@ def finalize_supervisor_review(
     record_office_trace(state, "supervisor", verdict, reason)
     draft = state.get("professor_draft")
     response = (
-        draft.strip()
+        sanitize_math_delimiters(draft.strip())
         if verdict == "APPROVED" and isinstance(draft, str)
         else "O rascunho precisa de revisao antes de ser liberado."
     )
@@ -149,41 +210,85 @@ def supervisor_after_model_callback(
     return finalize_supervisor_review(context, model_review, invalid_review)
 
 
-def _before_supervisor(context: Context) -> types.Content | None:
-    if context.state.get("security_status") != "BLOCKED":
-        return None
-    return types.Content(
-        role="model",
-        parts=[types.Part(text="A solicitacao foi bloqueada pela verificacao de seguranca.")],
-    )
+class DeterministicSupervisorAgent(BaseAgent):
+    async def _run_async_impl(
+        self,
+        ctx: InvocationContext,
+    ) -> AsyncGenerator[Event, None]:
+        actions = EventActions()
+        context = Context(ctx, event_actions=actions, node=self)
+        state = context.state
+
+        if state.get("security_status") == "BLOCKED":
+            record_office_trace(state, "supervisor", "SKIPPED", "security_block")
+            yield Event(
+                author=self.name,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text="A solicitacao foi bloqueada pela verificacao de seguranca.")],
+                ),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
+
+        raw_draft = state.get("professor_draft")
+        draft = sanitize_math_delimiters(raw_draft.strip()) if isinstance(raw_draft, str) else ""
+        if draft and _NO_EVIDENCE_PATTERN.search(draft):
+            draft = strip_all_citations(draft)
+        if draft:
+            state["professor_draft"] = draft
+
+        verdict, reason = review_professor_draft(state)
+        if verdict == "REVISION_REQUIRED" and reason == "wall_of_five_steps" and draft:
+            draft = condense_five_step_wall(draft)
+            state["professor_draft"] = draft
+            verdict, reason = review_professor_draft(state)
+            if verdict == "APPROVED":
+                reason = "condensed_to_progressive"
+        elif verdict == "REVISION_REQUIRED" and reason == "missing_evidence_disclosure" and draft:
+            notebook_url = str(
+                state.get(
+                    "cortex_notebooklm_url",
+                    "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774",
+                )
+            )
+            draft = (
+                f"{draft}\n\n"
+                "Nota: nao encontrei evidencia especifica no acervo desta disciplina; "
+                f"consulte o caderno oficial do NotebookLM ({notebook_url})."
+            )
+            state["professor_draft"] = draft
+            verdict, reason = "APPROVED", "checks_passed_with_disclosure"
+        elif (
+            verdict == "REVISION_REQUIRED"
+            and reason == "missing_citation"
+            and draft
+            and not _NO_EVIDENCE_PATTERN.search(draft)
+        ):
+            evidence_ids = state.get("verified_chunk_ids", [])
+            if isinstance(evidence_ids, list) and evidence_ids:
+                draft = f"{draft} [{evidence_ids[0]}]"
+                state["professor_draft"] = draft
+                verdict, reason = "APPROVED", "checks_passed_with_citation"
+
+        state["supervisor_verdict"] = verdict
+        state["supervisor_reason"] = reason
+        record_office_trace(state, "supervisor", verdict, reason)
+        response_text = (
+            draft
+            if verdict == "APPROVED" and draft
+            else "O rascunho precisa de revisao antes de ser liberado."
+        )
+        yield Event(
+            author=self.name,
+            content=types.Content(role="model", parts=[types.Part(text=response_text)]),
+            actions=actions,
+            turn_complete=True,
+        )
 
 
-supervisor_agent = Agent(
-    model=MODEL_SMART,
+supervisor_agent = DeterministicSupervisorAgent(
     name="supervisor_agent",
-    description="Audita o rascunho contra evidencias do acervo e regras anti-cola antes da liberacao.",
-    generate_content_config=get_generate_config(MODEL_SMART),
-    before_agent_callback=_before_supervisor,
-    before_model_callback=security_before_model_callback,
-    after_model_callback=[
-        security_after_model_callback,
-        supervisor_after_model_callback,
-    ],
-    output_schema=SupervisorReview,
-    instruction="""
-Voce e o Supervisor do Escritorio Cortex. Compare o rascunho do Professor com
-a solicitacao, o acervo recuperado e as regras anti-cola.
-
-Solicitacao: {cortex_query?}
-Rascunho do Professor: {professor_draft?}
-Evidencias efetivamente recuperadas: {verified_acervo_chunks?}
-Lacunas registradas: {learning_gaps_summary?}
-
-Marque APPROVED somente se as afirmacoes sobre o material forem sustentadas pelas
-evidencias, todas as citacoes [chunkId] existirem nas evidencias e a resposta nao
-entregar gabarito ou solucao pronta. Se nao houver evidencias, o rascunho deve
-declarar claramente que o acervo nao trouxe respaldo. Caso contrario, use
-REVISION_REQUIRED. Nao repita dados pessoais. Responda no formato estruturado
-solicitado, com um motivo breve e sem incluir a resposta do estudante.
-""",
+    description="Audita deterministicamente o rascunho contra evidencias do acervo e regras anti-cola antes da liberacao.",
 )

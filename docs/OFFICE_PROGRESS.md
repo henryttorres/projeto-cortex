@@ -14,6 +14,8 @@
 | 7 | Concluida | Planta pixel-art e chat ADK implementados; Portao 7 validado (evidencias abaixo). |
 | 8 | Concluida | Chat exercitado com a disciplina de teste; falha do ADK identificada e fallback local validado. |
 | 9 (Ondas 1–4) | Concluida | Arsenal de skills (`cortex-agent-engineering`, `cortex-pixel-office`), destravamento `professor_agent -> supervisor_agent`, palco 2D pixelado e redesign 68%/32% validados nos Portoes 1–4. |
+| 10 (Fechamento Ondas 1–4) | Concluida | Tutoria progressiva 1 etapa/turno, filtro de stopwords no RAG, seed de `História`, NotebookLM dual, Recepção Guiada, proteção contra truncamento, upload híbrido até `20 MB` e 8º agente **Receptor Data** (`ingest_agent`) validados em testes e execução ao vivo na branch `dev`. |
+| 11 (Maquete Isométrica 2.5D) | Concluida | Refatoração de `OfficePixelCanvas.tsx` e ajuste em `CortexOffice.tsx` para motor isométrico 2:1 estilo Habbo Hotel com Átrio Central, emblema do Cérebro Cortéx, letreiro `Instituto Córtex de Aprendizagem`, 6 zonas + Lounge, 8 agentes em Z-sorting e validação visual completa na branch `dev`. |
 
 ## Etapa 0 — evidencias
 
@@ -339,3 +341,87 @@ Nenhum `git push` foi executado.
   - `backend`: `npm run build` (exit 0) e `npm test` (**15 testes passaram, 0 falhas**).
   - `frontend`: `npm run build` (exit 0; 33 modulos transformados).
   - `git diff --check`: sem erros.
+
+## Ciclo Evolução Avançada — Engenharia Conversacional, Espaço NotebookLM e Escritório Pixel-Art 2D estilo Habblaud
+
+### Onda 1 — NotebookLM Oficial, Skill e Calibração dos 7 Agentes (`dev`)
+
+- **Espaço NotebookLM oficial:** URL padrão [`https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774`](https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774) configurada em [`backend/src/subjects.ts`](../backend/src/subjects.ts), [`backend/prisma/seed.ts`](../backend/prisma/seed.ts) e [`frontend/src/NotebookLmSpace.tsx`](../frontend/src/NotebookLmSpace.tsx), com endpoint `GET /api/classes/:classId/subjects/:subjectId/notebooklm` (retornando status conectado, contagem de trechos RAG e gancho `syncHook`).
+- **Skill permanente:** [`.agent/skills/cortex-conversational-tuning/SKILL.md`](../.agent/skills/cortex-conversational-tuning/SKILL.md) consolida a matriz LLM Fine-Tuning Advisor (Prompt/Few-Shot + RAG + Guardrails + Evals em produção; LoRA/QLoRA futuro no `qwen2.5:1.5b`) e a responsabilidade conversacional de cada sala.
+- **Calibração por agente em `ai-agent/cortex_agent/`:**
+  - `coordinator_agent` (`agent.py`, `security_callbacks.py`): `classify_conversation_intent` separa `greeting`, `office_meta`, `lesson_plan` e `academic_query`.
+  - `security_agent` e `supervisor_agent`: guardrails contra delimitadores LaTeX crus (`\(`, `\)`, `\[`, `\]`, `$`), citações `[chunkId]` inventadas e saudações prolixas (`verbose_greeting`).
+  - `customer_agent`: estado multiturno (`turn_count`, `greeting_already_sent`, `REUSED`) sem repetir saudações robóticas.
+  - `professor_agent`: controle adaptativo de comprimento, sanitizador `_professor_after_model` para matemática em Unicode (`f(x) = ax + b`, `x²`, `Δ`), grounding em `[chunkId]` e abstenção educada indicando o link oficial do NotebookLM quando falta respaldo no acervo.
+  - `personas_agent` e `evals/` (`conversational_evals.py`, `conversational_seeds.json`, `dataset_prep.py`): bateria `#conv1`..`#conv5` e exportação sem PII em `sft_chat.jsonl` / `dpo_preferences.jsonl`.
+
+### Onda 2 — Redesign AI-First (Dark Navy + Ciano + Branco)
+
+- Tema unificado Dark Navy (`#0A192F` / `#071324`), Ciano (`#00F0FF`) e Branco (`#FFFFFF`) aplicado ao portal autenticado em [`ConnectedPortal.tsx`](../frontend/src/ConnectedPortal.tsx), [`TeacherDashboard.tsx`](../frontend/src/TeacherDashboard.tsx), [`AiPanel.tsx`](../frontend/src/AiPanel.tsx), [`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) e [`connected-portal.css`](../frontend/src/connected-portal.css), incluindo card `<NotebookLmSpace />`, acesso em 1 clique (`Abrir Escritório IA ↗`) e modo `Tela Cheia`. A landing pública [`App.tsx`](../frontend/src/App.tsx) permanece intacta.
+
+### Onda 3 — Escritório Pixel-Art 2D estilo Habblaud e Sprites 2D
+
+- **Sprites 2D:** [`scripts/pixelize-office-avatars.mjs`](../scripts/pixelize-office-avatars.mjs) gera `<id>-pixel.png` (`64×64`) e `<id>-sprite.png` (`160×40`, 5 frames) a partir dos 7 retratos Google Flow `*-idle.webp` em `frontend/public/office/agents/`, consumidos via [`office-assets.ts`](../frontend/src/office-assets.ts).
+- **Palco expansivo estilo Habblaud:** [`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx) passa para mundo `1480×900` (`imageSmoothingEnabled = false`) com cache offscreen da planta estática, campus arborizado, calçada e rua com shuttle animado, 6 salas, Copa com vapor de café, Lounge com ping-pong animado, barra de câmera (`Enquadrar`, zoom `−`/`+`, pan por arraste/roda, `Seguir` selecionado e toggles dos painéis) e card flutuante de inspeção com latência.
+- **Shell do Escritório:** [`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) integra Roster lateral recolhível (`7 Agentes`), gaveta inferior recolhível `Atividades ao vivo`, medição de latência e envio de `history` multiturno para `POST /api/ai/office/chat`. Como melhoria futura opcional, podem ser gerados turnarounds direcionais dedicados no Google Flow para animação lateral completa.
+
+### Evidências de Verificação na branch `dev`
+
+- `ai-agent`: `python -m compileall -q cortex_agent tests` (exit 0); `python -m unittest discover -s tests -v` (**14 testes OK**); `python -m cortex_agent.evals.conversational_evals` (**5/5 PASS**); `python -m cortex_agent.evals.run_seed_evals --all` (**5/5 PASS**).
+- `backend`: `npm run build` (exit 0) e `npm test` (**15/15 testes passaram, 0 falhas**), incluindo validação de `GET /api/classes/:classId/subjects/:subjectId/notebooklm` e estado multiturno em `POST /api/ai/office/chat`.
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit 0, **34 módulos transformados**).
+
+## Ciclo Fechamento Consolidado (Ondas 1–4) — Tutoria Progressiva, Recepção Guiada, Acervo 20 MB Multimodal e 8º Agente Receptor Data (`dev`)
+
+### Onda 1 — Tutoria Progressiva Sutil e Higiene de Citações (`ai-agent`)
+
+- [`ai-agent/cortex_agent/subagents/professor_agent.py`](../ai-agent/cortex_agent/subagents/professor_agent.py): separação entre base factual (RAG/NotebookLM) e condução humana **1 etapa por turno** (máximo de 2–3 parágrafos curtos + 1 pergunta de checagem em explicações iniciais; roteiro completo em 5 etapas apenas quando solicitado).
+- [`ai-agent/cortex_agent/subagents/supervisor_agent.py`](../ai-agent/cortex_agent/subagents/supervisor_agent.py) e [`ai-agent/cortex_agent/callbacks/security_callbacks.py`](../ai-agent/cortex_agent/callbacks/security_callbacks.py): bloqueio/limpeza de citações fantasma `[chunkId]` em abstenções e higienização de delimitadores LaTeX crus para Unicode limpo.
+- [`ai-agent/cortex_agent/subagents/personas_agent.py`](../ai-agent/cortex_agent/subagents/personas_agent.py) e [`ai-agent/cortex_agent/evals/conversational_evals.py`](../ai-agent/cortex_agent/evals/conversational_evals.py): inclusão do cenário `"abstention_no_ghost_citation"` (`#conv6`), ampliando a suíte conversacional para **6/6 PASS**.
+
+### Onda 2 — Stopwords RAG, NotebookLM Dual, `História`, Recepção Guiada e Chat Limpo
+
+- [`backend/src/rag-ingest.ts`](../backend/src/rag-ingest.ts): filtro de stopwords em português (`PT_STOPWORDS`) e pontuação lexical em `searchRagChunks` para impedir vazamento de trechos não relacionados em consultas fora do acervo.
+- [`backend/src/subjects.ts`](../backend/src/subjects.ts) e [`frontend/src/NotebookLmSpace.tsx`](../frontend/src/NotebookLmSpace.tsx): exposição explícita de `customNotebookLmUrl` vs `institutionalNotebookLmUrl`, diferenciando **Caderno da Disciplina Ativa** e **Caderno Institucional / Workshop Cortéx** nas variantes `compact` e `card`.
+- [`backend/prisma/seed.ts`](../backend/prisma/seed.ts): upsert das disciplinas **Matemática** (1 trecho) e **História** (2 trechos sobre Constituições Brasileiras de 1824 e 1891–1988) na turma `2º ano A`.
+- [`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx), [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx) e [`frontend/src/FormattedChatText.tsx`](../frontend/src/FormattedChatText.tsx): abertura do chat pelo `Coordinator · 01 Recepção` com 4 atalhos de intenção e botão `Nova Sessão · Recepção`, reset automático ao trocar disciplina, destaque animado da rota no corredor 2D (`activeRoute`), identificação do agente especialista nos balões do chat, renderização de `**negrito**` como `<strong>`, links NotebookLM clicáveis e pílulas discretas `Fonte verificada #<shortId>` sem expor UUID completo no texto.
+
+### Onda 3 — Anti-Truncamento, Acervo Híbrido `20 MB` e 8º Agente `Receptor Data` (`ingest_agent`)
+
+- [`ai-agent/cortex_agent/settings.py`](../ai-agent/cortex_agent/settings.py), [`ai-agent/cortex_agent/callbacks/security_callbacks.py`](../ai-agent/cortex_agent/callbacks/security_callbacks.py), [`backend/src/ai-bridge.ts`](../backend/src/ai-bridge.ts) e [`backend/src/office-telemetry.ts`](../backend/src/office-telemetry.ts): `max_output_tokens=2048` (Gemini) / `max_tokens=768` (`ollama_chat/qwen2.5:3b`), acúmulo completo de chunks parciais SSE (`partialBuffer`) e sanitizador `sanitizeStreamCloseText` contra fragmentos finais truncados (`[uuid...` ou `7]`).
+- [`ai-agent/cortex_agent/subagents/ingest_agent.py`](../ai-agent/cortex_agent/subagents/ingest_agent.py) e [`ai-agent/cortex_agent/agent.py`](../ai-agent/cortex_agent/agent.py): 8º agente `ingest_agent` (**Receptor Data**) ativado por `cortex_mode === "ingest"`, usando cascata multimodal `gemini-flash-lite-latest` -> `gemini-flash-latest` -> fallback local `ollama_chat/qwen2.5:3b`, registrando `office_trace` na sala `"ingest"`.
+- [`backend/src/rag-ingest.ts`](../backend/src/rag-ingest.ts) e [`backend/src/office-stream.service.ts`](../backend/src/office-stream.service.ts): endpoint multipart `POST /api/classes/:classId/rag-chunks/upload` até **`20 MB`** e **`250.000`** caracteres extraídos para `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp`, com caminho determinístico rápido (`pdf-parse` / `mammoth`, `>= 180` chars/página = 0 tokens) e transcrição multimodal via `AiIngestClient` com eventos SSE (`ingest.started`, `ingest.completed`, `ingest.fallback`, `ingest.failed`).
+- [`scripts/pixelize-office-avatars.mjs`](../scripts/pixelize-office-avatars.mjs), [`frontend/src/office-assets.ts`](../frontend/src/office-assets.ts), [`frontend/src/AiPanel.tsx`](../frontend/src/AiPanel.tsx) e [`frontend/public/office/agents/`](../frontend/public/office/agents/): **24 assets visuais validados** (`8 × *-idle.webp`, `8 × *-pixel.png`, `8 × *-sprite.png`) incluindo `Receptor Data (ingest)` na bancada ótica ciano `SCAN` da Sala `01 Recepção`.
+
+### Onda 4 — Portões de Verificação, Validação ao Vivo e Governança (`dev`)
+
+- **Assets visuais:** todos os 24 arquivos (`ingest-idle.webp`, `ingest-pixel.png`, `ingest-sprite.png` e os 7 agentes existentes) presentes e válidos (`> 500` bytes) em `frontend/public/office/agents/` e `frontend/dist/office/agents/`.
+- **Testes automatizados e builds após todas as edições:**
+  - `ai-agent`: `python -m compileall -q cortex_agent tests` (exit 0); `python -m unittest discover -s tests -v` (**17/17 OK** em `0.748s`); `python -m cortex_agent.evals.conversational_evals` (**6/6 PASS**); `python -m cortex_agent.evals.run_seed_evals --all` (**5/5 PASS**).
+  - `backend`: `npm run build` (`tsc`, exit 0); `npm test` (**16/16 passed, 0 failed, 0 skipped**); `npm run db:seed` (exit 0).
+  - `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit 0, **35 módulos transformados**).
+- **Validação funcional ao vivo (`ADK` + `NestJS` + `PostgreSQL` + `Ollama` + `Gemini API`):**
+  - `GET /api/classes/:classId/subjects/:subjectId/notebooklm` em `História`: `ragChunkCount=2`, `hasInstitutional=true`, `acceptedFormats=['pdf','docx','txt','md','png','jpg','jpeg','webp']`.
+  - **Chat ao vivo (`História`):** HTTP `201` (`9299 ms`, `gemini-flash-lite-latest`), `863` chars em condução progressiva com citação verificada `[8eac149e-0d3f-4552-a04d-4188069ad3d6]`, zero LaTeX cru e zero truncamento.
+  - **Chat ao vivo (`Matemática`):** HTTP `201` (`4620 ms`, `gemini-flash-lite-latest`), `854` chars em Unicode (`f(x) = ax + b`), citação verificada `[6b5503ea-7e38-4122-9838-37b3fc206c67]`, zero LaTeX cru.
+  - **Abstenção fora de escopo (`Revolução Francesa` em `Matemática`):** HTTP `201`, `uuidCitationsInReply=[]` (zero citações fantasma).
+  - **Upload híbrido `>64 KB` (`99.641` bytes `.txt`):** HTTP `201`, `111` trechos indexados com `ingestMode="deterministic"` (`isAiGenerated=false`) e eventos SSE `ingest.started` -> `ingest.completed`.
+  - **Upload multimodal PNG (`test_diagram.png` via `ingest_agent`):** HTTP `201`, `1` trecho transcrito em Markdown (`## Página / Slide 1 ... RESUMO VISUAL: FUNCAO AFIM`) com `ingestMode="multimodal_ai"`, `modelUsed="gemini-flash-lite-latest"` e eventos SSE `ingest.started` -> `ingest.completed`.
+- **Governança Git:** `.gitignore` atualizado com `.adk/` e `referencias/`, mantendo arquivos de referência apenas localmente fora do índice Git na branch `dev`.
+
+## Etapa 11 — Maquete Isométrica 2.5D "Instituto Córtex de Aprendizagem" (`dev` -> `prod`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx): substituição da planta plana por motor isométrico 2.5D (`2:1`, `imageSmoothingEnabled = false`, Offscreen Canvas `1480×840`) na paleta fria Cortéx Dark Mode (`#0A192F`, `#102647`, `#00F0FF`, `#FFFFFF` e divisórias translúcidas `rgba(0, 240, 255, 0.14)`), contendo:
+  - **Átrio Central:** emblema do **Cérebro Cortéx** em circuito neon ciano no piso, letreiro pixelado **`Instituto Córtex de Aprendizagem`** na parede principal e destaque animado de `activeRoute` cruzando o Átrio.
+  - **6 Zonas Especializadas + Convivência & Lounge:** `01 Recepção & Triagem` (`Coordinator` + bancada óptica `SCAN` de `Receptor Data`/`ingest`), `02 Segurança & Supervisão` (racks com LEDs ciano e estações de `Security` e `Supervisor`), `03 Inteligência & Acervo` (estantes, módulo `RAG 20MB` e `Customer`), `04 Sala de Aula Socrática` (lousa `f(x) = ax + b`, carteiras e `Professor`), `05 Lab de Personas` (terminais `#1`..`#5` e `Personas`), `06 Oficina Bugger` (`UI MAP` e `Bugger`) e `Convivência & Lounge` (ping-pong animado com trajetória parabólica, sofás e cafeteira com vapor em pixels).
+  - **8 Agentes & Câmera:** renderização dos sprites em `frontend/public/office/agents/` com *blob shadow* oval, *Z-sorting* por `feetY`, máquina de estados SSE (`IDLE`, `WALKING`, `WORKING`, `WAITING` com ampulheta pixelada, `ALERT` com `!` pulsante), balões estilo Habbo (`steppedRectPath`), seleção por clique sincronizada ao Roster/Inspetor e controles de câmera (`Enquadrar`, `−`/`+`, `Seguir`, pan, scroll zoom e toggles de painéis).
+- [`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx): reconhecimento de `activeRoom === 'ingest'` no destaque da Sala `01 Recepção & Triagem` e atualização do rótulo acessível da maquete 2.5D, preservando Recepção Guiada, `FormattedChatText.tsx`, botões duplos do NotebookLM e telemetria SSE.
+
+### Evidências dos portões de verificação
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**); **24/24 assets** (`8 × *-idle.webp`, `8 × *-pixel.png`, `8 × *-sprite.png`, `> 500` bytes) confirmados em `frontend/dist/office/agents/`.
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- `git diff --check`: exit code 0; `referencias/` e `.adk/` fora do índice Git.
+- **Validação visual no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):** confirmados o letreiro `Instituto Córtex de Aprendizagem`, o emblema do Cérebro Cortéx no Átrio Central, os 8 avatares isométricos, câmera (`94%` -> `111%` -> `94%`, `Seguir`, toggles `Roster`/`Atividade`/`Inspetor`), clique no canvas selecionando `Professor · 04 Sala de aula` com retrato `/office/agents/professor-idle.webp` (`512px`) e zero erros de página (`pageErrors: []`).

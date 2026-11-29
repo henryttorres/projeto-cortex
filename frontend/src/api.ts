@@ -3,7 +3,17 @@ type Session = { user: User; csrfToken: string };
 let csrfToken = '';
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, { ...options, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}), ...options.headers } });
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const baseHeaders: Record<string, string> = isForm ? {} : { 'Content-Type': 'application/json' };
+  const response = await fetch(`/api${path}`, {
+    ...options,
+    credentials: 'same-origin',
+    headers: {
+      ...baseHeaders,
+      ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      ...options.headers,
+    },
+  });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new ApiError(Array.isArray(body.message) ? body.message.join(' ') : body.message || 'Não foi possível concluir. Tente novamente.', response.status);
   return body;

@@ -1,7 +1,13 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from './api';
+import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 
-type Subject = { id: string; name: string; notebookLmUrl: string | null };
+type Subject = {
+  id: string;
+  name: string;
+  notebookLmUrl: string | null;
+  customNotebookLmUrl?: string | null;
+};
 type Question = {
   id: string;
   question: string;
@@ -155,12 +161,14 @@ export default function TeacherDashboard({ classId, className, onSessionExpired 
           </select>
         </div>
         <form className="teacher-form teacher-form--inline" onSubmit={updateNotebookLink}>
-          <div className="field"><label htmlFor="notebook-link">Link NotebookLM (HTTPS)</label><input id="notebook-link" name="notebookLmUrl" type="url" defaultValue={subject?.notebookLmUrl || ''} key={`${subject?.id ?? ''}:${subject?.notebookLmUrl ?? ''}`} placeholder="https://notebooklm.google.com/…" /></div>
+          <div className="field"><label htmlFor="notebook-link">Link NotebookLM (HTTPS)</label><input id="notebook-link" name="notebookLmUrl" type="url" defaultValue={subject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL} key={`${subject?.id ?? ''}:${subject?.notebookLmUrl ?? OFFICIAL_NOTEBOOKLM_URL}`} placeholder={OFFICIAL_NOTEBOOKLM_URL} /></div>
           <button className="button button--secondary" disabled={saving}>Salvar referência</button>
         </form>
-        {subject?.notebookLmUrl
-          ? <p className="teacher-note">Caderno externo: <a href={subject.notebookLmUrl} target="_blank" rel="noreferrer">abrir {subject.name} no NotebookLM</a>. O link é apenas uma referência; não indexa automaticamente o acervo interno.</p>
-          : <p className="teacher-note">Adicione um link externo se desejar. Ele ficará visível como referência e não será indexado automaticamente no acervo interno.</p>}
+        <NotebookLmSpace
+          subjectName={subject?.name}
+          notebookUrl={subject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
+          customNotebookUrl={subject?.customNotebookLmUrl}
+        />
       </> : <p>Nenhuma disciplina cadastrada para esta turma.</p>}
     </section>
 

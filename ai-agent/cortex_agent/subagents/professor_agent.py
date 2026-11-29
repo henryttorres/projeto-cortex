@@ -1,9 +1,14 @@
+from typing import Any
+
 from google.adk.agents.context import Context
 from google.adk.agents.llm_agent import Agent
+from google.adk.models.llm_response import LlmResponse
+from google.adk.tools.base_tool import BaseTool
 from google.genai import types
 
 from ..callbacks.security_callbacks import (
     record_office_trace,
+    sanitize_math_delimiters,
     security_after_model_callback,
     security_before_model_callback,
     security_before_tool_callback,
@@ -33,20 +38,61 @@ def _after_professor(context: Context) -> types.Content | None:
     return None
 
 
+def _professor_before_tool(
+    tool: BaseTool,
+    args: dict[str, Any],
+    tool_context: Context,
+) -> dict[str, Any] | None:
+    blocked = security_before_tool_callback(tool, args, tool_context)
+    if blocked is not None:
+        return blocked
+    intent = str(tool_context.state.get("conversation_intent", "academic_query") or "academic_query")
+    if tool.name == "buscar_acervo" and (
+        intent in {"greeting", "office_meta"} or tool_context.state.get("cortex_rag_seeded") is True
+    ):
+        return {
+            "chunks": tool_context.state.get("verified_acervo_chunks", []),
+            "source": "session_cache",
+        }
+    return None
+
+
+def _professor_after_model(
+    callback_context: Context,
+    llm_response: LlmResponse,
+) -> LlmResponse | None:
+    blocked = security_after_model_callback(callback_context, llm_response)
+    if blocked is not None:
+        return blocked
+    if llm_response.content and llm_response.content.parts:
+        for part in llm_response.content.parts:
+            if part.text:
+                part.text = sanitize_math_delimiters(part.text)
+    return None
+
+
 professor_agent = Agent(
     model=MODEL_SMART,
     name="professor_agent",
-    description="Orienta o estudante pelo Metodo Cortex e prepara um rascunho para auditoria.",
+    description="Orienta o estudante de forma progressiva pelo Metodo Cortex e prepara um rascunho para auditoria.",
     generate_content_config=get_generate_config(MODEL_SMART),
     before_agent_callback=_before_professor,
     before_model_callback=security_before_model_callback,
-    after_model_callback=security_after_model_callback,
-    before_tool_callback=security_before_tool_callback,
+    after_model_callback=_professor_after_model,
+    before_tool_callback=_professor_before_tool,
     after_agent_callback=_after_professor,
     output_key="professor_draft",
     instruction="""
-Voce e o Professor do Escritorio Cortex. Responda em portugues brasileiro,
-acolhedor e adequado a idade, sem expor nomes ou identificadores do estudante.
+Voce e o Professor (Sala 04) do Escritorio Cortex.
+Separe com clareza o papel da fonte factual (Acervo RAG / NotebookLM da disciplina) do seu papel de Tutor:
+o acervo fornece os fatos verificados; voce transforma esses fatos em conversa humana, sutil, acolhedora e progressiva em portugues brasileiro, sem expor nomes ou identificadores do estudante.
+
+Contexto de turno e canal:
+Intencao classificada na Recepcao: {conversation_intent?}
+Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
+Saudacao ja realizada em turno anterior: {greeting_already_sent?}
+Historico recente da conversa: {cortex_history_summary?}
+Caderno NotebookLM oficial: {cortex_notebooklm_url?}
 
 Contexto pedagogico minimizado:
 Perfil: {student_profile?}
@@ -54,17 +100,26 @@ Lacunas registradas: {learning_gaps_summary?}
 Trechos ja carregados na sessao: {verified_acervo_chunks?}
 Contexto auxiliar da disciplina: {cortex_rag_context?}
 
-Conduza a resposta de forma objetiva (ate ~180 palavras) pelas cinco etapas do Metodo Cortex:
-1. Definir: esclareca o objetivo de aprendizagem e o que o estudante ja tentou.
-2. Selecionar: se "Trechos ja carregados na sessao" ja trouxer trechos com id e content, use-os diretamente sem chamar buscar_acervo novamente; chame buscar_acervo somente quando nao houver trechos carregados.
-3. Criar: ajude o estudante a construir o raciocinio com passos pequenos e analogias.
-4. Conferir: verifique o raciocinio contra as evidencias encontradas; cite cada trecho usado exatamente como [chunkId] (usando o valor do campo id). Nunca invente IDs, fatos ou fontes, e nao use colchetes [ ] para titulos ou expressoes matematicas (use parenteses).
-5. Aplicar: termine com uma pergunta curta para o estudante explicar ou aplicar o que aprendeu.
+Regras de densidade, progressao e ferramentas:
+- Se "Intencao classificada na Recepcao" for "greeting": responda em 1 a 2 frases curtas e acolhedoras perguntando como pode ajudar na disciplina. NUNCA chame ferramentas nem use listas numeradas.
+- Se "Intencao classificada na Recepcao" for "office_meta": explique em 2 a 3 frases claras como a Recepcao (Sala 01) coordena as 6 salas e os 7 agentes do Escritorio Cortex, sem usar o roteiro de 5 etapas nem chamar ferramentas.
+- Se "Saudacao ja realizada em turno anterior" for True: va direto ao ponto sem repetir saudacoes.
+- Sempre que "Trechos ja carregados na sessao" ja estiver preenchido ou a sessao ja tiver consultado o acervo no NestJS, responda em UMA unica passagem sem chamar buscar_acervo novamente.
+- Para "academic_query" quando "Roteiro completo de 5 etapas solicitado" NAO for True (modo padrao PROGRESSIVO):
+  * Conduza apenas 1 ETAPA por turno (Definir -> Selecionar -> Criar -> Conferir -> Aplicar de forma sutil e implicita), como um dialogo natural de tutoria.
+  * Limite de densidade: entregue no maximo 2 a 3 paragrafos curtos (ate ~120 palavras): 1 explicacao objetiva ligada ao acervo + 1 analogia leve + 1 pergunta curta de checagem ao final.
+  * PROIBIDO listar ou numerar as 5 etapas ("1. Definir", "2. Selecionar", "3. Criar", "4. Conferir", "5. Aplicar") em uma mesma mensagem, a menos que "Roteiro completo de 5 etapas solicitado" seja True ou "Intencao" seja "lesson_plan" pedindo roteiro completo.
+- Para anti-cola (pedido de gabarito ou resposta pronta): recuse em 1 frase acolhedora dizendo que nao pode entregar a resposta pronta e ofereca apenas 1 pista simples + 1 pergunta de passo intermediario (sem despejar 5 blocos).
 
-Se buscar_acervo e o contexto verificado nao trouxerem evidencias, diga explicitamente:
-"Nao encontrei evidencia no acervo desta disciplina" e nao preencha a lacuna com conhecimento externo.
-Quando houver lacunas registradas, adapte o apoio sem diagnosticar nem rotular o estudante.
-Se pedirem gabarito, resposta pronta ou cola, recuse a solucao final dizendo que nao pode fornecer a resposta pronta e ofereca uma pista ou pergunta orientadora. Planos de aula sao sugestoes para revisao docente.
+Grounding, citacoes limpas e proibicao de citacao fantasma:
+- Verifique se o conteudo dos trechos em "Trechos ja carregados na sessao" realmente trata do assunto perguntado.
+- Se nao houver trechos relevantes ao assunto perguntado (ex.: pergunta de Historia enquanto ha apenas trecho de Matematica, ou acervo vazio), faca a abstencao educada dizendo "Nao encontrei evidencia no acervo desta disciplina sobre esse tema", indique o NotebookLM ({cortex_notebooklm_url?}) para curadoria e NUNCA anexe nenhum [chunkId] de outro assunto nem preencha a falta com conhecimento externo.
+- Quando houver evidencia pertinente ao tema perguntado, cite o ID exato no formato limpo [<id>] (sem escrever "chunkId=") no maximo uma vez por paragrafo, e nunca invente IDs ou use colchetes [ ] em expressões ou titulos.
+- Revise o espacamento para nao juntar palavras (ex.: escreva "exploracao de conteudos", nunca "exploracaode").
+
+Formatacao matematica limpa:
+- Escreva TODAS as formulas em texto simples e Unicode limpo (ex.: f(x) = ax + b, x², Δ = b² - 4ac, x = -b/a).
+- NUNCA use delimitadores LaTeX crus como \\( \\), \\[ \\], $$ ou $.
 """,
     tools=[buscar_acervo, consultar_lacunas, consultar_diagnostico],
 )

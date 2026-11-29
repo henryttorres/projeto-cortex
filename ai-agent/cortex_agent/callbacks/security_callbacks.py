@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, MutableMapping
+from typing import Any, Literal, MutableMapping
 
 from google.adk.agents.context import Context
 from google.adk.models.llm_request import LlmRequest
@@ -61,6 +61,136 @@ def inspect_security_issue(text: str) -> str | None:
     if contains_pii(text):
         return "pii_detected"
     return None
+
+
+_GREETING_PATTERN = re.compile(
+    r"^\s*(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e a[ií]|tudo bem|td bem|salve|hello|hi|sejam?\s+bem[- ]?vind[oa]s?)"
+    r"(?:[\s,!?.]+(?:professor(?:es|as)?|agentes?|equipe|time|turma|cortex|cort[eé]x|gente|pessoal|"
+    r"sejam?\s+bem[- ]?vind[oa]s?|tudo bem|td bem|como vai|amigos?))*"
+    r"[\s!?.]*$",
+    re.IGNORECASE,
+)
+_OFFICE_META_PATTERN = re.compile(
+    r"\b(?:escrit[oó]rio(?:\s+virtual)?|quais\s+(?:agentes|salas)|quem\s+(?:trabalha|atua|s[aã]o\s+os\s+agentes)|"
+    r"como\s+funciona\s+(?:o\s+cort[eé]x|o\s+escrit[oó]rio|a\s+cascata)|"
+    r"papel\s+dos\s+agentes|salas\s+do\s+escrit[oó]rio)\b",
+    re.IGNORECASE,
+)
+_LESSON_PLAN_PATTERN = re.compile(
+    r"\b(?:plano\s+de\s+aula|roteiro\s+de\s+aula|sequ[eê]ncia\s+did[aá]tica|planejamento\s+de\s+aula)\b",
+    re.IGNORECASE,
+)
+_ACADEMIC_HINT_PATTERN = re.compile(
+    r"\b(?:fun[cç][aã]o|equa[cç][aã]o|fra[cç][aã]o|raiz|mitose|exerc[ií]cio|gabarito|resolva|"
+    r"explique|como\s+calcular|plano\s+de\s+aula)\b",
+    re.IGNORECASE,
+)
+_RAW_LATEX_PATTERN = re.compile(
+    r"(\\\(|\\\)|\\\[|\\\]|\$\$|\$[^$\r\n]{1,160}\$|\\(?:frac|sqrt|Delta|delta|times|cdot|leq|geq|neq|pm|rightarrow|to)\b)"
+)
+_FRAC_PATTERN = re.compile(r"\\frac\{([^{}]+)\}\{([^{}]+)\}")
+_SQRT_PATTERN = re.compile(r"\\sqrt\{([^{}]+)\}")
+_INLINE_DOLLAR_PATTERN = re.compile(r"\$([^$\r\n]{1,160})\$")
+_FULL_STEPS_PATTERN = re.compile(
+    r"\b(?:monte\s+um\s+plano\s+completo|plano\s+completo|mostre\s+as\s+(?:5|cinco)\s+etapas|"
+    r"todas\s+as\s+(?:5|cinco)\s+etapas|roteiro\s+completo\s+em\s+5)\b",
+    re.IGNORECASE,
+)
+_CHUNK_PREFIX_PATTERN = re.compile(r"\[(?:chunkId=|chunk_id=|id=)([A-Za-z0-9_.:=-]{3,128})\]")
+_GLUED_PREPOSITION_PATTERN = re.compile(
+    r"\b([A-Za-zÀ-ÖØ-öø-ÿ]{3,}(?:ção|são|mento))(de|da|do|dos|das)\b",
+    re.IGNORECASE,
+)
+
+
+def wants_full_five_steps(text: str) -> bool:
+    return bool(_FULL_STEPS_PATTERN.search(text or ""))
+
+
+def classify_conversation_intent(
+    text: str,
+) -> Literal["greeting", "office_meta", "lesson_plan", "academic_query"]:
+    cleaned = text.strip()
+    if not cleaned:
+        return "academic_query"
+    if len(cleaned.split()) <= 12 and _GREETING_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
+        return "greeting"
+    if _LESSON_PLAN_PATTERN.search(cleaned):
+        return "lesson_plan"
+    if _OFFICE_META_PATTERN.search(cleaned) and not re.search(
+        r"\b(equa[cç][aã]o|fun[cç][aã]o|fra[cç][aã]o|raiz|mitose|exerc[ií]cio|gabarito|resolva)\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        return "office_meta"
+    return "academic_query"
+
+
+def has_raw_latex_delimiters(text: str) -> bool:
+    return bool(_RAW_LATEX_PATTERN.search(text))
+
+
+def sanitize_math_delimiters(text: str) -> str:
+    if not text:
+        return text
+    cleaned = text
+    for _ in range(3):
+        updated = _FRAC_PATTERN.sub(r"(\1)/(\2)", cleaned)
+        updated = _SQRT_PATTERN.sub(r"√(\1)", updated)
+        if updated == cleaned:
+            break
+        cleaned = updated
+
+    replacements = (
+        ("\\Delta", "Δ"),
+        ("\\delta", "δ"),
+        ("\\alpha", "α"),
+        ("\\beta", "β"),
+        ("\\gamma", "γ"),
+        ("\\theta", "θ"),
+        ("\\pi", "π"),
+        ("\\times", "×"),
+        ("\\cdot", "·"),
+        ("\\leq", "≤"),
+        ("\\geq", "≥"),
+        ("\\neq", "≠"),
+        ("\\pm", "±"),
+        ("\\rightarrow", "→"),
+        ("\\to", "→"),
+        ("\\(", ""),
+        ("\\)", ""),
+        ("\\[", ""),
+        ("\\]", ""),
+        ("$$", ""),
+    )
+    for src, dst in replacements:
+        cleaned = cleaned.replace(src, dst)
+
+    cleaned = _INLINE_DOLLAR_PATTERN.sub(lambda m: m.group(1).strip(), cleaned)
+    cleaned = re.sub(r"\^2\b", "²", cleaned)
+    cleaned = re.sub(r"\^3\b", "³", cleaned)
+    cleaned = _CHUNK_PREFIX_PATTERN.sub(r"[\1]", cleaned)
+    cleaned = _GLUED_PREPOSITION_PATTERN.sub(r"\1 \2", cleaned)
+    paragraphs: list[str] = []
+    for block in cleaned.split("\n\n"):
+        seen_in_block: set[str] = set()
+
+        def _dedupe(match: re.Match[str]) -> str:
+            cid = match.group(1)
+            if cid in seen_in_block:
+                return ""
+            seen_in_block.add(cid)
+            return match.group(0)
+
+        deduped = re.sub(r"\[([A-Za-z0-9_.:=-]{6,128})\]", _dedupe, block)
+        deduped = re.sub(r"[ \t]{2,}", " ", deduped)
+        deduped = re.sub(r"\s+([,.;:?!])", r"\1", deduped).strip()
+        if deduped:
+            paragraphs.append(deduped)
+    final_text = "\n\n".join(paragraphs).strip()
+    final_text = re.sub(r"\s*\[[^\]]*$", "", final_text)
+    final_text = re.sub(r"(?:\s|^)(?!\[)[^\s\[]*?(?:\d+[a-f-]*|[0-9a-f-]{4,})\]\s*$", "", final_text, flags=re.IGNORECASE)
+    return final_text.strip()
 
 
 def record_office_trace(

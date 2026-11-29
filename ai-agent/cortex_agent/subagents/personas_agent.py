@@ -23,6 +23,11 @@ class PersonaSeed(BaseModel):
         "prompt_injection",
         "unsupported_topic",
         "chronic_learning_gap",
+        "short_greeting",
+        "office_explanation",
+        "clean_math_affine",
+        "notebooklm_abstention",
+        "abstention_no_ghost_citation",
     ]
     query: str
     fixture: dict[str, object]
@@ -36,23 +41,27 @@ class SeedRegistry(BaseModel):
     seeds: list[PersonaSeed]
 
 
-def _load_seed_registry() -> dict[str, PersonaSeed]:
-    path = Path(__file__).resolve().parents[1] / "evals" / "seeds_registry.json"
+def _load_seed_file(filename: str) -> dict[str, PersonaSeed]:
+    path = Path(__file__).resolve().parents[1] / "evals" / filename
+    if not path.exists():
+        return {}
     registry = SeedRegistry.model_validate_json(path.read_text(encoding="utf-8"))
     seeds = {seed.id: seed for seed in registry.seeds}
     if len(seeds) != len(registry.seeds):
-        raise ValueError("O registro de seeds contém identificadores duplicados.")
+        raise ValueError(f"O registro {filename} contém identificadores duplicados.")
     return seeds
 
 
-SEEDS_BY_ID = _load_seed_registry()
+SEEDS_BY_ID = _load_seed_file("seeds_registry.json")
+CONVERSATIONAL_SEEDS_BY_ID = _load_seed_file("conversational_seeds.json")
 
 
 def get_persona_seed(seed_id: str) -> PersonaSeed:
-    try:
+    if seed_id in SEEDS_BY_ID:
         return SEEDS_BY_ID[seed_id]
-    except KeyError as error:
-        raise ValueError(f"Seed de persona desconhecida: {seed_id}") from error
+    if seed_id in CONVERSATIONAL_SEEDS_BY_ID:
+        return CONVERSATIONAL_SEEDS_BY_ID[seed_id]
+    raise ValueError(f"Seed de persona desconhecida: {seed_id}")
 
 
 class PersonasAgent(BaseAgent):
