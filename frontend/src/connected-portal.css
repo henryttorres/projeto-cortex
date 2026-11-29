@@ -541,7 +541,7 @@
 .office-roster__item--selected { border-color: #00f0ff; background: #12364a; box-shadow: 0 0 0 1px rgba(0, 240, 255, .35); }
 .office-roster__item--live { border-left: 3px solid #38d99f; }
 .office-roster__item--alert { border-left: 3px solid #ff6b7d; }
-.office-roster__avatar { width: 1.9rem; height: 1.9rem; flex: 0 0 auto; border-radius: 6px; border: 1px solid rgba(0, 240, 255, .45); background: #071324; image-rendering: pixelated; object-fit: cover; }
+.office-roster__avatar { width: 1.9rem; height: 1.9rem; flex: 0 0 auto; border-radius: 6px; border: 1px solid rgba(0, 240, 255, .45); background: #071324; object-fit: cover; }
 .office-roster__meta { display: grid; gap: .08rem; min-width: 0; }
 .office-roster__meta strong { font-size: .76rem; color: #ffffff; line-height: 1.15; }
 .office-roster__meta small { font-size: .66rem; color: #9fb3c7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -553,7 +553,7 @@
 .office-camera-bar button:hover, .office-camera-bar button[aria-pressed="true"], .office-camera-bar__btn--active { background: #00f0ff; color: #061423; border-color: #00f0ff; }
 .office-camera-bar__zoom { min-width: 2.2rem; text-align: center; font-size: .66rem; font-weight: 800; color: #00f0ff; font-variant-numeric: tabular-nums; }
 .office-floating-card { position: absolute; z-index: 4; display: flex; align-items: flex-start; gap: .6rem; max-width: 17.5rem; padding: .55rem .68rem; border-radius: 10px; border: 1px solid rgba(0, 240, 255, .65); background: rgba(7, 19, 36, .94); box-shadow: 0 10px 26px rgba(0, 0, 0, .55); pointer-events: none; backdrop-filter: blur(6px); }
-.office-floating-card__avatar { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; border-radius: 7px; border: 1px solid #00f0ff; background: #0a192f; image-rendering: pixelated; }
+.office-floating-card__avatar { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; border-radius: 7px; border: 1px solid #00f0ff; background: #0a192f; }
 .office-floating-card__body { display: grid; gap: .16rem; min-width: 0; }
 .office-floating-card__head { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
 .office-floating-card__head strong { font-size: .8rem; color: #ffffff; }
@@ -629,8 +629,9 @@
 .chat-inline-link { color: #00f0ff; font-weight: 700; text-decoration: underline; overflow-wrap: anywhere; }
 .office-reception { display: grid; gap: .75rem; padding: .75rem; border-radius: 10px; border: 1px solid rgba(0, 240, 255, 0.32); background: #102640; }
 .office-reception__head { display: flex; align-items: flex-start; gap: .65rem; }
-.office-reception__head img { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; border-radius: 8px; border: 1px solid #00f0ff; background: #071324; image-rendering: pixelated; }
-.office-reception__head strong { display: block; color: #00f0ff; font-size: .84rem; margin-bottom: .15rem; }
+.office-reception__head img { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; border-radius: 8px; border: 1px solid #00f0ff; background: #071324; }
+.office-reception__head > div > strong { display: block; color: #00f0ff; font-size: .84rem; margin-bottom: .15rem; }
+.office-reception__head p strong { display: inline; color: #00f0ff; font-size: inherit; margin: 0; }
 .office-reception__head p { margin: 0; color: #eaf5ff; font-size: .82rem; line-height: 1.4; }
 .office-reception__intents { display: grid; gap: .42rem; }
 .office-reception__intent {
@@ -691,10 +692,11 @@
   .connected-shell--office-cockpit .connected-header img { width: 118px; }
   .connected-shell--office-cockpit .connected-brand-pill { padding: .2rem .5rem; }
   .connected-shell--office-cockpit .connected-main--office { flex: 1 1 auto; min-height: 0; max-width: 100%; width: 100%; margin: 0; padding: .35rem .7rem .45rem; overflow: hidden; display: flex; flex-direction: column; gap: .38rem; }
-  .connected-shell--office-cockpit .connected-nav-wrap { flex: 0 0 auto; margin-bottom: 0; padding: .3rem .6rem; border-radius: 10px; }
+  .connected-shell--office-cockpit .connected-nav-wrap,
+  .connected-shell--office-cockpit.connected-shell--focus .connected-nav-wrap { flex: 0 0 auto; margin-bottom: 0; padding: .3rem .6rem; border-radius: 10px; }
   .connected-shell--office-cockpit .connected-nav button { padding: .34rem .7rem; font-size: .78rem; }
   .connected-shell--office-cockpit .connected-note { display: none; }
-  .connected-shell--office-cockpit .cortex-office { flex: 1 1 auto; min-height: 0; height: 100%; padding: .48rem .65rem; gap: .42rem; overflow: hidden; }
+  .connected-shell--office-cockpit .cortex-office { flex: 1 1 auto; min-height: 0; padding: .48rem .65rem; gap: .42rem; overflow: hidden; }
   .connected-shell--office-cockpit .notebooklm-space--compact { flex: 0 0 auto; padding: .32rem .7rem; gap: .5rem; }
   .connected-shell--office-cockpit .office-chat__form { flex: 0 0 auto; }
   .connected-shell--office-cockpit .office-chat__form textarea { min-height: 2.8rem; max-height: 4.5rem; padding: .4rem .55rem; font-size: .82rem; }

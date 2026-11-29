@@ -577,7 +577,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
               const isAlert = latestEvent?.status === 'BLOCKED' || latestEvent?.status === 'FAILED' || latestEvent?.status === 'REVISION_REQUIRED';
               const isSelected = selectedAgentId === agent.id;
               const latency = effectiveAgentLatencies[agent.id];
-              const pixelSrc = assets?.agents[agent.id]?.pixel || `/office/agents/${agent.id}-pixel.png`;
+              const pixelSrc = assets?.agents[agent.id]?.idle || `/office/agents/${agent.id}-idle.webp`;
               return (
                 <li key={agent.id}>
                   <button
@@ -708,7 +708,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
                 </article>)
                 : <section className="office-reception" aria-label="Recepção Guiada do Coordinator">
                   <div className="office-reception__head">
-                    <img src="/office/agents/coordinator-pixel.png" alt="Coordinator" width={40} height={40} />
+                    <img src="/office/agents/coordinator-idle.webp" alt="Coordinator" width={40} height={40} />
                     <div>
                       <strong>Coordinator · 01 Recepção</strong>
                       <p>Olá! Sou o Coordinator da Recepção. Como podemos te ajudar hoje em <strong>{currentSubject?.name || 'sua disciplina'}</strong>?</p>

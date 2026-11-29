@@ -740,14 +740,19 @@ function drawWall25D(ctx: CanvasRenderingContext2D, tiles: TileCache, x: number,
   r(ctx, '#0c1c33', x, y + 32, w, 4);
   if (hasWindows && w >= 180) {
     const winPositions = w >= 280 ? [x + 36, x + w - 92] : [x + w / 2 - 26];
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(Math.round(x + 2), Math.round(y + 6), Math.round(w - 4), 26);
+    ctx.clip();
     for (const wx of winPositions) {
-      if (!drawTileSprite(ctx, tiles, 'window', wx, y - 6, 1.5)) {
+      if (!drawTileSprite(ctx, tiles, 'window', wx, y + 1, 1.15)) {
         r(ctx, '#07111f', wx - 2, y + 9, 54, 18);
         r(ctx, '#72c5e8', wx, y + 11, 50, 14, 0.35);
         r(ctx, WHITE, wx + 6, y + 13, 14, 2, 0.45);
         r(ctx, '#0e223d', wx + 24, y + 11, 2, 14);
       }
     }
+    ctx.restore();
   }
 }
 
@@ -880,7 +885,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
 
   for (const room of ROOM_GEOMS) {
     drawFloorPattern(ctx, room.x, room.y, room.w, room.h, room.floorType);
-    drawWall25D(ctx, tiles, room.x, room.y, room.w, room.id !== 'personas' && room.id !== 'bugger');
+    drawWall25D(ctx, tiles, room.x, room.y, room.w, room.y < ATRIUM_Y);
     sr(ctx, '#2b5970', room.x, room.y, room.w, room.h, 2);
 
     if (room.y < ATRIUM_Y) {
@@ -898,7 +903,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
 
   drawFloorPattern(ctx, 522, 454, 300, 128, 'checkered');
   drawFloorPattern(ctx, 522, 582, 300, 158, 'parquet');
-  drawWall25D(ctx, tiles, 522, 454, 300, true);
+  drawWall25D(ctx, tiles, 522, 454, 300, false);
   sr(ctx, '#2b5970', 522, 454, 300, 286, 2);
   drawGlassPartition(ctx, 530, 454, 114, 6);
   drawGlassPartition(ctx, 700, 454, 114, 6);
@@ -909,7 +914,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   // 01 Reception (chairs behind desks; foreground desk & SCAN unit drawn dynamically in Y-sorted pass)
   r(ctx, '#163859', 268, 198, 260, 134, 0.55);
   sr(ctx, CYAN, 268, 198, 260, 134, 1, 0.35);
-  drawTileSprite(ctx, tiles, 'clock', 374, 134, 2);
+  drawTileSprite(ctx, tiles, 'clock', 466, 136, 1.5);
   drawTileSprite(ctx, tiles, 'chair_office_down', 322, 198, 1.5);
   drawTileSprite(ctx, tiles, 'chair_office_down', 475, 198, 1.5);
   drawTileSprite(ctx, tiles, 'printer', 406, 226, 2);
@@ -1497,6 +1502,10 @@ export default function OfficePixelCanvas({
       const offsetY = Math.round(viewH / 2 - cam.y * cam.zoom);
       ctx.setTransform(cam.zoom * dpr, 0, 0, cam.zoom * dpr, offsetX * dpr, offsetY * dpr);
       ctx.imageSmoothingEnabled = false;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, WORLD_W, WORLD_H);
+      ctx.clip();
 
       if (baseCanvasRef.current) {
         ctx.drawImage(baseCanvasRef.current, 0, 0);
@@ -1538,17 +1547,17 @@ export default function OfficePixelCanvas({
         }
       }
 
-      // Dynamic street shuttle on bottom road
-      const carX = ((simTime * 90) % (WORLD_W + 180)) - 90;
-      r(ctx, '#071324', carX - 2, 828, 48, 20);
-      r(ctx, CYAN, carX, 830, 44, 14, 0.85);
-      r(ctx, WHITE, carX + 8, 832, 22, 6, 0.8);
-      r(ctx, WHITE, carX + 40, 834, 4, 4);
+      // Dynamic street shuttle on bottom road (strictly clipped within 0..WORLD_W upper asphalt lane)
+      const carX = ((simTime * 90) % (WORLD_W + 140)) - 70;
+      r(ctx, '#071324', carX - 2, 824, 48, 20);
+      r(ctx, CYAN, carX, 826, 44, 14, 0.85);
+      r(ctx, WHITE, carX + 8, 828, 22, 6, 0.8);
+      r(ctx, WHITE, carX + 40, 830, 4, 4);
 
       // Animated espresso steam in Copa
       for (let s = 0; s < 3; s++) {
         const phase = (simTime * 2.9 + s * 0.9) % 3;
-        const sy = 472 - phase * 7;
+        const sy = 478 - phase * 5;
         const sx = 602 + s * 10 + Math.round(Math.sin(simTime * 4.2 + s) * 2);
         r(ctx, WHITE, sx, sy, 3, 3, Math.max(0.15, 0.85 - phase * 0.25));
       }
@@ -1954,6 +1963,8 @@ export default function OfficePixelCanvas({
         });
       }
 
+      ctx.restore();
+
       // Pass 2: crisp screen-space titles, anchored collision-free nameplates (viewport-culled), and Habbo bubbles
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.imageSmoothingEnabled = false;
@@ -1995,15 +2006,16 @@ export default function OfficePixelCanvas({
         const label = st.agentLabels[item.agentId];
         const pillW = Math.round(Math.max(66, label.length * 6.5 + 20));
         const sx = item.x * cam.zoom + offsetX;
-        const sy = (item.feetY + (item.mode === 'WORKING' ? 24 : 12)) * cam.zoom + offsetY;
+        const labelOffsetWorldY = item.mode === 'WORKING' ? 34 : item.isPingPong ? 16 : 12;
+        const sy = (item.feetY + labelOffsetWorldY) * cam.zoom + offsetY;
         if (sx + pillW / 2 < 4 || sx - pillW / 2 > viewW - 4 || sy - 8 < 46 || sy + 7 > viewH - 4) {
           continue;
         }
         const pairShift =
           item.agentId === 'supervisor' ? -8
             : item.agentId === 'ingest' ? 8
-              : item.agentId === 'personas' ? -6
-                : item.agentId === 'bugger' ? 6
+              : item.agentId === 'personas' ? -12
+                : item.agentId === 'bugger' ? 12
                   : 0;
         const bx = Math.round(sx - pillW / 2 + pairShift);
         const by = Math.round(sy - 8);
@@ -2310,7 +2322,7 @@ export default function OfficePixelCanvas({
           aria-live="polite"
         >
           <img
-            src={`/office/agents/${activeFloating.agentId}-pixel.png`}
+            src={`/office/agents/${activeFloating.agentId}-idle.webp`}
             alt={agentLabels[activeFloating.agentId]}
             className="office-floating-card__avatar"
           />
