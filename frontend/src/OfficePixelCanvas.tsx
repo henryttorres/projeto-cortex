@@ -1132,11 +1132,14 @@ export default function OfficePixelCanvas({
     spriteAtlasRef.current = buildAgentSpriteAtlas();
     baseCanvasRef.current = buildStaticWorldCanvas(tileCacheRef.current);
 
+    let drawLatest: ((now: number) => void) | null = null;
+
     let pendingTiles = TILE_FILES.length;
     const onTileLoaded = () => {
       pendingTiles -= 1;
       if (pendingTiles === 0) {
         baseCanvasRef.current = buildStaticWorldCanvas(tileCacheRef.current);
+        drawLatest?.(performance.now());
       }
     };
 
@@ -1157,6 +1160,7 @@ export default function OfficePixelCanvas({
 
     const syncCanvasSize = () => {
       const rect = container.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
       const w = Math.max(320, Math.round(rect.width));
       const h = Math.max(260, Math.round(rect.height));
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -1170,6 +1174,7 @@ export default function OfficePixelCanvas({
         if (!userLockedCameraRef.current) {
           fitToViewport(w, h);
         }
+        drawLatest?.(performance.now());
       }
     };
 
@@ -1180,20 +1185,18 @@ export default function OfficePixelCanvas({
     let frameId = 0;
     let lastTime = performance.now();
     let simTime = 0;
-    const reducedMotion = typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const drawFrame = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      const dt = Math.max(0, Math.min((now - lastTime) / 1000, 0.05));
       lastTime = now;
-      if (!reducedMotion) {
-        simTime += dt;
-      }
+      simTime += dt;
 
       const st = stateRef.current;
       const { w: viewW, h: viewH, dpr } = viewRef.current;
       const cam = cameraRef.current;
+      if (!Number.isFinite(cam.zoom) || cam.zoom <= 0) cam.zoom = 0.72;
+      if (!Number.isFinite(cam.x)) cam.x = BUILDING_BOUNDS.x + BUILDING_BOUNDS.w / 2;
+      if (!Number.isFinite(cam.y)) cam.y = BUILDING_BOUNDS.y + BUILDING_BOUNDS.h / 2;
 
       if (st.followSelected) {
         const target = agentScreenPosRef.current[st.selectedAgentId];
@@ -1590,19 +1593,17 @@ export default function OfficePixelCanvas({
       hitBoxesRef.current = worldBoxes;
     };
 
+    drawLatest = drawFrame;
     const tick = (now: number) => {
       drawFrame(now);
-      if (!reducedMotion) {
-        frameId = window.requestAnimationFrame(tick);
-      }
+      frameId = window.requestAnimationFrame(tick);
     };
 
     drawFrame(performance.now());
-    if (!reducedMotion) {
-      frameId = window.requestAnimationFrame(tick);
-    }
+    frameId = window.requestAnimationFrame(tick);
 
     return () => {
+      drawLatest = null;
       ro.disconnect();
       if (frameId) window.cancelAnimationFrame(frameId);
     };

@@ -548,10 +548,10 @@
 .office-roster__status { font-size: .64rem; color: #00f0ff; font-weight: 700; }
 .office-pixel-scene { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; position: relative; overflow: hidden; border: 1px solid #00f0ff; border-radius: 12px; background: #071324; }
 .office-pixel-scene__viewport { flex: 1 1 auto; min-height: 360px; width: 100%; position: relative; overflow: hidden; }
-.office-camera-bar { position: absolute; top: 8px; left: 8px; z-index: 3; display: flex; align-items: center; gap: .32rem; flex-wrap: wrap; max-width: calc(100% - 16px); padding: .36rem .52rem; border-radius: 9px; background: rgba(7, 19, 36, .9); border: 1px solid rgba(0, 240, 255, .36); backdrop-filter: blur(8px); }
-.office-camera-bar button { padding: .22rem .48rem; border-radius: 6px; border: 1px solid #245e73; background: #0d2039; color: #eaf5ff; font-size: .7rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.office-camera-bar { position: absolute; top: 8px; left: 8px; z-index: 3; display: flex; align-items: center; gap: .22rem; flex-wrap: wrap; max-width: calc(100% - 16px); padding: .26rem .42rem; border-radius: 9px; background: rgba(7, 19, 36, .9); border: 1px solid rgba(0, 240, 255, .36); backdrop-filter: blur(8px); }
+.office-camera-bar button { padding: .18rem .38rem; border-radius: 6px; border: 1px solid #245e73; background: #0d2039; color: #eaf5ff; font-size: .66rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .office-camera-bar button:hover, .office-camera-bar button[aria-pressed="true"], .office-camera-bar__btn--active { background: #00f0ff; color: #061423; border-color: #00f0ff; }
-.office-camera-bar__zoom { min-width: 2.8rem; text-align: center; font-size: .72rem; font-weight: 800; color: #00f0ff; font-variant-numeric: tabular-nums; }
+.office-camera-bar__zoom { min-width: 2.2rem; text-align: center; font-size: .66rem; font-weight: 800; color: #00f0ff; font-variant-numeric: tabular-nums; }
 .office-floating-card { position: absolute; z-index: 4; display: flex; align-items: flex-start; gap: .6rem; max-width: 17.5rem; padding: .55rem .68rem; border-radius: 10px; border: 1px solid rgba(0, 240, 255, .65); background: rgba(7, 19, 36, .94); box-shadow: 0 10px 26px rgba(0, 0, 0, .55); pointer-events: none; backdrop-filter: blur(6px); }
 .office-floating-card__avatar { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; border-radius: 7px; border: 1px solid #00f0ff; background: #0a192f; image-rendering: pixelated; }
 .office-floating-card__body { display: grid; gap: .16rem; min-width: 0; }
