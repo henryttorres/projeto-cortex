@@ -131,8 +131,8 @@ const ROOM_GEOMS: readonly RoomGeom[] = [
   { id: 'security', label: '02 SEGURANÇA & SUPERVISÃO', x: 572, y: 130, w: 340, h: 238, doorX: 742, doorY: 368, floorType: 'slate', accent: '#2dd4bf' },
   { id: 'customer', label: '03 INTELIGÊNCIA & ACERVO', x: 924, y: 130, w: 336, h: 238, doorX: 1092, doorY: 368, floorType: 'parquet', accent: '#60a5fa' },
   { id: 'classroom', label: '04 SALA DE AULA SOCRÁTICA', x: 220, y: 454, w: 290, h: 286, doorX: 365, doorY: 454, floorType: 'wood', accent: '#34d399' },
-  { id: 'personas', label: '05 LAB DE PERSONAS', x: 834, y: 454, w: 210, h: 286, doorX: 939, doorY: 454, floorType: 'tech', accent: '#f59e0b' },
-  { id: 'bugger', label: '06 OFICINA BUGGER', x: 1050, y: 454, w: 210, h: 286, doorX: 1155, doorY: 454, floorType: 'tech', accent: '#fb7185' },
+  { id: 'personas', label: '05 LAB DE PERSONAS', x: 834, y: 454, w: 210, h: 286, doorX: 939, doorY: 454, floorType: 'tech', accent: '#58CDD2' },
+  { id: 'bugger', label: '06 OFICINA BUGGER', x: 1050, y: 454, w: 210, h: 286, doorX: 1155, doorY: 454, floorType: 'tech', accent: '#8FE3E8' },
 ];
 
 const HOME_ROOM: Record<OfficeAgentId, string> = {
@@ -196,8 +196,8 @@ const AGENT_BADGE_COLORS: Record<OfficeAgentId, string> = {
   supervisor: '#ffffff',
   customer: '#60a5fa',
   professor: '#34d399',
-  personas: '#fbbf24',
-  bugger: '#fb7185',
+  personas: '#58CDD2',
+  bugger: '#8FE3E8',
 };
 
 const CHAT_PIPELINE: readonly OfficeAgentId[] = ['coordinator', 'security', 'customer', 'professor', 'supervisor'];
@@ -804,10 +804,10 @@ function drawAtriumBrainEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: nu
 }
 
 function drawBookcaseFallback(ctx: CanvasRenderingContext2D, x: number, y: number, w = 58): void {
-  r(ctx, '#5c3d28', x, y, w, 46);
-  r(ctx, '#3c2618', x + 3, y + 4, w - 6, 12);
-  r(ctx, '#3c2618', x + 3, y + 20, w - 6, 12);
-  const colors = [CYAN, '#f59e0b', '#34d399', '#fb7185', WHITE];
+  r(ctx, '#163554', x, y, w, 46);
+  r(ctx, '#0c2038', x + 3, y + 4, w - 6, 12);
+  r(ctx, '#0c2038', x + 3, y + 20, w - 6, 12);
+  const colors = [CYAN, '#58CDD2', '#16666B', '#8FE3E8', WHITE];
   for (let i = 0; i < 6; i++) {
     r(ctx, colors[i % colors.length], x + 5 + i * 8, y + 6, 6, 9, 0.85);
     r(ctx, colors[(i + 2) % colors.length], x + 5 + i * 8, y + 22, 6, 9, 0.85);
@@ -2288,18 +2288,18 @@ export default function OfficePixelCanvas({
           {shiftMode === 'work' ? '☕ Intervalo' : '▶ Hora do Trabalho'}
         </button>
         {onToggleRoster && (
-          <button type="button" aria-pressed={showRoster} onClick={onToggleRoster}>
-            {showRoster ? 'Ocultar Roster' : 'Roster'}
+          <button type="button" aria-pressed={showRoster} onClick={onToggleRoster} title="Alternar lista da equipe">
+            Equipe
           </button>
         )}
         {onToggleActivity && (
-          <button type="button" aria-pressed={showActivity} onClick={onToggleActivity}>
-            {showActivity ? 'Ocultar Atividade' : 'Atividade'}
+          <button type="button" aria-pressed={showActivity} onClick={onToggleActivity} title="Alternar atividades ao vivo">
+            Logs
           </button>
         )}
         {onToggleHud && (
-          <button type="button" aria-pressed={showHud} onClick={onToggleHud}>
-            {showHud ? 'Ocultar Inspetor' : 'Inspetor & Chat'}
+          <button type="button" aria-pressed={showHud} onClick={onToggleHud} title="Alternar painel lateral de chat e inspetor">
+            Painel
           </button>
         )}
       </div>

@@ -1,7 +1,7 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from './api';
 import FormattedChatText from './FormattedChatText';
-import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
+import NotebookLmSpace, { NotebookLmSpaceData, OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 
 type Subject = { id: string; name: string; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
 type GapKind = 'duvida_recorrente' | 'tentativa_cola' | 'erro_conceitual';
@@ -27,6 +27,10 @@ type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_n
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
 type AssistantResponse = { answer: string; citations: Citation[] } & AiSourceMetadata;
 type UploadIngestResult = {
+  title?: string;
+  sourceName?: string;
+  summary?: string;
+  suggestedQuestion?: string;
   totalChunks: number;
   ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
   sourceMode: AiSourceMode;
@@ -60,13 +64,35 @@ const gapLabels: Record<GapKind, string> = {
   erro_conceitual: 'Erro conceitual',
 };
 
-export default function AiPanel({ classId, className, onSessionExpired }: {
+export default function AiPanel({
+  classId,
+  className,
+  subjects: sharedSubjects,
+  selectedSubjectId: sharedSubjectId,
+  onSelectSubject,
+  notebookSpace,
+  onRefreshNotebookSpace,
+  onOpenOfficeWithPrompt,
+  onSessionExpired,
+}: {
   classId: string;
   className: string;
+  subjects?: Subject[];
+  selectedSubjectId?: string;
+  onSelectSubject?: (id: string) => void;
+  notebookSpace?: NotebookLmSpaceData | null;
+  onRefreshNotebookSpace?: () => Promise<void> | void;
+  onOpenOfficeWithPrompt?: (subjectId: string, prompt: string) => void;
   onSessionExpired: () => void;
 }) {
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [subjectId, setSubjectId] = useState('');
+  const [internalSubjects, setInternalSubjects] = useState<Subject[]>([]);
+  const [internalSubjectId, setInternalSubjectId] = useState('');
+  const subjects = sharedSubjects ?? internalSubjects;
+  const subjectId = sharedSubjectId ?? internalSubjectId;
+  const setSubjectId = useCallback((nextId: string) => {
+    if (onSelectSubject) onSelectSubject(nextId);
+    else setInternalSubjectId(nextId);
+  }, [onSelectSubject]);
   const [activeTab, setActiveTab] = useState<AiToolTab>('rag');
   const [gaps, setGaps] = useState<LearningGap[]>([]);
   const [diagnosis, setDiagnosis] = useState<Diagnosis>(null);
@@ -95,19 +121,23 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
   }, [onSessionExpired]);
 
   useEffect(() => {
+    if (sharedSubjects) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     api<Subject[]>(`/classes/${classId}/subjects`).then(items => {
       if (!active) return;
-      setSubjects(items);
-      setSubjectId(previous => items.some(item => item.id === previous) ? previous : items[0]?.id || '');
+      setInternalSubjects(items);
+      setInternalSubjectId(previous => items.some(item => item.id === previous) ? previous : items[0]?.id || '');
     }).catch(err => {
       if (active) handleError(err);
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [classId, refresh, handleError]);
+  }, [classId, refresh, handleError, sharedSubjects]);
 
   useEffect(() => {
     if (!subjectId) {
@@ -162,12 +192,17 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
         });
         setUploadSummary(result);
         setNotice(`${result.totalChunks} trecho(s) indexados a partir de ${selectedFile.name}.`);
+        await onRefreshNotebookSpace?.();
       } else {
         const chunks = await api<Array<{ id: string }>>(`/classes/${classId}/rag-chunks`, {
           method: 'POST',
           body: JSON.stringify({ subjectId, title, sourceName, content }),
         });
         setUploadSummary({
+          title,
+          sourceName,
+          summary: content.slice(0, 220).trim(),
+          suggestedQuestion: `Explique os pontos principais de "${title}" com base no acervo.`,
           totalChunks: chunks.length,
           ingestMode: 'deterministic',
           sourceMode: 'deterministic_no_ai',
@@ -178,6 +213,7 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
           truncatedToCap: false,
         });
         setNotice(`${chunks.length} trecho(s) adicionados ao acervo da disciplina.`);
+        await onRefreshNotebookSpace?.();
       }
       setTitle('');
       setSourceName('');
@@ -286,23 +322,28 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
     }
   }
 
+  const activeSubject = subjects.find(item => item.id === subjectId);
+
   return <section className="ai-panel" aria-labelledby="ai-panel-title">
     <header className="ai-panel__header">
-      <div><p className="eyebrow">Apoio pedagógico auditável</p><h2 id="ai-panel-title">{className} · Acervo e IA</h2></div>
-      <div className="field"><label htmlFor="ai-subject">Disciplina</label>
-        <select id="ai-subject" value={subjectId} onChange={event => { setSubjectId(event.target.value); setResponse(null); }}>
-          <option value="">Selecione uma disciplina</option>
-          {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
-        </select>
-      </div>
+      <div><p className="eyebrow">Apoio pedagógico auditável</p><h2 id="ai-panel-title">{className}{activeSubject ? ` · ${activeSubject.name}` : ''} · Acervo e IA</h2></div>
+      {!sharedSubjects && (
+        <div className="field"><label htmlFor="ai-subject">Disciplina</label>
+          <select id="ai-subject" value={subjectId} onChange={event => { setSubjectId(event.target.value); setResponse(null); }}>
+            <option value="">Selecione uma disciplina</option>
+            {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+          </select>
+        </div>
+      )}
     </header>
     {error && <p className="field__error" role="alert">{error}</p>}
     {notice && <p className="confirmation" role="status">{notice}</p>}
     {!loading && !subjects.length && <p role="status">Cadastre uma disciplina no Painel docente antes de usar o acervo e a IA.</p>}
     {subjectId && <NotebookLmSpace
-      subjectName={subjects.find(item => item.id === subjectId)?.name}
-      notebookUrl={subjects.find(item => item.id === subjectId)?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
-      customNotebookUrl={subjects.find(item => item.id === subjectId)?.customNotebookLmUrl}
+      subjectName={activeSubject?.name}
+      notebookUrl={activeSubject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
+      customNotebookUrl={activeSubject?.customNotebookLmUrl}
+      spaceInfo={notebookSpace}
     />}
     {subjectId && <div className="ai-panel__grid">
       <section className="ai-card" aria-labelledby="assistant-title">
@@ -378,14 +419,35 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
           </form>
           {uploadSummary && (
             <div className="ai-ingest-status" role="status">
-              <span className={`office-source-badge office-source-badge--${aiSourceTone(uploadSummary)}`}>
-                {uploadSummary.ingestMode === 'multimodal_ai'
-                  ? `Transcrição multimodal · Receptor Data (${uploadSummary.modelUsed})`
-                  : uploadSummary.ingestMode === 'local_condensed'
-                    ? `Condensação local · Receptor Data (${uploadSummary.modelUsed})`
-                    : 'Extração rápida · 0 tokens'}
-              </span>
-              <span>{uploadSummary.totalChunks} trecho(s) indexados · {uploadSummary.pageCount} pág(s)</span>
+              <div className="ai-ingest-status__head">
+                <span className={`office-source-badge office-source-badge--${aiSourceTone(uploadSummary)}`}>
+                  {uploadSummary.ingestMode === 'multimodal_ai'
+                    ? `Transcrição multimodal · Receptor Data (${uploadSummary.modelUsed})`
+                    : uploadSummary.ingestMode === 'local_condensed'
+                      ? `Condensação local · Receptor Data (${uploadSummary.modelUsed})`
+                      : 'Extração rápida · 0 tokens'}
+                </span>
+                <span>{uploadSummary.totalChunks} trecho(s) indexados · {uploadSummary.pageCount} pág(s)</span>
+              </div>
+              {uploadSummary.summary && <p className="ai-ingest-status__summary">{uploadSummary.summary}</p>}
+              {uploadSummary.suggestedQuestion && (
+                <div className="ai-ingest-status__actions">
+                  <button
+                    type="button"
+                    className="button button--secondary"
+                    onClick={() => {
+                      const prompt = uploadSummary.suggestedQuestion || '';
+                      if (onOpenOfficeWithPrompt && subjectId) {
+                        onOpenOfficeWithPrompt(subjectId, prompt);
+                      } else {
+                        setQuestion(prompt);
+                      }
+                    }}
+                  >
+                    {onOpenOfficeWithPrompt ? 'Testar no Escritório IA →' : 'Usar pergunta sugerida →'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

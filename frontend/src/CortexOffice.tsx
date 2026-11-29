@@ -1,7 +1,7 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 import FormattedChatText from './FormattedChatText';
-import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
+import { NotebookLmSpaceData, OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 import OfficePixelCanvas from './OfficePixelCanvas';
 import {
   AvailableOfficeAssets,
@@ -33,8 +33,27 @@ type SeedRun = {
   createdAt: string;
 };
 type OfficeState = { runs: SeedRun[] };
-type OfficeEvent = OfficeTrace & { type: string; runId: string; seedId?: string };
-type Subject = { id: string; name: string; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
+type IngestMeta = {
+  subjectId: string;
+  title: string;
+  sourceName: string;
+  totalChunks: number;
+  summary: string;
+  suggestedQuestion: string;
+  ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
+  sourceMode: AiSourceMode;
+  modelUsed: string;
+  isAiGenerated: boolean;
+  firstChunkId?: string;
+};
+type OfficeEvent = OfficeTrace & {
+  type: string;
+  runId: string;
+  seedId?: string;
+  subjectId?: string;
+  ingestMeta?: IngestMeta;
+};
+type Subject = { id: string; name: string; ragChunkCount?: number; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
 type ChatMessage = {
@@ -44,6 +63,7 @@ type ChatMessage = {
   agentLabel?: string;
   agentNote?: string;
   local?: boolean;
+  ingestCard?: IngestMeta;
 };
 type ActiveRoute = { fromRoomId: string; toRoomId: string; key: string; startedAt: number };
 type HudTab = 'chat' | 'inspector';
@@ -78,11 +98,19 @@ const agentLabels: Record<OfficeAgentId, string> = {
 
 function aiSourceLabel(source?: AiSourceMetadata): string {
   if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
-    return 'Sem IA · Consulta determinística do acervo (modelos indisponíveis)';
+    return 'Sem IA · Consulta determinística do acervo';
   }
   if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed || 'gemini-flash-latest'}`;
   if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed || 'gemini-flash-lite-latest'}`;
   return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:3b'} (contingência)`;
+}
+
+function verdictLabel(verdict: string): string {
+  if (verdict === 'APPROVED') return 'Auditado ✓';
+  if (verdict === 'BLOCKED') return 'Bloqueado ■';
+  if (verdict === 'REVISION_REQUIRED') return 'Revisar ◇';
+  if (verdict === 'CONTINGÊNCIA SEM IA') return 'Sem IA ■';
+  return 'Pronto';
 }
 
 function aiSourceTone(source?: AiSourceMetadata): 'cloud' | 'local' | 'no-ai' {
@@ -148,9 +176,29 @@ function RoomAvatar({ agentId, assets, active }: {
   </svg>;
 }
 
-export default function CortexOffice({ classId, className, onSessionExpired }: {
+export default function CortexOffice({
+  classId,
+  className,
+  subjects: sharedSubjects,
+  subjectsLoading: sharedSubjectsLoading,
+  selectedSubjectId: sharedSubjectId,
+  onSelectSubject,
+  notebookSpace,
+  onRefreshNotebookSpace,
+  queuedPrompt,
+  onConsumeQueuedPrompt,
+  onSessionExpired,
+}: {
   classId: string;
   className: string;
+  subjects?: Subject[];
+  subjectsLoading?: boolean;
+  selectedSubjectId?: string;
+  onSelectSubject?: (id: string) => void;
+  notebookSpace?: NotebookLmSpaceData | null;
+  onRefreshNotebookSpace?: () => Promise<void> | void;
+  queuedPrompt?: { key: string; subjectId: string; prompt: string } | null;
+  onConsumeQueuedPrompt?: () => void;
   focusMode?: boolean;
   onToggleFocus?: () => void;
   onSessionExpired: () => void;
@@ -161,12 +209,20 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   const [activeRoom, setActiveRoom] = useState('');
   const [selectedSeed, setSelectedSeed] = useState<string>(seedOptions[0].id);
   const [runningSeed, setRunningSeed] = useState('');
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [subjectsLoading, setSubjectsLoading] = useState(true);
-  const [selectedSubjectId, setSelectedSubjectId] = useState('');
+  const [internalSubjects, setInternalSubjects] = useState<Subject[]>([]);
+  const [internalSubjectsLoading, setInternalSubjectsLoading] = useState(true);
+  const [internalSubjectId, setInternalSubjectId] = useState('');
+  const subjects = sharedSubjects ?? internalSubjects;
+  const subjectsLoading = sharedSubjectsLoading ?? internalSubjectsLoading;
+  const selectedSubjectId = sharedSubjectId ?? internalSubjectId;
+  const setSelectedSubjectId = useCallback((nextId: string) => {
+    if (onSelectSubject) onSelectSubject(nextId);
+    else setInternalSubjectId(nextId);
+  }, [onSelectSubject]);
   const [chatPrompt, setChatPrompt] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatPending, setChatPending] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState('');
   const [runs, setRuns] = useState<SeedRun[]>([]);
   const [events, setEvents] = useState<OfficeEvent[]>([]);
@@ -184,6 +240,10 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   const [activeRoute, setActiveRoute] = useState<ActiveRoute | null>(null);
   const [pendingIntentHint, setPendingIntentHint] = useState<'lesson_plan' | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const seenIngestRunsRef = useRef<Set<string>>(new Set());
+  const selectedSubjectRef = useRef(selectedSubjectId);
+  selectedSubjectRef.current = selectedSubjectId;
   const eventsRef = useRef<OfficeEvent[]>([]);
   eventsRef.current = events;
 
@@ -218,23 +278,54 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   }, [refreshState]);
 
   useEffect(() => {
+    if (sharedSubjects) {
+      setInternalSubjectsLoading(false);
+      return;
+    }
     let active = true;
-    setSubjectsLoading(true);
-    setSubjects([]);
-    setSelectedSubjectId('');
+    setInternalSubjectsLoading(true);
+    setInternalSubjects([]);
+    setInternalSubjectId('');
     setChatMessages([]);
     setChatPrompt('');
     api<Subject[]>(`/classes/${classId}/subjects`).then(items => {
       if (!active) return;
-      setSubjects(items);
-      setSelectedSubjectId(items[0]?.id || '');
+      setInternalSubjects(items);
+      setInternalSubjectId(items[0]?.id || '');
     }).catch(err => {
       if (active) handleError(err);
     }).finally(() => {
-      if (active) setSubjectsLoading(false);
+      if (active) setInternalSubjectsLoading(false);
     });
     return () => { active = false; };
-  }, [classId, handleError]);
+  }, [classId, handleError, sharedSubjects]);
+
+  useEffect(() => {
+    setChatMessages([]);
+    setChatPrompt('');
+    setPendingIntentHint(null);
+  }, [selectedSubjectId]);
+
+  const appendIngestCard = useCallback((runId: string, meta: IngestMeta) => {
+    if (seenIngestRunsRef.current.has(runId)) return;
+    seenIngestRunsRef.current.add(runId);
+    setChatMessages(previous => [...previous, {
+      role: 'assistant',
+      local: true,
+      agentLabel: 'Receptor Data · 01 Recepção',
+      agentNote: `${meta.totalChunks} trecho(s) indexados`,
+      source: {
+        sourceMode: meta.sourceMode,
+        modelUsed: meta.modelUsed,
+        isAiGenerated: meta.isAiGenerated,
+      },
+      text: `Fonte **${meta.title}** (${meta.sourceName}) processada e disponível no acervo.`,
+      ingestCard: meta,
+    }]);
+    setHudTab('chat');
+    setShowHud(true);
+    void onRefreshNotebookSpace?.();
+  }, [onRefreshNotebookSpace]);
 
   useEffect(() => {
     let active = true;
@@ -255,6 +346,13 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
       setEvents(previous => [...previous, payload].slice(-60));
       const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.completed', 'ingest.failed'].includes(payload.type);
       setActiveRoom(terminal ? '' : payload.room);
+      if (payload.type === 'ingest.started') {
+        setSelectedAgentId('ingest');
+        setSelectedRoom('reception');
+      }
+      if (payload.type === 'ingest.completed' && payload.ingestMeta && payload.ingestMeta.subjectId === selectedSubjectRef.current) {
+        appendIngestCard(payload.runId, payload.ingestMeta);
+      }
       if (payload.type === 'seed.started' && payload.seedId) setRunningSeed(payload.seedId);
       if (payload.type === 'seed.completed' || payload.type === 'seed.failed') {
         setRunningSeed('');
@@ -271,7 +369,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
       active = false;
       stream.close();
     };
-  }, [classId, refreshState]);
+  }, [classId, refreshState, appendIngestCard]);
 
   const selectedRoomData = rooms.find(room => room.id === selectedRoom) || rooms[0];
   const selectedRoomIsActive = activeRoom === selectedRoomData.id
@@ -348,9 +446,8 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     }
   }
 
-  async function sendOfficeMessage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const message = chatPrompt.trim();
+  const dispatchOfficeMessage = useCallback(async (rawText: string) => {
+    const message = rawText.trim();
     if (!selectedSubjectId || !message || chatPending || runningSeed) return;
     const outboundMessage = pendingIntentHint === 'lesson_plan' && !/plano de aula/i.test(message)
       ? `Plano de aula: ${message}`
@@ -377,11 +474,11 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     });
     const startedAt = performance.now();
     try {
-      const response = await api<{ answer: string } & AiSourceMetadata>('/ai/office/chat', {
+      const response = await api<{ answer: string; latencyMs?: number } & AiSourceMetadata>('/ai/office/chat', {
         method: 'POST',
         body: JSON.stringify({ classId, subjectId: selectedSubjectId, message: outboundMessage, history }),
       });
-      const elapsed = Math.round(performance.now() - startedAt);
+      const elapsed = response.latencyMs ?? Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
       setAgentLatencies({ professor: elapsed });
       const latestEvents = eventsRef.current;
@@ -394,7 +491,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           ? 'Security · 02 Segurança'
           : 'Professor · 04 Sala de Aula';
       const agentNote = response.sourceMode !== 'deterministic_no_ai' && !wasBlocked
-        ? '✓ Auditado por Supervisor'
+        ? `✓ Auditado por Supervisor · ${(elapsed / 1000).toFixed(1)}s`
         : undefined;
       setChatMessages(previous => [...previous, {
         role: 'assistant',
@@ -412,7 +509,83 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     } finally {
       setChatPending(false);
     }
+  }, [selectedSubjectId, chatPending, runningSeed, pendingIntentHint, chatMessages, classId, handleError]);
+
+  async function sendOfficeMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await dispatchOfficeMessage(chatPrompt);
   }
+
+  async function uploadOfficeFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !selectedSubjectId || uploadingFile || chatPending) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setError('O arquivo excede o limite máximo de 20 MB.');
+      return;
+    }
+    if (!/\.(pdf|docx|txt|md|png|jpe?g|webp)$/i.test(file.name)) {
+      setError('Formato não suportado. Envie .pdf, .docx, .txt, .md, .png, .jpg ou .webp.');
+      return;
+    }
+    setUploadingFile(true);
+    setError('');
+    setNotice('');
+    setSelectedAgentId('ingest');
+    setSelectedRoom('reception');
+    setActiveRoute({
+      fromRoomId: 'reception',
+      toRoomId: 'reception',
+      key: `ingest-${Date.now()}`,
+      startedAt: performance.now(),
+    });
+    const startedAt = performance.now();
+    try {
+      const formData = new FormData();
+      formData.append('subjectId', selectedSubjectId);
+      formData.append('file', file);
+      const result = await api<{
+        title: string;
+        sourceName: string;
+        summary: string;
+        suggestedQuestion: string;
+        totalChunks: number;
+        ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
+        sourceMode: AiSourceMode;
+        modelUsed: string;
+        isAiGenerated: boolean;
+      }>(`/classes/${classId}/rag-chunks/upload`, {
+        method: 'POST',
+        body: formData,
+      });
+      const elapsed = Math.round(performance.now() - startedAt);
+      setLastLatencyMs(elapsed);
+      setAgentLatencies({ ingest: elapsed });
+      appendIngestCard(`direct-${Date.now()}`, {
+        subjectId: selectedSubjectId,
+        title: result.title,
+        sourceName: result.sourceName,
+        totalChunks: result.totalChunks,
+        summary: result.summary,
+        suggestedQuestion: result.suggestedQuestion,
+        ingestMode: result.ingestMode,
+        sourceMode: result.sourceMode,
+        modelUsed: result.modelUsed,
+        isAiGenerated: result.isAiGenerated,
+      });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setUploadingFile(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!queuedPrompt || queuedPrompt.subjectId !== selectedSubjectId || chatPending) return;
+    const text = queuedPrompt.prompt;
+    onConsumeQueuedPrompt?.();
+    void dispatchOfficeMessage(text);
+  }, [queuedPrompt, selectedSubjectId, chatPending, onConsumeQueuedPrompt, dispatchOfficeMessage]);
 
   function selectAgent(agentId: OfficeAgentId, roomId: string, openTab: HudTab = 'inspector') {
     setSelectedAgentId(agentId);
@@ -494,61 +667,81 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     routeTo('personas', 'personas', 'inspector');
   }
 
-  return <section className="cortex-office" aria-labelledby="cortex-office-title">
-    <header className="office-topbar">
-      <div className="office-topbar__title">
-        <p className="eyebrow">Escritório Virtual Cortéx</p>
-        <h2 id="cortex-office-title">{className} · Escritório IA</h2>
-      </div>
+  const activeNotebookUrl = notebookSpace?.notebookLmUrl || currentSubject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL;
+  const activeCustomUrl = notebookSpace?.customNotebookLmUrl ?? currentSubject?.customNotebookLmUrl;
+  const hasOwnNotebook = Boolean(activeCustomUrl) && activeCustomUrl !== OFFICIAL_NOTEBOOKLM_URL;
+  const sourceCount = notebookSpace?.ragChunkCount ?? currentSubject?.ragChunkCount ?? 0;
+  const nbUnreachable = notebookSpace?.availability?.state === 'unreachable';
 
-      <div className="office-topbar__controls">
-        <label className="office-topbar__subject" htmlFor="office-chat-subject">
-          <span>Disciplina</span>
-          <select
-            id="office-chat-subject"
-            value={selectedSubjectId}
-            onChange={event => {
-              setSelectedSubjectId(event.target.value);
-              setChatMessages([]);
-              setPendingIntentHint(null);
-            }}
-            disabled={subjectsLoading || !subjects.length || chatPending}
-          >
-            <option value="">{subjectsLoading ? 'Carregando…' : 'Selecione'}</option>
-            {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
-          </select>
-        </label>
+  return <section className="cortex-office" aria-labelledby="cortex-office-title">
+    <header className="office-command-bar">
+      <div className="office-command-bar__left">
+        <div className="office-command-bar__title">
+          <h2 id="cortex-office-title">{className}{currentSubject ? ` · ${currentSubject.name}` : ''}</h2>
+        </div>
+
+        {!sharedSubjects && (
+          <label className="office-topbar__subject" htmlFor="office-chat-subject">
+            <span>Disciplina</span>
+            <select
+              id="office-chat-subject"
+              value={selectedSubjectId}
+              onChange={event => setSelectedSubjectId(event.target.value)}
+              disabled={subjectsLoading || !subjects.length || chatPending}
+            >
+              <option value="">{subjectsLoading ? 'Carregando…' : 'Selecione'}</option>
+              {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+            </select>
+          </label>
+        )}
 
         <button
           type="button"
           className="office-focus-pill"
           onClick={resetGuidedReception}
-          disabled={chatPending}
+          disabled={chatPending || uploadingFile}
         >
-          Nova Sessão · Recepção
+          Recepção Guiada
         </button>
 
+        <div className="office-command-bar__links">
+          <a
+            href={activeNotebookUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`office-nb-link${nbUnreachable ? ' office-nb-link--attention' : ''}`}
+            title={notebookSpace?.status || 'Abrir caderno da disciplina no NotebookLM'}
+          >
+            <span className="office-nb-link__dot" aria-hidden="true">{nbUnreachable ? '◐' : '●'}</span>
+            {hasOwnNotebook ? 'NotebookLM Próprio' : 'NotebookLM'} · {sourceCount} {sourceCount === 1 ? 'trecho' : 'trechos'} ↗
+          </a>
+          <a
+            href={OFFICIAL_NOTEBOOKLM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="office-nb-secondary"
+            title="Caderno Institucional / Workshop Cortéx"
+          >
+            Institucional ↗
+          </a>
+        </div>
+      </div>
+
+      <div className="office-command-bar__right">
         <span className={`office-status office-status--${streamStatus}`} role="status">
           <span aria-hidden="true" />
-          SSE {streamStatus === 'connected' ? 'conectado' : streamStatus === 'connecting' ? 'conectando' : streamStatus === 'reconnecting' ? 'reconectando' : 'indisponível'}
+          {streamStatus === 'connected' ? 'Ao vivo' : streamStatus === 'connecting' ? 'Conectando' : streamStatus === 'reconnecting' ? 'Reconectando' : 'Offline'}
         </span>
 
         <span className={`office-model-pill office-model-pill--${latestAssistantSource ? aiSourceTone(latestAssistantSource) : 'cloud'}`}>
-          {latestAssistantSource ? aiSourceLabel(latestAssistantSource) : 'Modelo: gemini-flash-latest'}
+          {latestAssistantSource ? aiSourceLabel(latestAssistantSource) : 'IA Cloud · gemini-flash-latest'}
         </span>
 
         <span className={`office-verdict ${verdict === 'APPROVED' ? 'office-verdict--approved' : verdict === 'BLOCKED' || verdict === 'CONTINGÊNCIA SEM IA' ? 'office-verdict--blocked' : verdict === 'REVISION_REQUIRED' ? 'office-verdict--revision' : ''}`}>
-          {verdict || 'SEM VEREDITO'}
+          {verdictLabel(verdict)}
         </span>
       </div>
     </header>
-
-    <NotebookLmSpace
-      variant="compact"
-      subjectName={currentSubject?.name}
-      notebookUrl={currentSubject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
-      customNotebookUrl={currentSubject?.customNotebookLmUrl}
-    />
 
     {error && <p className="office-error" role="alert">{error}</p>}
     {notice && <p className="office-notice" role="status">{notice}</p>}
@@ -690,21 +883,44 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
             <h3 id="office-chat-title" className="office-hud__sr-heading">Conversar com o Escritório</h3>
             <div className="office-chat__messages" aria-live="polite">
               {chatMessages.length
-                ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}`} key={`${message.role}-${index}`}>
+                ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''}`} key={`${message.role}-${index}`}>
                   <div className="office-chat__message-head">
                     <div>
                       <strong>{message.role === 'user' ? 'Você' : (message.agentLabel || 'Escritório Cortéx')}</strong>
                       {message.agentNote && <span className="office-chat__agent-note">{message.agentNote}</span>}
                     </div>
                     {message.role === 'assistant' && (
-                      message.local
-                        ? <span className="office-source-badge office-source-badge--local-route">Sem IA · Roteamento da Recepção</span>
-                        : <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
-                          {aiSourceLabel(message.source)}
+                      message.ingestCard
+                        ? <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
+                          {message.ingestCard.ingestMode === 'multimodal_ai'
+                            ? `Receptor Data · ${message.ingestCard.modelUsed}`
+                            : message.ingestCard.ingestMode === 'local_condensed'
+                              ? `IA Local · ${message.ingestCard.modelUsed.replace(/^ollama_chat\//, '')}`
+                              : 'Extração rápida · 0 tokens'}
                         </span>
+                        : message.local
+                          ? <span className="office-source-badge office-source-badge--local-route">Recepção</span>
+                          : <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
+                            {aiSourceLabel(message.source)}
+                          </span>
                     )}
                   </div>
                   <FormattedChatText text={message.text} />
+                  {message.ingestCard && (
+                    <div className="office-ingest-card__body">
+                      {message.ingestCard.summary && (
+                        <p className="office-ingest-card__summary">{message.ingestCard.summary}</p>
+                      )}
+                      <button
+                        type="button"
+                        className="office-ingest-card__cta"
+                        disabled={chatPending || uploadingFile}
+                        onClick={() => void dispatchOfficeMessage(message.ingestCard?.suggestedQuestion || '')}
+                      >
+                        Testar pergunta sobre esta fonte →
+                      </button>
+                    </div>
+                  )}
                 </article>)
                 : <section className="office-reception" aria-label="Recepção Guiada do Coordinator">
                   <div className="office-reception__head">
@@ -729,22 +945,45 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
                     </button>
                   </div>
                 </section>}
-              {chatPending && <p className="office-chat__pending" role="status">O fluxo real dos agentes está em andamento…</p>}
+              {(chatPending || uploadingFile) && (
+                <p className="office-chat__pending" role="status">
+                  {uploadingFile ? 'Receptor Data analisando e indexando a fonte…' : 'Os agentes estão processando sua solicitação…'}
+                </p>
+              )}
             </div>
 
             <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
-              <label htmlFor="office-chat-prompt">Sua mensagem</label>
+              <div className="office-chat__composer-top">
+                <label htmlFor="office-chat-prompt">Sua mensagem</label>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"
+                  className="office-hud__sr-heading"
+                  aria-label="Enviar arquivo para o Receptor Data"
+                  onChange={event => void uploadOfficeFile(event)}
+                />
+                <button
+                  type="button"
+                  className="office-chat__upload-btn"
+                  disabled={!selectedSubjectId || chatPending || uploadingFile || Boolean(runningSeed)}
+                  onClick={() => uploadInputRef.current?.click()}
+                  title="Enviar PDF, DOCX, TXT, MD ou imagem (até 20 MB) para o Receptor Data"
+                >
+                  {uploadingFile ? 'Indexando…' : '+ Enviar fonte (20 MB)'}
+                </button>
+              </div>
               <textarea
                 ref={promptRef}
                 id="office-chat-prompt"
                 value={chatPrompt}
                 onChange={event => setChatPrompt(event.target.value)}
                 maxLength={4000}
-                rows={3}
+                rows={2}
                 required
                 placeholder="Converse com os agentes sobre esta disciplina…"
               />
-              <button className="office-run-button" type="submit" disabled={!selectedSubjectId || !chatPrompt.trim() || chatPending || Boolean(runningSeed)}>
+              <button className="office-run-button" type="submit" disabled={!selectedSubjectId || !chatPrompt.trim() || chatPending || uploadingFile || Boolean(runningSeed)}>
                 {chatPending ? 'Aguardando resposta…' : 'Enviar ao Escritório'}
               </button>
             </form>
