@@ -29,6 +29,7 @@ agent_specs = {
     "professor": {"accent": (0, 210, 245, 255), "role": "tie"},
     "personas": {"accent": (0, 240, 255, 255), "role": "cap"},
     "bugger": {"accent": (255, 255, 255, 255), "role": "goggles"},
+    "ingest": {"accent": (0, 240, 255, 255), "role": "scanner"},
 }
 
 def color_dist(a, b):
@@ -170,12 +171,17 @@ def draw_sprite_frame(
     elif role == "goggles":
         d.rectangle([9, hy + 1, 14, hy + 3], fill=(0, 240, 255, 255))
         d.rectangle([17, hy + 1, 22, hy + 3], fill=(0, 240, 255, 255))
+    elif role == "scanner":
+        d.rectangle([17, hy + 5, 21, hy + 7], outline=(0, 240, 255, 255))
+        d.rectangle([18, hy + 6, 20, hy + 6], fill=(255, 255, 255, 255))
 
     # Torso
     ty = 18 + bob
     d.rectangle([9, ty, 22, ty + 10], fill=outfit)
     d.rectangle([12, ty + 1, 19, ty + 8], fill=outfit_dark)
     d.rectangle([15, ty + 2, 16, ty + 7], fill=accent if role == "tie" else (0, 240, 255, 255))
+    if role == "scanner":
+        d.rectangle([12, ty + 2, 14, ty + 4], fill=(0, 240, 255, 255))
 
     # Arms by pose
     if pose == "WALK_A":
