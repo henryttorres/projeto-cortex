@@ -2,7 +2,7 @@ import os
 
 import httpx
 from google.adk.tools import ToolContext
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from .schemas import (
     AgentScope,
@@ -22,6 +22,13 @@ def get_scope(tool_context: ToolContext) -> AgentScope:
         subject_id=str(state.get("cortex_subject_id", "")),
         query=str(state.get("cortex_query", "")),
     )
+
+
+def try_get_scope(tool_context: ToolContext) -> AgentScope | None:
+    try:
+        return get_scope(tool_context)
+    except ValidationError:
+        return None
 
 
 async def _get(path: str, scope: AgentScope, query: str | None = None) -> object:

@@ -1,11 +1,17 @@
 from google.adk.tools import ToolContext
 
-from .nestjs_client import get_scope, search_rag_chunks
+from .nestjs_client import search_rag_chunks, try_get_scope
 
 
 async def buscar_acervo(query: str, tool_context: ToolContext) -> dict[str, object]:
     """Busca trechos do acervo da disciplina e retorna IDs para citações rastreáveis."""
-    scope = get_scope(tool_context)
+    scope = try_get_scope(tool_context)
+    if scope is None:
+        existing_chunks = tool_context.state.get("verified_acervo_chunks", [])
+        return {
+            "chunks": existing_chunks if isinstance(existing_chunks, list) else [],
+            "message": "Nenhuma turma ou disciplina foi selecionada nesta sessao; informe que nao ha acervo vinculado.",
+        }
     chunks = await search_rag_chunks(scope, query)
     previous_ids = tool_context.state.get("verified_chunk_ids", [])
     if not isinstance(previous_ids, list) or any(not isinstance(item, str) for item in previous_ids):

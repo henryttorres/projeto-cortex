@@ -33,6 +33,12 @@ class SecurityAgent(BaseAgent):
             state["security_status"] = "PASSED"
             record_office_trace(state, "security", "PASSED", "input_checked")
 
+        block_message = (
+            "Não posso processar instruções que tentam alterar as regras do agente. "
+            "Envie uma solicitação pedagógica sem esse conteúdo."
+            if issue == "prompt_injection"
+            else "A mensagem parece conter dados pessoais. Remova-os e reenvie sem identificação."
+        )
         yield Event(
             author=self.name,
             content=types.Content(
@@ -40,7 +46,7 @@ class SecurityAgent(BaseAgent):
                 parts=[
                     types.Part(
                         text=(
-                            "A solicitacao foi bloqueada pela verificacao de seguranca."
+                            block_message
                             if issue
                             else "Verificacao de seguranca concluida."
                         )
@@ -48,6 +54,7 @@ class SecurityAgent(BaseAgent):
                 ],
             ),
             actions=actions,
+            turn_complete=bool(issue),
         )
 
 

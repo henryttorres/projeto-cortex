@@ -7,6 +7,7 @@ from google.adk.agents.base_agent import BaseAgent
 from google.adk.agents.context import Context
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.events import Event, EventActions
+from google.adk.models.google_llm import Gemini
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import Runner
@@ -33,8 +34,15 @@ from cortex_agent.subagents.supervisor_agent import (
 )
 from cortex_agent.subagents.professor_agent import professor_agent
 from cortex_agent.subagents.supervisor_agent import supervisor_agent
-from cortex_agent.settings import MODEL_FAST, MODEL_SMART
-from cortex_agent.tools.schemas import LearningGapRecord, StudentContextResponse
+from cortex_agent.settings import (
+    CLOUD_MODEL,
+    GEMINI_FALLBACK_MODEL,
+    GEMINI_PRIMARY_MODEL,
+    MODEL_FAST,
+    MODEL_SMART,
+    _resolve_gemini_client_kwargs,
+)
+from cortex_agent.tools.schemas import LearningGapRecord, RagChunk, StudentContextResponse
 from cortex_agent.callbacks.security_callbacks import record_office_trace
 
 _USER_ID = "0b4e23cc-50d2-48bd-92b4-10df5378dd56"
@@ -326,6 +334,150 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(verdict, "REVISION_REQUIRED")
         self.assertEqual(reason, "invalid_citation")
+
+    def test_resolve_gemini_client_kwargs_respects_vertex_env_flag(self) -> None:
+        with patch.dict("os.environ", {"GOOGLE_GENAI_USE_VERTEXAI": "0"}, clear=False):
+            self.assertEqual(_resolve_gemini_client_kwargs(), {"vertexai": False})
+        with patch.dict("os.environ", {"GOOGLE_GENAI_USE_VERTEXAI": "1"}, clear=False):
+            self.assertEqual(_resolve_gemini_client_kwargs(), {"vertexai": True})
+
+    async def test_root_agent_completes_professor_and_supervisor_with_ai_provenance(self) -> None:
+        from cortex_agent.tools import acervo_tool, customer_tool
+
+        session_service = InMemorySessionService()
+        runner = Runner(
+            agent=root_agent,
+            app_name="ala1-real-professor-test",
+            session_service=session_service,
+        )
+        session = await session_service.create_session(
+            app_name="ala1-real-professor-test",
+            user_id="teacher-user",
+            state={
+                "cortex_user_id": _USER_ID,
+                "cortex_class_id": _CLASS_ID,
+                "cortex_subject_id": _SUBJECT_ID,
+                "cortex_query": "Explique funcao afim.",
+                "cortex_rag_context": "[chunkId=chunk-afim · Funcao afim] f(x)=ax+b",
+            },
+        )
+        chunk = RagChunk(
+            id="chunk-afim",
+            title="Funcao afim",
+            sourceName="Material sintetico",
+            chunkIndex=0,
+            content="Uma funcao afim tem a forma f(x)=ax+b.",
+        )
+
+        call_count = 0
+
+        async def fake_gemini_generate(self_gemini, request, stream=False):
+            nonlocal call_count
+            call_count += 1
+            instruction = str(request.config.system_instruction or "")
+            if "Supervisor" in instruction:
+                text = '{"verdict":"APPROVED","reason":"Citacao valida e alinhada ao acervo."}'
+            elif call_count == 1:
+                yield LlmResponse(
+                    content=types.Content(
+                        role="model",
+                        parts=[
+                            types.Part(
+                                function_call=types.FunctionCall(
+                                    name="buscar_acervo",
+                                    args={"query": "funcao afim"},
+                                )
+                            )
+                        ],
+                    ),
+                    turn_complete=True,
+                )
+                return
+            else:
+                text = (
+                    "1. Definir: vamos entender f(x)=ax+b.\n"
+                    "2. Selecionar: consultando o acervo [chunk-afim].\n"
+                    "3. Criar: o coeficiente a indica a taxa de variacao.\n"
+                    "4. Conferir: confirmado em [chunk-afim].\n"
+                    "5. Aplicar: qual o valor de a em f(x)=2x+3?"
+                )
+            yield LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text=text)]),
+                turn_complete=True,
+            )
+
+        with (
+            patch.object(customer_tool, "get_learning_gaps", new_callable=AsyncMock, return_value=[]),
+            patch.object(acervo_tool, "search_rag_chunks", new_callable=AsyncMock, return_value=[chunk]),
+            patch.object(Gemini, "generate_content_async", new=fake_gemini_generate),
+        ):
+            events = [
+                event
+                async for event in runner.run_async(
+                    user_id=session.user_id,
+                    session_id=session.id,
+                    new_message=types.Content(
+                        role="user",
+                        parts=[types.Part(text="Explique funcao afim.")],
+                    ),
+                )
+            ]
+
+        updated = await session_service.get_session(
+            app_name="ala1-real-professor-test",
+            user_id=session.user_id,
+            session_id=session.id,
+        )
+        self.assertIsNotNone(updated)
+        self.assertEqual(updated.state["supervisor_verdict"], "APPROVED")
+        self.assertEqual(
+            [entry["room"] for entry in updated.state["office_trace"]],
+            ["reception", "security", "customer", "professor", "supervisor"],
+        )
+        self.assertEqual(updated.state["sourceMode"], "gemini")
+        self.assertEqual(updated.state["modelUsed"], GEMINI_PRIMARY_MODEL)
+        self.assertTrue(updated.state["isAiGenerated"])
+        self.assertTrue(any(event.author == "supervisor_agent" and event.turn_complete for event in events))
+
+    async def test_cascading_gemini_falls_back_from_primary_to_lite_and_ollama(self) -> None:
+        from cortex_agent.settings import CloudModelsUnavailable, begin_model_usage, end_model_usage
+
+        seen_models: list[str] = []
+
+        async def fail_primary_succeed_lite(self_gemini, request, stream=False):
+            seen_models.append(self_gemini.model)
+            if self_gemini.model == GEMINI_PRIMARY_MODEL:
+                raise RuntimeError("429 RESOURCE_EXHAUSTED")
+            yield LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text="ok-lite")]),
+                turn_complete=True,
+            )
+
+        async def fail_all_cloud(self_gemini, request, stream=False):
+            raise TimeoutError("503 UNAVAILABLE")
+            yield  # pragma: no cover
+
+        usage, token = begin_model_usage()
+        try:
+            with (
+                patch.dict("os.environ", {"GOOGLE_API_KEY": "AIzaSampleKey"}, clear=False),
+                patch.object(Gemini, "generate_content_async", new=fail_primary_succeed_lite),
+            ):
+                responses = [r async for r in CLOUD_MODEL.generate_content_async(LlmRequest(contents=[]))]
+            self.assertEqual(len(responses), 1)
+            self.assertEqual(usage.source_mode, "gemini_lite")
+            self.assertEqual(usage.model_used, GEMINI_FALLBACK_MODEL)
+            self.assertEqual(seen_models, [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL])
+        finally:
+            end_model_usage(token)
+
+        with (
+            patch.dict("os.environ", {"GOOGLE_API_KEY": "AIzaSampleKey"}, clear=False),
+            patch.object(Gemini, "generate_content_async", new=fail_all_cloud),
+        ):
+            with self.assertRaises(CloudModelsUnavailable):
+                async for _ in CLOUD_MODEL.generate_content_async(LlmRequest(contents=[])):
+                    pass
 
 
 if __name__ == "__main__":

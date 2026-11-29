@@ -1,6 +1,7 @@
 import contextvars
 import logging
 import os
+import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
@@ -66,18 +67,80 @@ def end_model_usage(token: contextvars.Token[ModelUsage | None]) -> None:
     _active_model_usage.reset(token)
 
 
+def _resolve_gemini_client_kwargs() -> dict[str, Any]:
+    use_vertex = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "0").strip().lower() in {"1", "true"}
+    return {"vertexai": use_vertex}
+
+
+def _error_codes(error: BaseException | str | int | None) -> tuple[set[int], set[str]]:
+    numeric_codes: set[int] = set()
+    named_codes: set[str] = set()
+    if error is None:
+        return numeric_codes, named_codes
+    if not isinstance(error, BaseException):
+        text = str(error).strip().upper()
+        try:
+            numeric_codes.add(int(text))
+        except ValueError:
+            if text:
+                named_codes.add(text)
+        return numeric_codes, named_codes
+
+    visited: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        for value in (
+            getattr(current, "code", None),
+            getattr(current, "status_code", None),
+            getattr(current, "status", None),
+        ):
+            if value is None:
+                continue
+            try:
+                numeric_codes.add(int(value))
+            except (TypeError, ValueError):
+                text = str(value).strip().upper()
+                if text:
+                    named_codes.add(text)
+        response = getattr(current, "response", None)
+        if response is not None:
+            try:
+                numeric_codes.add(int(getattr(response, "status_code", 0)))
+            except (TypeError, ValueError):
+                pass
+        current = current.__cause__ or current.__context__
+    return numeric_codes, named_codes
+
+
+def is_not_found_model_error(error: BaseException | str | int | None) -> bool:
+    numeric_codes, named_codes = _error_codes(error)
+    if 404 in numeric_codes or bool(named_codes & {"404", "NOT_FOUND", "MODEL_NOT_FOUND"}):
+        return True
+    text = str(error or "").upper()
+    return "NOT_FOUND" in text or "404" in text
+
+
 def is_retryable_model_error(
     error: BaseException | str | int | None,
     extra_codes: set[int] | None = None,
 ) -> bool:
-    retryable_codes = {404, 429, 500, 502, 503, 504} | (extra_codes or set())
+    retryable_codes = {400, 401, 403, 404, 408, 429, 500, 502, 503, 504} | (extra_codes or set())
     retryable_names = {
+        "400",
+        "401",
+        "403",
         "404",
+        "408",
         "429",
         "500",
         "502",
         "503",
         "504",
+        "INVALID_ARGUMENT",
+        "API_KEY_INVALID",
+        "UNAUTHENTICATED",
+        "PERMISSION_DENIED",
         "NOT_FOUND",
         "MODEL_NOT_FOUND",
         "RESOURCE_EXHAUSTED",
@@ -88,29 +151,36 @@ def is_retryable_model_error(
     }
     if extra_codes:
         retryable_names |= {str(code) for code in extra_codes}
-    current: BaseException | None = error if isinstance(error, BaseException) else None
-    if current is None:
-        return str(error).upper() in retryable_names
 
-    visited: set[int] = set()
-    while current is not None and id(current) not in visited:
-        visited.add(id(current))
-        for value in (getattr(current, "code", None), getattr(current, "status_code", None)):
-            try:
-                if int(value) in retryable_codes:
-                    return True
-            except (TypeError, ValueError):
-                if str(value).upper() in retryable_names:
-                    return True
-        response = getattr(current, "response", None)
-        try:
-            if int(getattr(response, "status_code", 0)) in retryable_codes:
+    numeric_codes, named_codes = _error_codes(error)
+    if (numeric_codes & retryable_codes) or (named_codes & retryable_names):
+        return True
+
+    if isinstance(error, BaseException):
+        visited: set[int] = set()
+        current: BaseException | None = error
+        while current is not None and id(current) not in visited:
+            visited.add(id(current))
+            if isinstance(
+                current,
+                (
+                    httpx.NetworkError,
+                    httpx.TimeoutException,
+                    httpx.HTTPStatusError,
+                    ConnectionError,
+                    TimeoutError,
+                    OSError,
+                ),
+            ):
                 return True
-        except (TypeError, ValueError):
-            pass
-        if isinstance(current, (httpx.NetworkError, httpx.TimeoutException, ConnectionError, TimeoutError, OSError)):
-            return True
-        current = current.__cause__ or current.__context__
+            if type(current).__name__ in {"ClientError", "ServerError", "APIError"}:
+                return True
+            msg = str(current).upper()
+            if any(name in msg for name in retryable_names if not name.isdigit()):
+                return True
+            if re.search(r"\b(?:400|401|403|404|408|429|500|502|503|504)\b", msg):
+                return True
+            current = current.__cause__ or current.__context__
     return False
 
 
@@ -120,17 +190,46 @@ def is_local_model_unavailable(error: BaseException | str | int | None) -> bool:
 
 class CascadingGemini(BaseLlm):
     _primary: Gemini | None = PrivateAttr(default=None)
+    _primary_vertex_fallback: Gemini | None = PrivateAttr(default=None)
     _fallback: Gemini | None = PrivateAttr(default=None)
+    _fallback_vertex_fallback: Gemini | None = PrivateAttr(default=None)
+    _last_client_kwargs: dict[str, Any] | None = PrivateAttr(default=None)
 
     def __init__(self) -> None:
         super().__init__(model=GEMINI_PRIMARY_MODEL)
 
-    def _models(self) -> tuple[Gemini, Gemini]:
-        if self._primary is None or self._fallback is None:
+    def _models(self) -> tuple[Gemini, Gemini, Gemini, Gemini, bool]:
+        client_kwargs = _resolve_gemini_client_kwargs()
+        if self._primary is None or self._fallback is None or self._last_client_kwargs != client_kwargs:
             retry_options = types.HttpRetryOptions(attempts=1)
-            self._primary = Gemini(model=GEMINI_PRIMARY_MODEL, retry_options=retry_options)
-            self._fallback = Gemini(model=GEMINI_FALLBACK_MODEL, retry_options=retry_options)
-        return self._primary, self._fallback
+            self._last_client_kwargs = dict(client_kwargs)
+            self._primary = Gemini(
+                model=GEMINI_PRIMARY_MODEL,
+                retry_options=retry_options,
+                client_kwargs=client_kwargs,
+            )
+            self._primary_vertex_fallback = Gemini(
+                model="gemini-2.5-flash",
+                retry_options=retry_options,
+                client_kwargs=client_kwargs,
+            )
+            self._fallback = Gemini(
+                model=GEMINI_FALLBACK_MODEL,
+                retry_options=retry_options,
+                client_kwargs=client_kwargs,
+            )
+            self._fallback_vertex_fallback = Gemini(
+                model="gemini-2.5-flash-lite",
+                retry_options=retry_options,
+                client_kwargs=client_kwargs,
+            )
+        return (
+            self._primary,
+            self._primary_vertex_fallback,
+            self._fallback,
+            self._fallback_vertex_fallback,
+            bool(client_kwargs.get("vertexai")),
+        )
 
     async def _collect(
         self,
@@ -138,7 +237,18 @@ class CascadingGemini(BaseLlm):
         request: LlmRequest,
         stream: bool,
     ) -> list[LlmResponse]:
-        scoped_request = request.model_copy(update={"model": model.model})
+        updates: dict[str, Any] = {"model": model.model}
+        if (
+            model.model.startswith("gemini-2.5")
+            and request.config is not None
+            and request.config.thinking_config is not None
+        ):
+            updates["config"] = request.config.model_copy(
+                update={
+                    "thinking_config": types.ThinkingConfig(thinking_budget=0),
+                }
+            )
+        scoped_request = request.model_copy(update=updates)
         responses: list[LlmResponse] = []
         async for response in model.generate_content_async(scoped_request, stream=stream):
             if response.error_code:
@@ -148,42 +258,87 @@ class CascadingGemini(BaseLlm):
             responses.append(response)
         return responses
 
+    async def _collect_tier(
+        self,
+        primary_candidate: Gemini,
+        vertex_candidate: Gemini,
+        use_vertex: bool,
+        request: LlmRequest,
+        stream: bool,
+    ) -> list[LlmResponse]:
+        try:
+            return await self._collect(primary_candidate, request, stream)
+        except Exception as primary_error:
+            if (
+                use_vertex
+                and primary_candidate.model != vertex_candidate.model
+                and is_not_found_model_error(primary_error)
+            ):
+                logger.warning(
+                    "Alias %s indisponivel na Vertex Express (404); tentando modelo equivalente %s.",
+                    primary_candidate.model,
+                    vertex_candidate.model,
+                )
+                return await self._collect(vertex_candidate, request, stream)
+            raise
+
     async def generate_content_async(
         self,
         llm_request: LlmRequest,
         stream: bool = False,
     ) -> AsyncGenerator[LlmResponse, None]:
-        primary_model, fallback_model = self._models()
-        try:
-            responses = await self._collect(primary_model, llm_request, stream)
-        except Exception as primary_error:
-            if not is_retryable_model_error(primary_error):
-                raise
-            logger.warning(
-                "Modelo primario %s indisponivel (%s code=%s msg=%s); alternando para %s.",
-                GEMINI_PRIMARY_MODEL,
-                type(primary_error).__name__,
-                getattr(primary_error, "code", getattr(primary_error, "status_code", None)),
-                str(primary_error)[:220],
-                GEMINI_FALLBACK_MODEL,
-            )
+        primary_model, primary_vertex, fallback_model, fallback_vertex, use_vertex = self._models()
+        usage = _active_model_usage.get()
+        start_with_lite = bool(usage and usage.source_mode == "gemini_lite")
+
+        if not start_with_lite:
             try:
-                responses = await self._collect(fallback_model, llm_request, stream)
-            except Exception as fallback_error:
-                if not is_retryable_model_error(fallback_error):
+                responses = await self._collect_tier(
+                    primary_model,
+                    primary_vertex,
+                    use_vertex,
+                    llm_request,
+                    stream,
+                )
+                for response in responses:
+                    yield response
+                return
+            except Exception as primary_error:
+                if not is_retryable_model_error(primary_error):
                     raise
                 logger.warning(
-                    "Modelo backup %s indisponivel (%s code=%s); acionando contingencia local.",
+                    "Modelo primario %s indisponivel (%s code=%s msg=%s); alternando para %s.",
+                    GEMINI_PRIMARY_MODEL,
+                    type(primary_error).__name__,
+                    getattr(primary_error, "code", getattr(primary_error, "status_code", None)),
+                    str(primary_error)[:220],
                     GEMINI_FALLBACK_MODEL,
-                    type(fallback_error).__name__,
-                    getattr(fallback_error, "code", getattr(fallback_error, "status_code", None)),
                 )
-                raise CloudModelsUnavailable(
-                    f"{GEMINI_PRIMARY_MODEL} e {GEMINI_FALLBACK_MODEL} estao indisponiveis."
-                ) from fallback_error
-            usage = _active_model_usage.get()
-            if usage:
-                usage.use_gemini_lite()
+
+        try:
+            responses = await self._collect_tier(
+                fallback_model,
+                fallback_vertex,
+                use_vertex,
+                llm_request,
+                stream,
+            )
+        except Exception as fallback_error:
+            if not is_retryable_model_error(fallback_error):
+                raise
+            logger.warning(
+                "Modelo backup %s indisponivel (%s code=%s msg=%s); acionando contingencia local.",
+                GEMINI_FALLBACK_MODEL,
+                type(fallback_error).__name__,
+                getattr(fallback_error, "code", getattr(fallback_error, "status_code", None)),
+                str(fallback_error)[:220],
+            )
+            raise CloudModelsUnavailable(
+                f"{GEMINI_PRIMARY_MODEL} e {GEMINI_FALLBACK_MODEL} estao indisponiveis."
+            ) from fallback_error
+
+        if usage:
+            usage.use_gemini_lite()
         for response in responses:
             yield response
 
@@ -198,17 +353,23 @@ MODEL_SMART = CLOUD_MODEL
 MODEL = CLOUD_MODEL
 
 retry_config = types.GenerateContentConfig(
+    temperature=0.2,
+    thinking_config=types.ThinkingConfig(
+        thinking_level=types.ThinkingLevel.LOW,
+    ),
     http_options=types.HttpOptions(
         retry_options=types.HttpRetryOptions(
             attempts=1,
             http_status_codes=[429, 503],
         )
-    )
+    ),
 )
 
 
 def get_generate_config(model: str | BaseLlm) -> types.GenerateContentConfig | None:
-    return retry_config if isinstance(model, str) else None
+    if isinstance(model, LiteLlm):
+        return None
+    return retry_config
 
 
 def source_metadata(usage: ModelUsage) -> dict[str, Any]:
