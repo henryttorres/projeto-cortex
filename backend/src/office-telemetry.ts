@@ -488,7 +488,7 @@ export class OfficeTelemetryController {
     const requestAdk = async (url: string, init: RequestInit): Promise<Response> => {
       let response: Response;
       try {
-        response = await fetch(url, { ...init, signal: AbortSignal.timeout(120000) });
+        response = await fetch(url, { ...init, signal: AbortSignal.timeout(65000) });
       } catch (error) {
         if (error instanceof Error) {
           throw new AdkUnavailableError('O servico ADK esta indisponivel ou excedeu o tempo limite.');
@@ -531,6 +531,7 @@ export class OfficeTelemetryController {
             cortex_subject_id: dto.subjectId,
             cortex_query: dto.message,
             cortex_rag_context: ragContext,
+            cortex_rag_seeded: true,
             cortex_notebooklm_url: notebookLmUrl,
             cortex_history_summary: historySummary,
             turn_count: turnCount,
