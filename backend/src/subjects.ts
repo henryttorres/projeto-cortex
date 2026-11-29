@@ -45,6 +45,8 @@ export class SubjectsController {
     const items = await this.db.subject.findMany({ where: { classId }, orderBy: { name: 'asc' } });
     return items.map(item => ({
       ...item,
+      customNotebookLmUrl: item.notebookLmUrl ?? null,
+      institutionalNotebookLmUrl: OFFICIAL_NOTEBOOKLM_URL,
       notebookLmUrl: resolveSubjectNotebookUrl(item.notebookLmUrl),
     }));
   }
@@ -69,13 +71,15 @@ export class SubjectsController {
       subjectId: subject.id,
       subjectName: subject.name,
       notebookLmUrl,
+      customNotebookLmUrl: subject.notebookLmUrl ?? null,
+      institutionalNotebookLmUrl: OFFICIAL_NOTEBOOKLM_URL,
       isOfficialDefault: !subject.notebookLmUrl || subject.notebookLmUrl === OFFICIAL_NOTEBOOKLM_URL,
       status: 'Caderno Oficial Conectado · Curadoria & Estúdio',
       ragChunkCount,
       syncHook: {
         ready: true,
         targetEndpoint: `/api/classes/${classId}/rag-chunks`,
-        acceptedFormats: ['txt', 'md'],
+        acceptedFormats: ['pdf', 'docx', 'txt', 'md', 'png', 'jpg', 'jpeg', 'webp'],
       },
     };
   }

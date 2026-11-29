@@ -22,12 +22,16 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { Observable, Subject, filter, from, map, switchMap } from 'rxjs';
+import { Observable, filter, from, map, switchMap } from 'rxjs';
+import { sanitizeStreamCloseText } from './ai-bridge';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
+import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
+
+export { OfficeTelemetryService };
 
 const SEED_IDS = ['#teste1', '#teste2', '#teste3', '#teste4', '#teste5'] as const;
 type SeedId = typeof SEED_IDS[number];
@@ -50,16 +54,6 @@ interface SeedEvaluationReport {
   mode: string;
   summary: { total: number; passed: number; failed: number };
   results: SeedEvaluationResult[];
-}
-
-interface OfficeEvent {
-  type: string;
-  runId: string;
-  seedId?: SeedId;
-  room: string;
-  status: string;
-  details: string;
-  timestamp: string;
 }
 
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
@@ -284,25 +278,6 @@ function parseSeedReport(value: unknown, seedId: SeedId): SeedEvaluationReport {
       },
     ],
   };
-}
-
-@Injectable()
-export class OfficeTelemetryService {
-  private readonly events = new Subject<{ classId: string; event: MessageEvent }>();
-
-  stream(classId: string): Observable<MessageEvent> {
-    return this.events.pipe(
-      filter(entry => entry.classId === classId),
-      map(entry => entry.event),
-    );
-  }
-
-  publish(classId: string, event: OfficeEvent): void {
-    this.events.next({
-      classId,
-      event: { type: event.type, data: event },
-    });
-  }
 }
 
 @Injectable()
@@ -555,6 +530,7 @@ export class OfficeTelemetryController {
         }),
       });
       const publishedTrace = new Set<string>();
+      let partialBuffer = '';
       for await (const event of readAdkEvents(runResponse)) {
         const errorCode = event.errorCode ?? event.error_code;
         if (typeof errorCode === 'string') {
@@ -577,8 +553,15 @@ export class OfficeTelemetryController {
         const text = adkEventText(event);
         const author = typeof event.author === 'string' ? event.author : '';
         const isFinalAuthor = !author || author === 'supervisor_agent' || author === 'local_fallback_agent' || author === 'security_agent';
-        if (adkTurnComplete(event) && text && isFinalAuthor) answer = text;
+        if (event.partial === true && isFinalAuthor && text) {
+          partialBuffer += text;
+        } else if (adkTurnComplete(event) && isFinalAuthor) {
+          const candidate = text || partialBuffer;
+          if (candidate) answer = sanitizeStreamCloseText(candidate);
+          partialBuffer = '';
+        }
       }
+      if (answer) answer = sanitizeStreamCloseText(answer);
       if (!answer) throw new AdkUnavailableError('O servico ADK nao retornou uma resposta textual.');
       if (!provenance) throw new BadGatewayException('O servico ADK nao informou a origem do modelo.');
     } catch (error) {

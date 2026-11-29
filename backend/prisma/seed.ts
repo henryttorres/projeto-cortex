@@ -23,14 +23,54 @@ async function seed() {
     if (!await db.agendaEvent.count({ where: { classId: turma.id } })) await db.agendaEvent.create({ data: { classId: turma.id, title: turma.id === classA.id ? 'Oficina de perguntas e fontes' : 'Planejamento de estudos', description: 'Atividade fictícia para validar a integração do Cortéx.', location: 'Sala de aprendizagem', startsAt: new Date('2026-10-13T17:00:00Z'), endsAt: new Date('2026-10-13T18:00:00Z') } });
   }
   await db.teaching.upsert({ where: { accountId_classId: { accountId: accounts[2].id, classId: classA.id } }, update: {}, create: { accountId: accounts[2].id, classId: classA.id } });
-  const defaultNotebookLmUrl =
-    process.env.CORTEX_DEFAULT_NOTEBOOKLM_URL
-    || 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774';
-  await db.subject.upsert({
+  const matematica = await db.subject.upsert({
     where: { classId_name: { classId: classA.id, name: 'Matemática' } },
     update: {},
-    create: { classId: classA.id, name: 'Matemática', notebookLmUrl: defaultNotebookLmUrl },
+    create: { classId: classA.id, name: 'Matemática' },
   });
+  if (!await db.ragDocumentChunk.count({ where: { classId: classA.id, subjectId: matematica.id } })) {
+    await db.ragDocumentChunk.create({
+      data: {
+        classId: classA.id,
+        subjectId: matematica.id,
+        title: 'Função afim: coeficientes e raiz',
+        sourceName: 'Material sintético de teste',
+        chunkIndex: 0,
+        content:
+          'Uma função afim tem a forma f(x) = ax + b, com a e b reais e a diferente de zero. O coeficiente a indica a taxa de variação: se a é positivo, a função é crescente; se é negativo, é decrescente. O coeficiente b é o valor inicial e marca a interseção da reta com o eixo y, no ponto (0, b). Para encontrar a raiz, resolvemos ax + b = 0 e obtemos x = -b/a. Exemplo: em f(x) = 2x + 3, a raiz é -3/2.',
+      },
+    });
+  }
+
+  const historia = await db.subject.upsert({
+    where: { classId_name: { classId: classA.id, name: 'História' } },
+    update: {},
+    create: { classId: classA.id, name: 'História' },
+  });
+  if (!await db.ragDocumentChunk.count({ where: { classId: classA.id, subjectId: historia.id } })) {
+    await db.ragDocumentChunk.createMany({
+      data: [
+        {
+          classId: classA.id,
+          subjectId: historia.id,
+          title: 'Constituição de 1824: sistema eleitoral censitário e indireto',
+          sourceName: 'Material sintético de teste',
+          chunkIndex: 0,
+          content:
+            'A Constituição Imperial de 1824 instituiu o Poder Moderador e estabeleceu eleições indiretas em dois graus: os cidadãos chamados votantes escolhiam os eleitores de paróquia em assembleias locais, e esses eleitores de província votavam para deputados e senadores. O voto era censitário, exigindo renda líquida anual mínima (100 mil-réis para votantes, 200 mil-réis para eleitores e 400 mil-réis para candidatos a deputado); portanto, nem todo cidadão votava diretamente para deputado, ficando excluídos mulheres, pessoas escravizadas e cidadãos sem a renda exigida.',
+        },
+        {
+          classId: classA.id,
+          subjectId: historia.id,
+          title: 'Evolução Constitucional Brasileira (1891 a 1988)',
+          sourceName: 'Material sintético de teste',
+          chunkIndex: 1,
+          content:
+            'Na passagem da Constituição Republicana de 1891 à Constituição Cidadã de 1988, o direito ao voto foi ampliado gradualmente: em 1891 acabou o critério censitário por renda, embora analfabetos e mulheres continuassem excluídos; em 1932 e na Carta de 1934 consolidou-se o voto feminino e secreto; após períodos autoritários como 1937 e 1967, a Constituição de 1988 consagrou o sufrágio universal direto e secreto, incluindo o voto facultativo para jovens de 16 e 17 anos e para pessoas não alfabetizadas.',
+        },
+      ],
+    });
+  }
   for (const [name, role] of [['Supervisor', 'supervisor'], ['Coordenador', 'coordinator'], ['Diretor', 'director'], ['Atendente2', 'support']] as const) {
     await db.account.upsert({ where: { email: `${name.toLowerCase()}@demo.cortex.test` }, update: {}, create: { name, email: `${name.toLowerCase()}@demo.cortex.test`, passwordHash: await hashPassword(password), roles: { create: { role } } } });
   }
