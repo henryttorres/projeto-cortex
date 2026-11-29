@@ -14,6 +14,7 @@
 | 7 | Concluida | Planta pixel-art e chat ADK implementados; Portao 7 validado (evidencias abaixo). |
 | 8 | Concluida | Chat exercitado com a disciplina de teste; falha do ADK identificada e fallback local validado. |
 | 9 (Ondas 1–4) | Concluida | Arsenal de skills (`cortex-agent-engineering`, `cortex-pixel-office`), destravamento `professor_agent -> supervisor_agent`, palco 2D pixelado e redesign 68%/32% validados nos Portoes 1–4. |
+| 10 (Fechamento Ondas 1–4) | Concluida | Tutoria progressiva 1 etapa/turno, filtro de stopwords no RAG, seed de `História`, NotebookLM dual, Recepção Guiada, proteção contra truncamento, upload híbrido até `20 MB` e 8º agente **Receptor Data** (`ingest_agent`) validados em testes e execução ao vivo na branch `dev`. |
 
 ## Etapa 0 — evidencias
 
@@ -368,3 +369,41 @@ Nenhum `git push` foi executado.
 - `ai-agent`: `python -m compileall -q cortex_agent tests` (exit 0); `python -m unittest discover -s tests -v` (**14 testes OK**); `python -m cortex_agent.evals.conversational_evals` (**5/5 PASS**); `python -m cortex_agent.evals.run_seed_evals --all` (**5/5 PASS**).
 - `backend`: `npm run build` (exit 0) e `npm test` (**15/15 testes passaram, 0 falhas**), incluindo validação de `GET /api/classes/:classId/subjects/:subjectId/notebooklm` e estado multiturno em `POST /api/ai/office/chat`.
 - `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit 0, **34 módulos transformados**).
+
+## Ciclo Fechamento Consolidado (Ondas 1–4) — Tutoria Progressiva, Recepção Guiada, Acervo 20 MB Multimodal e 8º Agente Receptor Data (`dev`)
+
+### Onda 1 — Tutoria Progressiva Sutil e Higiene de Citações (`ai-agent`)
+
+- [`ai-agent/cortex_agent/subagents/professor_agent.py`](../ai-agent/cortex_agent/subagents/professor_agent.py): separação entre base factual (RAG/NotebookLM) e condução humana **1 etapa por turno** (máximo de 2–3 parágrafos curtos + 1 pergunta de checagem em explicações iniciais; roteiro completo em 5 etapas apenas quando solicitado).
+- [`ai-agent/cortex_agent/subagents/supervisor_agent.py`](../ai-agent/cortex_agent/subagents/supervisor_agent.py) e [`ai-agent/cortex_agent/callbacks/security_callbacks.py`](../ai-agent/cortex_agent/callbacks/security_callbacks.py): bloqueio/limpeza de citações fantasma `[chunkId]` em abstenções e higienização de delimitadores LaTeX crus para Unicode limpo.
+- [`ai-agent/cortex_agent/subagents/personas_agent.py`](../ai-agent/cortex_agent/subagents/personas_agent.py) e [`ai-agent/cortex_agent/evals/conversational_evals.py`](../ai-agent/cortex_agent/evals/conversational_evals.py): inclusão do cenário `"abstention_no_ghost_citation"` (`#conv6`), ampliando a suíte conversacional para **6/6 PASS**.
+
+### Onda 2 — Stopwords RAG, NotebookLM Dual, `História`, Recepção Guiada e Chat Limpo
+
+- [`backend/src/rag-ingest.ts`](../backend/src/rag-ingest.ts): filtro de stopwords em português (`PT_STOPWORDS`) e pontuação lexical em `searchRagChunks` para impedir vazamento de trechos não relacionados em consultas fora do acervo.
+- [`backend/src/subjects.ts`](../backend/src/subjects.ts) e [`frontend/src/NotebookLmSpace.tsx`](../frontend/src/NotebookLmSpace.tsx): exposição explícita de `customNotebookLmUrl` vs `institutionalNotebookLmUrl`, diferenciando **Caderno da Disciplina Ativa** e **Caderno Institucional / Workshop Cortéx** nas variantes `compact` e `card`.
+- [`backend/prisma/seed.ts`](../backend/prisma/seed.ts): upsert das disciplinas **Matemática** (1 trecho) e **História** (2 trechos sobre Constituições Brasileiras de 1824 e 1891–1988) na turma `2º ano A`.
+- [`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx), [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx) e [`frontend/src/FormattedChatText.tsx`](../frontend/src/FormattedChatText.tsx): abertura do chat pelo `Coordinator · 01 Recepção` com 4 atalhos de intenção e botão `Nova Sessão · Recepção`, reset automático ao trocar disciplina, destaque animado da rota no corredor 2D (`activeRoute`), identificação do agente especialista nos balões do chat, renderização de `**negrito**` como `<strong>`, links NotebookLM clicáveis e pílulas discretas `Fonte verificada #<shortId>` sem expor UUID completo no texto.
+
+### Onda 3 — Anti-Truncamento, Acervo Híbrido `20 MB` e 8º Agente `Receptor Data` (`ingest_agent`)
+
+- [`ai-agent/cortex_agent/settings.py`](../ai-agent/cortex_agent/settings.py), [`ai-agent/cortex_agent/callbacks/security_callbacks.py`](../ai-agent/cortex_agent/callbacks/security_callbacks.py), [`backend/src/ai-bridge.ts`](../backend/src/ai-bridge.ts) e [`backend/src/office-telemetry.ts`](../backend/src/office-telemetry.ts): `max_output_tokens=2048` (Gemini) / `max_tokens=768` (`ollama_chat/qwen2.5:3b`), acúmulo completo de chunks parciais SSE (`partialBuffer`) e sanitizador `sanitizeStreamCloseText` contra fragmentos finais truncados (`[uuid...` ou `7]`).
+- [`ai-agent/cortex_agent/subagents/ingest_agent.py`](../ai-agent/cortex_agent/subagents/ingest_agent.py) e [`ai-agent/cortex_agent/agent.py`](../ai-agent/cortex_agent/agent.py): 8º agente `ingest_agent` (**Receptor Data**) ativado por `cortex_mode === "ingest"`, usando cascata multimodal `gemini-flash-lite-latest` -> `gemini-flash-latest` -> fallback local `ollama_chat/qwen2.5:3b`, registrando `office_trace` na sala `"ingest"`.
+- [`backend/src/rag-ingest.ts`](../backend/src/rag-ingest.ts) e [`backend/src/office-stream.service.ts`](../backend/src/office-stream.service.ts): endpoint multipart `POST /api/classes/:classId/rag-chunks/upload` até **`20 MB`** e **`250.000`** caracteres extraídos para `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp`, com caminho determinístico rápido (`pdf-parse` / `mammoth`, `>= 180` chars/página = 0 tokens) e transcrição multimodal via `AiIngestClient` com eventos SSE (`ingest.started`, `ingest.completed`, `ingest.fallback`, `ingest.failed`).
+- [`scripts/pixelize-office-avatars.mjs`](../scripts/pixelize-office-avatars.mjs), [`frontend/src/office-assets.ts`](../frontend/src/office-assets.ts), [`frontend/src/AiPanel.tsx`](../frontend/src/AiPanel.tsx) e [`frontend/public/office/agents/`](../frontend/public/office/agents/): **24 assets visuais validados** (`8 × *-idle.webp`, `8 × *-pixel.png`, `8 × *-sprite.png`) incluindo `Receptor Data (ingest)` na bancada ótica ciano `SCAN` da Sala `01 Recepção`.
+
+### Onda 4 — Portões de Verificação, Validação ao Vivo e Governança (`dev`)
+
+- **Assets visuais:** todos os 24 arquivos (`ingest-idle.webp`, `ingest-pixel.png`, `ingest-sprite.png` e os 7 agentes existentes) presentes e válidos (`> 500` bytes) em `frontend/public/office/agents/` e `frontend/dist/office/agents/`.
+- **Testes automatizados e builds após todas as edições:**
+  - `ai-agent`: `python -m compileall -q cortex_agent tests` (exit 0); `python -m unittest discover -s tests -v` (**17/17 OK** em `0.748s`); `python -m cortex_agent.evals.conversational_evals` (**6/6 PASS**); `python -m cortex_agent.evals.run_seed_evals --all` (**5/5 PASS**).
+  - `backend`: `npm run build` (`tsc`, exit 0); `npm test` (**16/16 passed, 0 failed, 0 skipped**); `npm run db:seed` (exit 0).
+  - `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit 0, **35 módulos transformados**).
+- **Validação funcional ao vivo (`ADK` + `NestJS` + `PostgreSQL` + `Ollama` + `Gemini API`):**
+  - `GET /api/classes/:classId/subjects/:subjectId/notebooklm` em `História`: `ragChunkCount=2`, `hasInstitutional=true`, `acceptedFormats=['pdf','docx','txt','md','png','jpg','jpeg','webp']`.
+  - **Chat ao vivo (`História`):** HTTP `201` (`9299 ms`, `gemini-flash-lite-latest`), `863` chars em condução progressiva com citação verificada `[8eac149e-0d3f-4552-a04d-4188069ad3d6]`, zero LaTeX cru e zero truncamento.
+  - **Chat ao vivo (`Matemática`):** HTTP `201` (`4620 ms`, `gemini-flash-lite-latest`), `854` chars em Unicode (`f(x) = ax + b`), citação verificada `[6b5503ea-7e38-4122-9838-37b3fc206c67]`, zero LaTeX cru.
+  - **Abstenção fora de escopo (`Revolução Francesa` em `Matemática`):** HTTP `201`, `uuidCitationsInReply=[]` (zero citações fantasma).
+  - **Upload híbrido `>64 KB` (`99.641` bytes `.txt`):** HTTP `201`, `111` trechos indexados com `ingestMode="deterministic"` (`isAiGenerated=false`) e eventos SSE `ingest.started` -> `ingest.completed`.
+  - **Upload multimodal PNG (`test_diagram.png` via `ingest_agent`):** HTTP `201`, `1` trecho transcrito em Markdown (`## Página / Slide 1 ... RESUMO VISUAL: FUNCAO AFIM`) com `ingestMode="multimodal_ai"`, `modelUsed="gemini-flash-lite-latest"` e eventos SSE `ingest.started` -> `ingest.completed`.
+- **Governança Git:** `.gitignore` atualizado com `.adk/` e `referencias/`, mantendo arquivos de referência apenas localmente fora do índice Git na branch `dev`.
