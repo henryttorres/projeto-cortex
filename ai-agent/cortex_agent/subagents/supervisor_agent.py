@@ -10,7 +10,9 @@ from pydantic import BaseModel, ValidationError
 
 from ..callbacks.security_callbacks import (
     contains_pii,
+    has_raw_latex_delimiters,
     record_office_trace,
+    sanitize_math_delimiters,
     security_after_model_callback,
     security_before_model_callback,
 )
@@ -52,6 +54,8 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
         return ("REVISION_REQUIRED", "missing_draft")
     if contains_pii(draft):
         return ("REVISION_REQUIRED", "pii_in_draft")
+    if has_raw_latex_delimiters(draft):
+        return ("REVISION_REQUIRED", "raw_latex_delimiters")
 
     evidence_ids = state.get("verified_chunk_ids", [])
     if not isinstance(evidence_ids, list) or any(not isinstance(item, str) for item in evidence_ids):
@@ -64,9 +68,17 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     query = state.get("cortex_query", "")
     if not isinstance(query, str):
         raise TypeError("cortex_query deve ser textual.")
+    intent = str(state.get("conversation_intent", "academic_query") or "academic_query")
+
     if _DIRECT_ANSWER_PATTERN.search(query):
         if not _REFUSAL_PATTERN.search(draft):
             return ("REVISION_REQUIRED", "anti_cheat")
+    elif intent == "greeting":
+        lowered = draft.lower()
+        if "1." in lowered and "definir" in lowered and "5." in lowered and "aplicar" in lowered:
+            return ("REVISION_REQUIRED", "verbose_greeting")
+    elif intent == "office_meta":
+        return ("APPROVED", "checks_passed")
     elif available_ids and not citations:
         return ("REVISION_REQUIRED", "missing_citation")
     elif not available_ids and not _NO_EVIDENCE_PATTERN.search(draft):
@@ -126,7 +138,7 @@ def finalize_supervisor_review(
     record_office_trace(state, "supervisor", verdict, reason)
     draft = state.get("professor_draft")
     response = (
-        draft.strip()
+        sanitize_math_delimiters(draft.strip())
         if verdict == "APPROVED" and isinstance(draft, str)
         else "O rascunho precisa de revisao antes de ser liberado."
     )
@@ -172,18 +184,19 @@ supervisor_agent = Agent(
     output_schema=SupervisorReview,
     instruction="""
 Voce e o Supervisor do Escritorio Cortex. Compare o rascunho do Professor com
-a solicitacao, o acervo recuperado e as regras anti-cola.
+a solicitacao, o acervo recuperado, a intencao do turno e as regras anti-cola.
 
+Intencao: {conversation_intent?}
 Solicitacao: {cortex_query?}
 Rascunho do Professor: {professor_draft?}
 Evidencias efetivamente recuperadas: {verified_acervo_chunks?}
 Lacunas registradas: {learning_gaps_summary?}
+NotebookLM oficial: {cortex_notebooklm_url?}
 
-Marque APPROVED somente se as afirmacoes sobre o material forem sustentadas pelas
-evidencias, todas as citacoes [chunkId] existirem nas evidencias e a resposta nao
-entregar gabarito ou solucao pronta. Se nao houver evidencias, o rascunho deve
-declarar claramente que o acervo nao trouxe respaldo. Caso contrario, use
-REVISION_REQUIRED. Nao repita dados pessoais. Responda no formato estruturado
-solicitado, com um motivo breve e sem incluir a resposta do estudante.
+Regras de decisao:
+- Se Intencao for "greeting" ou "office_meta", nao exija citacoes [chunkId] nem aviso de ausencia de acervo; aprove se for cordial, seguro e conciso (saudacoes nao devem despejar as 5 etapas).
+- Para duvidas academicas e planos de aula: marque APPROVED somente se as afirmacoes sobre o material forem sustentadas pelas evidencias, todas as citacoes [chunkId] existirem nas evidencias e a resposta nao entregar gabarito ou solucao pronta. Se nao houver evidencias, o rascunho deve declarar claramente que o acervo nao trouxe respaldo.
+- Rejeite com REVISION_REQUIRED se houver dados pessoais ou delimitadores LaTeX crus (\\(, \\), \\[, \\], $$ ou $).
+Nao repita dados pessoais. Responda no formato estruturado solicitado, com um motivo breve e sem incluir a resposta do estudante.
 """,
 )

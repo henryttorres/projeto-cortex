@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, MutableMapping
+from typing import Any, Literal, MutableMapping
 
 from google.adk.agents.context import Context
 from google.adk.models.llm_request import LlmRequest
@@ -61,6 +61,96 @@ def inspect_security_issue(text: str) -> str | None:
     if contains_pii(text):
         return "pii_detected"
     return None
+
+
+_GREETING_PATTERN = re.compile(
+    r"^\s*(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e a[ií]|tudo bem|td bem|salve|hello|hi)"
+    r"(?:[\s,!?.]+(?:professor|equipe|cortex|cort[eé]x|gente|pessoal|tudo bem|td bem|como vai|amigos?))*"
+    r"[\s!?.]*$",
+    re.IGNORECASE,
+)
+_OFFICE_META_PATTERN = re.compile(
+    r"\b(?:escrit[oó]rio(?:\s+virtual)?|quais\s+(?:agentes|salas)|quem\s+(?:trabalha|atua|s[aã]o\s+os\s+agentes)|"
+    r"como\s+funciona\s+(?:o\s+cort[eé]x|o\s+escrit[oó]rio|a\s+cascata)|"
+    r"papel\s+dos\s+agentes|salas\s+do\s+escrit[oó]rio)\b",
+    re.IGNORECASE,
+)
+_LESSON_PLAN_PATTERN = re.compile(
+    r"\b(?:plano\s+de\s+aula|roteiro\s+de\s+aula|sequ[eê]ncia\s+did[aá]tica|planejamento\s+de\s+aula)\b",
+    re.IGNORECASE,
+)
+_RAW_LATEX_PATTERN = re.compile(
+    r"(\\\(|\\\)|\\\[|\\\]|\$\$|\$[^$\r\n]{1,160}\$|\\(?:frac|sqrt|Delta|delta|times|cdot|leq|geq|neq|pm|rightarrow|to)\b)"
+)
+_FRAC_PATTERN = re.compile(r"\\frac\{([^{}]+)\}\{([^{}]+)\}")
+_SQRT_PATTERN = re.compile(r"\\sqrt\{([^{}]+)\}")
+_INLINE_DOLLAR_PATTERN = re.compile(r"\$([^$\r\n]{1,160})\$")
+
+
+def classify_conversation_intent(
+    text: str,
+) -> Literal["greeting", "office_meta", "lesson_plan", "academic_query"]:
+    cleaned = text.strip()
+    if not cleaned:
+        return "academic_query"
+    if len(cleaned.split()) <= 8 and _GREETING_PATTERN.match(cleaned):
+        return "greeting"
+    if _LESSON_PLAN_PATTERN.search(cleaned):
+        return "lesson_plan"
+    if _OFFICE_META_PATTERN.search(cleaned) and not re.search(
+        r"\b(equa[cç][aã]o|fun[cç][aã]o|fra[cç][aã]o|raiz|mitose|exerc[ií]cio|gabarito|resolva)\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        return "office_meta"
+    return "academic_query"
+
+
+def has_raw_latex_delimiters(text: str) -> bool:
+    return bool(_RAW_LATEX_PATTERN.search(text))
+
+
+def sanitize_math_delimiters(text: str) -> str:
+    if not text:
+        return text
+    cleaned = text
+    for _ in range(3):
+        updated = _FRAC_PATTERN.sub(r"(\1)/(\2)", cleaned)
+        updated = _SQRT_PATTERN.sub(r"√(\1)", updated)
+        if updated == cleaned:
+            break
+        cleaned = updated
+
+    replacements = (
+        ("\\Delta", "Δ"),
+        ("\\delta", "δ"),
+        ("\\alpha", "α"),
+        ("\\beta", "β"),
+        ("\\gamma", "γ"),
+        ("\\theta", "θ"),
+        ("\\pi", "π"),
+        ("\\times", "×"),
+        ("\\cdot", "·"),
+        ("\\leq", "≤"),
+        ("\\geq", "≥"),
+        ("\\neq", "≠"),
+        ("\\pm", "±"),
+        ("\\rightarrow", "→"),
+        ("\\to", "→"),
+        ("\\(", ""),
+        ("\\)", ""),
+        ("\\[", ""),
+        ("\\]", ""),
+        ("$$", ""),
+    )
+    for src, dst in replacements:
+        cleaned = cleaned.replace(src, dst)
+
+    cleaned = _INLINE_DOLLAR_PATTERN.sub(lambda m: m.group(1).strip(), cleaned)
+    cleaned = re.sub(r"\^2\b", "²", cleaned)
+    cleaned = re.sub(r"\^3\b", "³", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return cleaned.strip()
 
 
 def record_office_trace(

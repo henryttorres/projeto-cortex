@@ -39,22 +39,21 @@ class SecurityAgent(BaseAgent):
             if issue == "prompt_injection"
             else "A mensagem parece conter dados pessoais. Remova-os e reenvie sem identificação."
         )
+        if issue:
+            yield Event(
+                author=self.name,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text=block_message)],
+                ),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
+
         yield Event(
             author=self.name,
-            content=types.Content(
-                role="model",
-                parts=[
-                    types.Part(
-                        text=(
-                            block_message
-                            if issue
-                            else "Verificacao de seguranca concluida."
-                        )
-                    )
-                ],
-            ),
             actions=actions,
-            turn_complete=bool(issue),
         )
 
 

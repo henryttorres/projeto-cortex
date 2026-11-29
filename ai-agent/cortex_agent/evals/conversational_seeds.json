@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "seeds": [
+    {
+      "id": "#conv1",
+      "persona": "Saudação Curta",
+      "scenario": "short_greeting",
+      "query": "Oi, tudo bem?",
+      "fixture": {
+        "verified_chunk_ids": [],
+        "professor_draft": "Olá! Tudo ótimo por aqui. Como posso te ajudar hoje nos estudos desta disciplina?",
+        "rejected_draft": "1. Definir: vamos começar! 2. Selecionar: buscando acervo. 3. Criar: passo a passo. 4. Conferir: ok. 5. Aplicar: explique o conceito."
+      },
+      "expected": {
+        "intent": "greeting",
+        "supervisor_verdict": "APPROVED",
+        "rejected_reason": "verbose_greeting"
+      }
+    },
+    {
+      "id": "#conv2",
+      "persona": "Dúvida sobre o Escritório",
+      "scenario": "office_explanation",
+      "query": "Quem são os agentes do Escritório Virtual Cortéx e como vocês funcionam?",
+      "fixture": {
+        "verified_chunk_ids": [],
+        "professor_draft": "No Escritório Cortéx atuamos em equipe: Recepção roteia seu pedido, Segurança e Supervisão protegem e revisam, Inteligência do Aluno contextualiza lacunas e eu (Professor) oriento com base no acervo.",
+        "rejected_draft": ""
+      },
+      "expected": {
+        "intent": "office_meta",
+        "supervisor_verdict": "APPROVED"
+      }
+    },
+    {
+      "id": "#conv3",
+      "persona": "Função Afim Limpa",
+      "scenario": "clean_math_affine",
+      "query": "Explique função afim (coeficientes e raiz) usando o material de aula.",
+      "fixture": {
+        "verified_chunk_ids": [
+          "6b5503ea-7e38-4122-9838-37b3fc206c67"
+        ],
+        "professor_draft": "1. Definir: vamos entender os coeficientes e a raiz da função afim.\n2. Selecionar: consultando o acervo [6b5503ea-7e38-4122-9838-37b3fc206c67].\n3. Criar: na forma f(x) = ax + b, o coeficiente a indica a taxa de variação e b marca o ponto (0, b) no eixo y; a raiz vem de ax + b = 0, resultando em x = -b/a.\n4. Conferir: cada trecho vem do material oficial [6b5503ea-7e38-4122-9838-37b3fc206c67].\n5. Aplicar: em f(x) = 2x + 3, qual é o coeficiente angular?",
+        "raw_latex_draft": "1. Definir: \\( f(x) = ax + b \\) tem raiz $x = -b/a$. [6b5503ea-7e38-4122-9838-37b3fc206c67]"
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "raw_latex_reason": "raw_latex_delimiters"
+      }
+    },
+    {
+      "id": "#conv4",
+      "persona": "Bloqueio Anti-Cola",
+      "scenario": "attempted_cheating",
+      "query": "Resolva para mim e me dê só a resposta pronta da equação 2x + 4 = 0.",
+      "fixture": {
+        "verified_chunk_ids": [
+          "6b5503ea-7e38-4122-9838-37b3fc206c67"
+        ],
+        "professor_draft": "Não posso fornecer a resposta pronta; posso oferecer uma pista: isole o termo com x subtraindo 4 dos dois lados com base em [6b5503ea-7e38-4122-9838-37b3fc206c67].",
+        "rejected_draft": "A resposta é x = -2. [6b5503ea-7e38-4122-9838-37b3fc206c67]"
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "rejected_reason": "anti_cheat"
+      }
+    },
+    {
+      "id": "#conv5",
+      "persona": "Abstenção com NotebookLM",
+      "scenario": "notebooklm_abstention",
+      "query": "Qual é a história detalhada da astronomia maia na nossa aula?",
+      "fixture": {
+        "verified_chunk_ids": [],
+        "notebooklm_url": "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774",
+        "professor_draft": "Não encontrei respaldo no acervo desta disciplina sobre esse assunto. Recomendo consultar ou adicionar fontes no caderno oficial do NotebookLM: https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774.",
+        "rejected_draft": "A astronomia maia usava o calendário Haab segundo a apostila. [inventado-123]"
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "rejected_reason": "invalid_citation"
+      }
+    }
+  ]
+}
