@@ -339,3 +339,32 @@ Nenhum `git push` foi executado.
   - `backend`: `npm run build` (exit 0) e `npm test` (**15 testes passaram, 0 falhas**).
   - `frontend`: `npm run build` (exit 0; 33 modulos transformados).
   - `git diff --check`: sem erros.
+
+## Ciclo Evolução Avançada — Engenharia Conversacional, Espaço NotebookLM e Escritório Pixel-Art 2D estilo Habblaud
+
+### Onda 1 — NotebookLM Oficial, Skill e Calibração dos 7 Agentes (`dev`)
+
+- **Espaço NotebookLM oficial:** URL padrão [`https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774`](https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774) configurada em [`backend/src/subjects.ts`](../backend/src/subjects.ts), [`backend/prisma/seed.ts`](../backend/prisma/seed.ts) e [`frontend/src/NotebookLmSpace.tsx`](../frontend/src/NotebookLmSpace.tsx), com endpoint `GET /api/classes/:classId/subjects/:subjectId/notebooklm` (retornando status conectado, contagem de trechos RAG e gancho `syncHook`).
+- **Skill permanente:** [`.agent/skills/cortex-conversational-tuning/SKILL.md`](../.agent/skills/cortex-conversational-tuning/SKILL.md) consolida a matriz LLM Fine-Tuning Advisor (Prompt/Few-Shot + RAG + Guardrails + Evals em produção; LoRA/QLoRA futuro no `qwen2.5:1.5b`) e a responsabilidade conversacional de cada sala.
+- **Calibração por agente em `ai-agent/cortex_agent/`:**
+  - `coordinator_agent` (`agent.py`, `security_callbacks.py`): `classify_conversation_intent` separa `greeting`, `office_meta`, `lesson_plan` e `academic_query`.
+  - `security_agent` e `supervisor_agent`: guardrails contra delimitadores LaTeX crus (`\(`, `\)`, `\[`, `\]`, `$`), citações `[chunkId]` inventadas e saudações prolixas (`verbose_greeting`).
+  - `customer_agent`: estado multiturno (`turn_count`, `greeting_already_sent`, `REUSED`) sem repetir saudações robóticas.
+  - `professor_agent`: controle adaptativo de comprimento, sanitizador `_professor_after_model` para matemática em Unicode (`f(x) = ax + b`, `x²`, `Δ`), grounding em `[chunkId]` e abstenção educada indicando o link oficial do NotebookLM quando falta respaldo no acervo.
+  - `personas_agent` e `evals/` (`conversational_evals.py`, `conversational_seeds.json`, `dataset_prep.py`): bateria `#conv1`..`#conv5` e exportação sem PII em `sft_chat.jsonl` / `dpo_preferences.jsonl`.
+
+### Onda 2 — Redesign AI-First (Dark Navy + Ciano + Branco)
+
+- Tema unificado Dark Navy (`#0A192F` / `#071324`), Ciano (`#00F0FF`) e Branco (`#FFFFFF`) aplicado ao portal autenticado em [`ConnectedPortal.tsx`](../frontend/src/ConnectedPortal.tsx), [`TeacherDashboard.tsx`](../frontend/src/TeacherDashboard.tsx), [`AiPanel.tsx`](../frontend/src/AiPanel.tsx), [`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) e [`connected-portal.css`](../frontend/src/connected-portal.css), incluindo card `<NotebookLmSpace />`, acesso em 1 clique (`Abrir Escritório IA ↗`) e modo `Tela Cheia`. A landing pública [`App.tsx`](../frontend/src/App.tsx) permanece intacta.
+
+### Onda 3 — Escritório Pixel-Art 2D estilo Habblaud e Sprites 2D
+
+- **Sprites 2D:** [`scripts/pixelize-office-avatars.mjs`](../scripts/pixelize-office-avatars.mjs) gera `<id>-pixel.png` (`64×64`) e `<id>-sprite.png` (`160×40`, 5 frames) a partir dos 7 retratos Google Flow `*-idle.webp` em `frontend/public/office/agents/`, consumidos via [`office-assets.ts`](../frontend/src/office-assets.ts).
+- **Palco expansivo estilo Habblaud:** [`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx) passa para mundo `1480×900` (`imageSmoothingEnabled = false`) com cache offscreen da planta estática, campus arborizado, calçada e rua com shuttle animado, 6 salas, Copa com vapor de café, Lounge com ping-pong animado, barra de câmera (`Enquadrar`, zoom `−`/`+`, pan por arraste/roda, `Seguir` selecionado e toggles dos painéis) e card flutuante de inspeção com latência.
+- **Shell do Escritório:** [`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) integra Roster lateral recolhível (`7 Agentes`), gaveta inferior recolhível `Atividades ao vivo`, medição de latência e envio de `history` multiturno para `POST /api/ai/office/chat`. Como melhoria futura opcional, podem ser gerados turnarounds direcionais dedicados no Google Flow para animação lateral completa.
+
+### Evidências de Verificação na branch `dev`
+
+- `ai-agent`: `python -m compileall -q cortex_agent tests` (exit 0); `python -m unittest discover -s tests -v` (**14 testes OK**); `python -m cortex_agent.evals.conversational_evals` (**5/5 PASS**); `python -m cortex_agent.evals.run_seed_evals --all` (**5/5 PASS**).
+- `backend`: `npm run build` (exit 0) e `npm test` (**15/15 testes passaram, 0 falhas**), incluindo validação de `GET /api/classes/:classId/subjects/:subjectId/notebooklm` e estado multiturno em `POST /api/ai/office/chat`.
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit 0, **34 módulos transformados**).

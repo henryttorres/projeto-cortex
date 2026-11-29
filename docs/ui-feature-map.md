@@ -47,7 +47,7 @@ rascunhos da turma.
 |---|---|---|
 | Cabecalho | Atualizar painel | Carregamento, erro e aviso |
 | Disciplinas | Campo `#subject-name`; botao Adicionar disciplina; seletor `#teacher-subject` | Lista da turma; mensagem quando vazia |
-| Caderno externo | Campo `#notebook-link`; Salvar referencia | Link NotebookLM e aviso de que nao indexa o acervo |
+| Caderno externo | [`NotebookLmSpace.tsx`](../frontend/src/NotebookLmSpace.tsx), campo `#notebook-link` e Salvar referencia | Card conectado com link clicavel (padrao oficial `https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774`), consulta a `GET /classes/:classId/subjects/:subjectId/notebooklm` e aviso de que nao indexa o acervo |
 | Perguntas | Lista por estudante, disciplina e horario; campo de resposta por pergunta | Contadores recebidas/aguardando/respondidas; resposta ou formulario |
 | Planejamento | Seletor de disciplina e campos de titulo, objetivos, materiais, atividades e avaliacao | Salva como rascunho; publicacao exige checkbox de revisao e confirmacao explicita |
 
@@ -67,12 +67,13 @@ Os estados visíveis incluem carregamento, salvamento, erro, aviso, resposta com
 
 ## Escritório IA
 
-[`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) implementa a seção `cortex-office` para professores e administradores em layout enxuto sem caixas empilhadas:
+[`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) implementa a seção `cortex-office` para professores e administradores em tema Dark Navy AI-First com layout em 3 painéis e acesso rápido a `<NotebookLmSpace variant="compact" />`:
 
-- **Barra superior compacta:** exibe turma, seletor `#office-chat-subject`, status do SSE (`Stream conectado/reconectando/indisponível`), selo do modelo ativo na cascata e veredito do Supervisor (`APPROVED`, `BLOCKED`, `REVISION_REQUIRED`).
-- **Palco 2D pixelado (68% à esquerda — [`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx)):** `<canvas>` (`imageSmoothingEnabled = false`) na paleta `#0A192F` + `#00F0FF` + `#FFFFFF`, representando as 2 Alas, o corredor central, as 6 salas numeradas (`01 Recepção`, `02 Segurança e supervisão`, `03 Inteligência do aluno`, `04 Sala de aula`, `05 Lab de personas`, `06 Oficina Bugger`), a Área de Convivência (ping-pong animado e estação de café) e os 7 agentes animados com estados `IDLE`, `WALKING`, `WORKING`, `WAITING` e `ALERT`. Clicar em qualquer agente no canvas seleciona a sala correspondente no HUD e exibe balão de status ao vivo.
-- **HUD lateral direito (32% à direita):** card do agente/sala selecionada (com retrato `/office/agents/<id>-idle.webp`) e duas abas:
-  - **Chat ao Vivo:** histórico de conversa com `#office-chat-prompt` e selo obrigatório de transparência em 100% das respostas (`IA Cloud · gemini-flash-latest`, `IA Cloud · gemini-flash-lite-latest`, `IA Local · qwen2.5:1.5b (contingência)` ou `Sem IA · Consulta determinística do acervo (modelos indisponíveis)`).
+- **Barra superior compacta:** exibe turma, seletor `#office-chat-subject`, status do SSE (`Stream conectado/reconectando/indisponível`), selo do modelo ativo na cascata, veredito do Supervisor (`APPROVED`, `BLOCKED`, `REVISION_REQUIRED`) e botão de modo foco (`Expandir Palco` / `Restaurar Barra`).
+- **Roster lateral esquerdo recolhível (`7 Agentes`):** lista cada agente com sprite pixelado (`/office/agents/<id>-pixel.png`), sala atribuída, estado ao vivo e latência registrada; clicar seleciona o agente/sala no HUD.
+- **Palco 2D pixelado estilo Habblaud ([`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx)):** `<canvas>` (`1480×900`, `imageSmoothingEnabled = false`) na paleta `#0A192F` + `#00F0FF` + `#FFFFFF`, com campus arborizado, rua com shuttle animado, corredor central, 6 salas numeradas (`01 Recepção` .. `06 Oficina Bugger`), Copa com vapor animado, Lounge com ping-pong animado e spritesheets de 5 frames (`*-sprite.png`). Inclui barra de câmera (`Enquadrar`, zoom `−`/`+`, pan por arraste/scroll, `Seguir`, toggles de Roster/Atividade/Inspetor/`Tela Cheia`), card flutuante ao passar ou selecionar agente e gaveta inferior recolhível **Atividades ao vivo**.
+- **HUD lateral direito recolhível:** card do agente/sala selecionada e duas abas:
+  - **Chat ao Vivo:** histórico multiturno (`history` enviado para `POST /api/ai/office/chat`) com `#office-chat-prompt` e selo obrigatório de transparência em 100% das respostas (`IA Cloud · gemini-flash-latest`, `IA Cloud · gemini-flash-lite-latest`, `IA Local · qwen2.5:1.5b (contingência)` ou `Sem IA · Consulta determinística do acervo (modelos indisponíveis)`).
   - **Inspetor & Seeds:** metadados da sala, linha do tempo `office_trace` em tempo real, seletor `#teste1` a `#teste5`, fixture sintética, justificativas `PASS`/`FAIL` e histórico persistido no PostgreSQL.
 
 O escritorio divide a planta em duas alas:
