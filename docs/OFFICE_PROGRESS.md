@@ -18,6 +18,7 @@
 | 11 (Maquete Isométrica 2.5D) | Concluida | Refatoração de `OfficePixelCanvas.tsx` e ajuste em `CortexOffice.tsx` para motor isométrico 2:1 estilo Habbo Hotel com Átrio Central, emblema do Cérebro Cortéx, letreiro `Instituto Córtex de Aprendizagem`, 6 zonas + Lounge, 8 agentes em Z-sorting e validação visual completa na branch `dev`. |
 | 12 (Tileset Pixel-Art 16×16 + Átrio 2.5D) | Concluida | Integração de 20 sprites pixel-art (`modern-office-tileset-16x16` + `LICENSE.txt`) na planta 2.5D 3/4 de alta legibilidade, letreiro de fachada `INSTITUTO CÓRTEX DE APRENDIZAGEM`, Átrio Central com Cérebro Cortéx, espaçamento >= 154 px entre os 8 agentes e validação visual na branch `dev`. |
 | 13 (60 FPS, Sprites 28×42 Crisp & Cockpit 100dvh) | Concluida | Loop `requestAnimationFrame` desacoplado com `deltaTime` e `ResizeObserver` (`dpr <= 1.5`), sprites procedurais nítidos `28×42` com 7 poses e acessórios dos 8 agentes, zero colisão de crachás, cockpit `100dvh` sem rolagem nem faixa vazia em `1366×768` e `1920×1080`, validado em Playwright (`166 FPS`). |
+| 14 (Turno/Intervalo & Caminhada pelo Átrio 60 FPS) | Concluida | Botão `▶ Hora do Trabalho` ↔ `☕ Intervalo` na barra do palco, disparo automático de turno ao chegar requisição SSE e coreografia por waypoints (`buildCorridorPath`, `142–162 px/s`) atravessando portas e Átrio Central sem cruzar paredes, validada a `165 FPS` em Playwright na branch `dev`. |
 
 ## Etapa 0 — evidencias
 
@@ -463,3 +464,19 @@ Nenhum `git push` foi executado.
   - `1366×768`: `scrollHeight=768 === innerHeight=768` (`noVerticalScroll=true`), `headerBadgeOverlaps=0`, `canvasW=713/715`; após recolher `Roster` e `Inspetor`, `canvasW=1316/1342` (`fillsWidth=true`).
   - `1920×1080`: `scrollHeight=1080 === innerHeight=1080` (`noVerticalScroll=true`), `headerBadgeOverlaps=0`, `canvasW=1231/1233`.
   - Todos os **8 agentes** selecionados com retrato WebP (`allPortraitsOk=true`), clique no canvas funcional e `pageErrors: []`.
+
+## Etapa 14 — Controle de Turno (`Hora do Trabalho / Intervalo`) & Caminhada pelo Átrio a 60 FPS (`dev`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Botão `▶ Hora do Trabalho` ↔ `☕ Intervalo`:** no modo Intervalo (`break`), `coordinator`, `security`, `customer` e `professor` mantêm plantão em suas salas enquanto `ingest`, `supervisor`, `personas` e `bugger` circulam na Copa e no Ping-Pong; ao clicar em `▶ Hora do Trabalho` — ou automaticamente quando uma requisição real (`chat.started`, `ingest.started`, `seed.started`, `room.transition` ou `busyMode !== 'idle'`) inicia — todos os **8 agentes** seguem para suas respectivas estações de trabalho.
+  - **Pathfinding por portas e Átrio Central (`buildCorridorPath`):** cálculo de waypoints ortogonais (`portaOrigem -> Átrio Central -> portaDestino -> estação`) apenas quando o destino muda (`goalKey`), com velocidade orgânica `142–162 px/s` (~2.2s–3.8s de percurso compatível com requisições de ~7.2s–9.2s) e espelhamento `flipX` conforme direção. A mesa de ping-pong anima apenas enquanto `personas` ou `bugger` estão em `IDLE` no Lounge.
+
+### Evidências dos portões e auditoria Playwright
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**).
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Playwright (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):**
+  - FPS durante caminhada simultânea pelo Átrio Central: **165 FPS** (`331` quadros em `2001 ms`), sem queda de taxa.
+  - Alternância validada (`▶ Hora do Trabalho` -> `☕ Intervalo` -> `▶ Hora do Trabalho`), screenshots comprovando deslocamento pelas portas/Átrio sem atravessar paredes, chegada nas 6 salas e retorno ao Lounge, mantendo `noVerticalScroll=true` (`1366×768` e `1920×1080`), `headerBadgeOverlaps=0` e `pageErrors: []`.

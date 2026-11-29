@@ -174,6 +174,45 @@ const AGENT_BADGE_COLORS: Record<OfficeAgentId, string> = {
 
 const CHAT_PIPELINE: readonly OfficeAgentId[] = ['coordinator', 'security', 'customer', 'professor', 'supervisor'];
 const PINGPONG_AGENTS: readonly OfficeAgentId[] = ['personas', 'bugger'];
+const ON_DUTY_IN_BREAK: readonly OfficeAgentId[] = ['coordinator', 'security', 'customer', 'professor'];
+const LOUNGE_DOOR: Point = { x: 672, y: 454 };
+const AGENT_SPEEDS: Record<OfficeAgentId, number> = {
+  coordinator: 148,
+  ingest: 152,
+  security: 144,
+  supervisor: 146,
+  customer: 150,
+  professor: 142,
+  personas: 158,
+  bugger: 162,
+};
+
+function zoneDoor(zoneId: string): Point {
+  if (zoneId === 'lounge') return LOUNGE_DOOR;
+  const room = ROOM_GEOMS.find(rm => rm.id === zoneId);
+  return room ? { x: room.doorX, y: room.doorY } : LOUNGE_DOOR;
+}
+
+function buildCorridorPath(fromZone: string, toPoint: Point, toZone: string): Point[] {
+  if (fromZone === toZone) return [toPoint];
+  const fromDoor = zoneDoor(fromZone);
+  const toDoor = zoneDoor(toZone);
+  const raw: Point[] = [
+    fromDoor,
+    { x: fromDoor.x, y: ATRIUM_Y },
+    { x: toDoor.x, y: ATRIUM_Y },
+    toDoor,
+    toPoint,
+  ];
+  const deduped: Point[] = [];
+  for (const pt of raw) {
+    const prev = deduped[deduped.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 4) {
+      deduped.push(pt);
+    }
+  }
+  return deduped.length ? deduped : [toPoint];
+}
 
 type AgentAppearance = {
   skin: string;
@@ -973,6 +1012,8 @@ export default function OfficePixelCanvas({
     follow: false,
   });
 
+  const [shiftMode, setShiftMode] = useState<'break' | 'work'>('break');
+
   const stateRef = useRef({
     rooms,
     agentLabels,
@@ -982,17 +1023,29 @@ export default function OfficePixelCanvas({
     busyMode,
     activeRoute,
     followSelected: false,
+    shiftMode: 'break' as 'break' | 'work',
   });
 
-  const simRef = useRef<Record<OfficeAgentId, { x: number; y: number; facing: 1 | -1; mode: AgentVisualState }>>({
-    coordinator: { ...SOCIAL_SPOTS.coordinator, facing: 1, mode: 'IDLE' },
-    ingest: { ...SOCIAL_SPOTS.ingest, facing: -1, mode: 'IDLE' },
-    security: { ...SOCIAL_SPOTS.security, facing: 1, mode: 'IDLE' },
-    supervisor: { ...SOCIAL_SPOTS.supervisor, facing: 1, mode: 'IDLE' },
-    customer: { ...SOCIAL_SPOTS.customer, facing: 1, mode: 'IDLE' },
-    professor: { ...SOCIAL_SPOTS.professor, facing: 1, mode: 'IDLE' },
-    personas: { ...SOCIAL_SPOTS.personas, facing: 1, mode: 'IDLE' },
-    bugger: { ...SOCIAL_SPOTS.bugger, facing: -1, mode: 'IDLE' },
+  type SimAgent = {
+    x: number;
+    y: number;
+    facing: 1 | -1;
+    mode: AgentVisualState;
+    currentZone: string;
+    goalKey: string;
+    waypoints: Point[];
+    wpIndex: number;
+  };
+
+  const simRef = useRef<Record<OfficeAgentId, SimAgent>>({
+    coordinator: { ...SOCIAL_SPOTS.coordinator, facing: 1, mode: 'IDLE', currentZone: 'reception', goalKey: '', waypoints: [], wpIndex: 0 },
+    ingest: { ...SOCIAL_SPOTS.ingest, facing: -1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0 },
+    security: { ...SOCIAL_SPOTS.security, facing: 1, mode: 'IDLE', currentZone: 'security', goalKey: '', waypoints: [], wpIndex: 0 },
+    supervisor: { ...SOCIAL_SPOTS.supervisor, facing: 1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0 },
+    customer: { ...SOCIAL_SPOTS.customer, facing: 1, mode: 'IDLE', currentZone: 'customer', goalKey: '', waypoints: [], wpIndex: 0 },
+    professor: { ...SOCIAL_SPOTS.professor, facing: 1, mode: 'IDLE', currentZone: 'classroom', goalKey: '', waypoints: [], wpIndex: 0 },
+    personas: { ...SOCIAL_SPOTS.personas, facing: 1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0 },
+    bugger: { ...SOCIAL_SPOTS.bugger, facing: -1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0 },
   });
 
   const dragRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
@@ -1016,7 +1069,18 @@ export default function OfficePixelCanvas({
     busyMode,
     activeRoute,
     followSelected,
+    shiftMode,
   };
+
+  // Auto-start work shift when a live request begins
+  useEffect(() => {
+    const isActiveRequest = busyMode !== 'idle' || Boolean(
+      latestEvent && ['chat.started', 'ingest.started', 'seed.started', 'room.transition'].includes(latestEvent.type),
+    );
+    if (isActiveRequest) {
+      setShiftMode('work');
+    }
+  }, [busyMode, latestEvent?.runId, latestEvent?.type, latestEvent?.timestamp]);
 
   useEffect(() => {
     if (latestEvent?.type === 'ingest.completed' && !isAlertStatus(latestEvent.status)) {
@@ -1204,16 +1268,23 @@ export default function OfficePixelCanvas({
         r(ctx, WHITE, sx, sy, 3, 3, Math.max(0.15, 0.85 - phase * 0.25));
       }
 
-      // Animated ping-pong paddles & parabolic ball in Lounge
-      const pt = simTime * 5.8;
-      const pLeftY = 678 + Math.round(Math.sin(pt) * 10);
-      const pRightY = 678 - Math.round(Math.sin(pt) * 10);
-      r(ctx, CYAN, 598, pLeftY, 5, 14);
-      r(ctx, CYAN, 741, pRightY, 5, 14);
-      const bx = 672 + Math.sin(pt) * 54;
-      const by = 682 - Math.abs(Math.cos(pt * 2)) * 12;
-      r(ctx, CYAN, bx - Math.cos(pt) * 5, by + 1, 3, 3, 0.45);
-      r(ctx, WHITE, bx, by, 4, 4);
+      // Animated ping-pong paddles & parabolic ball in Lounge (active when personas/bugger are at the table)
+      const ppActive =
+        (simRef.current.personas.currentZone === 'lounge' && simRef.current.personas.mode === 'IDLE')
+        || (simRef.current.bugger.currentZone === 'lounge' && simRef.current.bugger.mode === 'IDLE');
+      if (ppActive) {
+        const pt = simTime * 5.8;
+        const pLeftY = 678 + Math.round(Math.sin(pt) * 10);
+        const pRightY = 678 - Math.round(Math.sin(pt) * 10);
+        r(ctx, CYAN, 598, pLeftY, 5, 14);
+        r(ctx, CYAN, 741, pRightY, 5, 14);
+        const bx = 672 + Math.sin(pt) * 54;
+        const by = 682 - Math.abs(Math.cos(pt * 2)) * 12;
+        r(ctx, CYAN, bx - Math.cos(pt) * 5, by + 1, 3, 3, 0.45);
+        r(ctx, WHITE, bx, by, 4, 4);
+      } else {
+        r(ctx, WHITE, 670, 680, 4, 4, 0.85);
+      }
 
       const ev = st.latestEvent;
       const currentAgent = activeAgentFor(ev);
@@ -1238,6 +1309,7 @@ export default function OfficePixelCanvas({
         facing: 1 | -1;
         mode: AgentVisualState;
         isPingPong: boolean;
+        hasSseBubble: boolean;
         detail: string;
         bubbleText: string;
       }> = [];
@@ -1251,52 +1323,83 @@ export default function OfficePixelCanvas({
           && !isCurrent
           && (pipelineIndex < 0 ? agentId === 'professor' : CHAT_PIPELINE.indexOf(agentId) > pipelineIndex);
 
-        let targetMode: AgentVisualState = 'IDLE';
-        let targetPos = SOCIAL_SPOTS[agentId];
-        let isPingPong = PINGPONG_AGENTS.includes(agentId);
+        const inWorkShift = st.shiftMode === 'work' || ON_DUTY_IN_BREAK.includes(agentId);
+        let targetMode: AgentVisualState = inWorkShift ? 'WORKING' : 'IDLE';
+        let targetZone = inWorkShift ? roomId : 'lounge';
+        let targetPos = inWorkShift ? WORK_SPOTS[agentId] : SOCIAL_SPOTS[agentId];
+        let isPingPong = !inWorkShift && PINGPONG_AGENTS.includes(agentId);
+        let hasSseBubble = false;
 
         if (isCurrent) {
           targetMode = isAlert ? 'ALERT' : 'WORKING';
+          targetZone = roomId;
           targetPos = WORK_SPOTS[agentId];
           isPingPong = false;
+          hasSseBubble = true;
         } else if (isWaitingInChat) {
           targetMode = 'WAITING';
+          targetZone = roomId;
           targetPos = WORK_SPOTS[agentId];
           isPingPong = false;
+          hasSseBubble = true;
         }
 
         const sim = simRef.current[agentId];
-        const dx = targetPos.x - sim.x;
-        const dy = targetPos.y - sim.y;
-        const dist = Math.hypot(dx, dy);
+        const goalKey = `${targetZone}:${targetPos.x}:${targetPos.y}`;
+        if (sim.goalKey !== goalKey) {
+          sim.goalKey = goalKey;
+          sim.waypoints = buildCorridorPath(sim.currentZone, targetPos, targetZone);
+          sim.wpIndex = 0;
+        }
 
         let renderMode: AgentVisualState = targetMode;
-        if (dist > 3) {
-          const speed = 260;
-          const step = Math.min(dist, speed * dt);
-          sim.x += (dx / dist) * step;
-          sim.y += (dy / dist) * step;
-          if (Math.abs(dx) > 1.5) sim.facing = dx >= 0 ? 1 : -1;
-          renderMode = 'WALKING';
-          isPingPong = false;
+        if (sim.wpIndex < sim.waypoints.length) {
+          let remaining = AGENT_SPEEDS[agentId] * dt;
+          while (remaining > 0 && sim.wpIndex < sim.waypoints.length) {
+            const wp = sim.waypoints[sim.wpIndex];
+            const dx = wp.x - sim.x;
+            const dy = wp.y - sim.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= remaining) {
+              sim.x = wp.x;
+              sim.y = wp.y;
+              remaining -= dist;
+              sim.wpIndex += 1;
+            } else {
+              sim.x += (dx / dist) * remaining;
+              sim.y += (dy / dist) * remaining;
+              if (Math.abs(dx) > 1.5) sim.facing = dx >= 0 ? 1 : -1;
+              remaining = 0;
+            }
+          }
+          if (sim.wpIndex < sim.waypoints.length) {
+            renderMode = 'WALKING';
+            isPingPong = false;
+          } else {
+            sim.currentZone = targetZone;
+            sim.facing = agentId === 'bugger' || agentId === 'ingest' ? -1 : 1;
+          }
         } else {
           sim.x = targetPos.x;
           sim.y = targetPos.y;
+          sim.currentZone = targetZone;
           sim.facing = agentId === 'bugger' || agentId === 'ingest' ? -1 : 1;
         }
         sim.mode = renderMode;
 
         const detail = isCurrent && ev?.details
           ? ev.details
-          : renderMode === 'IDLE'
-            ? (isPingPong ? 'Partida de ping-pong no Lounge' : agentId === 'supervisor' || agentId === 'ingest' ? 'Pausa na Copa' : 'Posto ativo')
+          : renderMode === 'WALKING'
+            ? 'Em deslocamento pelo Átrio'
             : renderMode === 'WAITING'
               ? 'Aguardando etapa anterior'
-              : renderMode === 'WALKING'
-                ? 'Em deslocamento pelo Átrio'
-                : 'Em atendimento';
+              : renderMode === 'IDLE'
+                ? (isPingPong ? 'Partida de ping-pong no Lounge' : agentId === 'supervisor' || agentId === 'ingest' ? 'Pausa no café da Copa' : 'Posto de prontidão')
+                : st.shiftMode === 'work' && !isCurrent
+                  ? 'Em expediente na estação'
+                  : 'Em atendimento';
 
-        if (renderMode === 'WORKING') {
+        if (renderMode === 'WORKING' && isCurrent) {
           const pulse = 0.55 + 0.45 * Math.sin(simTime * 7.5);
           const ws = WORK_SPOTS[agentId];
           r(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 0.16 * pulse);
@@ -1311,6 +1414,7 @@ export default function OfficePixelCanvas({
           facing: sim.facing,
           mode: renderMode,
           isPingPong,
+          hasSseBubble,
           detail,
           bubbleText: shortStatusLabel(agentId, renderMode, isCurrent ? ev : undefined),
         });
@@ -1474,6 +1578,7 @@ export default function OfficePixelCanvas({
         return prio(b.mode) - prio(a.mode);
       });
       for (const item of sortedForBubbles) {
+        if (!item.hasSseBubble) continue;
         if (item.mode !== 'WORKING' && item.mode !== 'ALERT' && item.mode !== 'WAITING') continue;
         const sx = item.x * cam.zoom + offsetX;
         const sy = (item.feetY - DRAW_H + 4) * cam.zoom + offsetY;
@@ -1692,6 +1797,17 @@ export default function OfficePixelCanvas({
           }}
         >
           {followSelected ? 'Seguindo' : 'Seguir'}
+        </button>
+        <button
+          type="button"
+          aria-pressed={shiftMode === 'work'}
+          className={shiftMode === 'work' ? 'office-camera-bar__btn--active' : undefined}
+          onClick={() => setShiftMode(prev => (prev === 'work' ? 'break' : 'work'))}
+          title={shiftMode === 'work'
+            ? 'Iniciar intervalo: parte da equipe vai para Copa e Ping-Pong enquanto outros mantêm plantão'
+            : 'Iniciar turno: todos os 8 agentes caminham para suas salas'}
+        >
+          {shiftMode === 'work' ? '☕ Intervalo' : '▶ Hora do Trabalho'}
         </button>
         {onToggleRoster && (
           <button type="button" aria-pressed={showRoster} onClick={onToggleRoster}>
