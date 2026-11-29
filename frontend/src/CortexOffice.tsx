@@ -48,12 +48,12 @@ type Room = {
 };
 
 const rooms: Room[] = [
-  { id: 'reception', title: '01 Recepção', wing: 'ala1', agents: ['coordinator'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:1.5b', purpose: 'Triagem e roteamento do atendimento.' },
-  { id: 'security', title: '02 Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras + cascata Gemini / Ollama', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
+  { id: 'reception', title: '01 Recepção', wing: 'ala1', agents: ['coordinator'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Triagem e roteamento do atendimento.' },
+  { id: 'security', title: '02 Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras determinísticas (<50 ms)', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
   { id: 'customer', title: '03 Inteligência do aluno', wing: 'ala1', agents: ['customer'], model: 'NestJS + regras determinísticas', purpose: 'Carrega somente contexto pedagógico minimizado.' },
-  { id: 'classroom', title: '04 Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:1.5b', purpose: 'Orientação pelo Método Cortéx com citações.' },
+  { id: 'classroom', title: '04 Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Orientação pelo Método Cortéx com citações.' },
   { id: 'personas', title: '05 Lab de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística local', purpose: 'Executa fixtures sintéticas e seeds auditáveis.' },
-  { id: 'bugger', title: '06 Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:1.5b', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
+  { id: 'bugger', title: '06 Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
 ];
 
 const agentLabels: Record<OfficeAgentId, string> = {
@@ -72,7 +72,7 @@ function aiSourceLabel(source?: AiSourceMetadata): string {
   }
   if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed || 'gemini-flash-latest'}`;
   if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed || 'gemini-flash-lite-latest'}`;
-  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:1.5b'} (contingência)`;
+  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:3b'} (contingência)`;
 }
 
 function aiSourceTone(source?: AiSourceMetadata): 'cloud' | 'local' | 'no-ai' {
@@ -138,7 +138,7 @@ function RoomAvatar({ agentId, assets, active }: {
   </svg>;
 }
 
-export default function CortexOffice({ classId, className, focusMode = false, onToggleFocus, onSessionExpired }: {
+export default function CortexOffice({ classId, className, onSessionExpired }: {
   classId: string;
   className: string;
   focusMode?: boolean;
@@ -271,12 +271,41 @@ export default function CortexOffice({ classId, className, focusMode = false, on
     : runs.find(run => run.seedId === selectedSeed);
   const selectedSeedInfo = seedOptions.find(seed => seed.id === selectedSeed) || seedOptions[0];
   const latestResult = selectedSeedRun?.report.results[0];
+  const latestEventItem = events[events.length - 1];
   const supervisorEvent = [...events].reverse().find(event => event.room === 'supervisor' && event.type === 'room.transition');
-  const verdict = supervisorEvent?.status
-    || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
-    || '';
   const latestAssistantSource = [...chatMessages].reverse().find(msg => msg.role === 'assistant')?.source;
+  const verdict = latestEventItem?.type === 'chat.deterministic' || latestAssistantSource?.sourceMode === 'deterministic_no_ai'
+    ? 'CONTINGÊNCIA SEM IA'
+    : supervisorEvent?.status
+      || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
+      || '';
   const currentSubject = subjects.find(item => item.id === selectedSubjectId);
+
+  const effectiveAgentLatencies = useMemo(() => {
+    const merged: Partial<Record<OfficeAgentId, number>> = { ...agentLatencies };
+    const lastRunId = events[events.length - 1]?.runId;
+    if (!lastRunId) return merged;
+    const runEvents = events.filter(ev => ev.runId === lastRunId);
+    const roomToAgent: Record<string, OfficeAgentId> = {
+      reception: 'coordinator',
+      security: 'security',
+      customer: 'customer',
+      professor: 'professor',
+      classroom: 'professor',
+      supervisor: 'supervisor',
+      personas: 'personas',
+      bugger: 'bugger',
+    };
+    for (let i = 1; i < runEvents.length; i++) {
+      const prevMs = Date.parse(runEvents[i - 1].timestamp);
+      const currMs = Date.parse(runEvents[i].timestamp);
+      const agentId = roomToAgent[runEvents[i].room];
+      if (agentId && Number.isFinite(prevMs) && Number.isFinite(currMs) && currMs >= prevMs) {
+        merged[agentId] = Math.max(1, currMs - prevMs);
+      }
+    }
+    return merged;
+  }, [agentLatencies, events]);
 
   async function runSeed() {
     const startedAt = performance.now();
@@ -290,7 +319,7 @@ export default function CortexOffice({ classId, className, focusMode = false, on
       });
       const elapsed = Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
-      setAgentLatencies(previous => ({ ...previous, personas: elapsed }));
+      setAgentLatencies({ personas: elapsed });
       setSelectedRunId(result.id);
       setNotice(result.status === 'passed'
         ? `${selectedSeed} concluída: PASS.`
@@ -313,6 +342,7 @@ export default function CortexOffice({ classId, className, focusMode = false, on
     setChatMessages(previous => [...previous, { role: 'user', text: message }]);
     setChatPrompt('');
     setChatPending(true);
+    setAgentLatencies({});
     setError('');
     setNotice('');
     const startedAt = performance.now();
@@ -323,14 +353,7 @@ export default function CortexOffice({ classId, className, focusMode = false, on
       });
       const elapsed = Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
-      setAgentLatencies(previous => ({
-        ...previous,
-        coordinator: elapsed,
-        security: elapsed,
-        customer: elapsed,
-        professor: elapsed,
-        supervisor: elapsed,
-      }));
+      setAgentLatencies({ professor: elapsed });
       setChatMessages(previous => [...previous, {
         role: 'assistant',
         text: response.answer,
@@ -384,15 +407,9 @@ export default function CortexOffice({ classId, className, focusMode = false, on
           {latestAssistantSource ? aiSourceLabel(latestAssistantSource) : 'Modelo: gemini-flash-latest'}
         </span>
 
-        <span className={`office-verdict ${verdict === 'APPROVED' ? 'office-verdict--approved' : verdict === 'BLOCKED' ? 'office-verdict--blocked' : verdict === 'REVISION_REQUIRED' ? 'office-verdict--revision' : ''}`}>
+        <span className={`office-verdict ${verdict === 'APPROVED' ? 'office-verdict--approved' : verdict === 'BLOCKED' || verdict === 'CONTINGÊNCIA SEM IA' ? 'office-verdict--blocked' : verdict === 'REVISION_REQUIRED' ? 'office-verdict--revision' : ''}`}>
           {verdict || 'SEM VEREDITO'}
         </span>
-
-        {onToggleFocus && (
-          <button type="button" className="office-focus-pill" onClick={onToggleFocus}>
-            {focusMode ? 'Restaurar Barra' : 'Expandir Palco'}
-          </button>
-        )}
       </div>
     </header>
 
@@ -428,7 +445,7 @@ export default function CortexOffice({ classId, className, focusMode = false, on
                 || (Boolean(runningSeed) && agent.id === 'personas');
               const isAlert = latestEvent?.status === 'BLOCKED' || latestEvent?.status === 'FAILED' || latestEvent?.status === 'REVISION_REQUIRED';
               const isSelected = selectedAgentId === agent.id;
-              const latency = agentLatencies[agent.id];
+              const latency = effectiveAgentLatencies[agent.id];
               const pixelSrc = assets?.agents[agent.id]?.pixel || `/office/agents/${agent.id}-pixel.png`;
               return (
                 <li key={agent.id}>
@@ -462,16 +479,14 @@ export default function CortexOffice({ classId, className, focusMode = false, on
           events={events}
           selectedAgentId={selectedAgentId}
           busyMode={chatPending ? 'chat' : runningSeed ? 'seed' : 'idle'}
-          agentLatencies={agentLatencies}
+          agentLatencies={effectiveAgentLatencies}
           lastLatencyMs={lastLatencyMs}
-          focusMode={focusMode}
           showRoster={showRoster}
           showActivity={showActivity}
           showHud={showHud}
           onToggleRoster={() => setShowRoster(v => !v)}
           onToggleActivity={() => setShowActivity(v => !v)}
           onToggleHud={() => setShowHud(v => !v)}
-          onToggleFocus={onToggleFocus}
           onAgentSelect={selectAgent}
         />
 

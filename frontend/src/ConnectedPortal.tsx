@@ -16,7 +16,15 @@ type SchoolClass = { id: string; name: string; period: string };
 type AgendaItem = { id: string; title: string; description: string; location: string; startsAt: string; endsAt: string };
 
 const roleLabels: Record<string, string> = { guardian: 'Responsável', student: 'Aluno', teacher: 'Professor', admin: 'Administração', support: 'Atendente', supervisor: 'Supervisor', coordinator: 'Coordenador', director: 'Diretor' };
-export default function ConnectedPortal({ user, onLogout }: { user: User; onLogout: () => void }) {
+export default function ConnectedPortal({
+  user,
+  onLogout,
+  onViewPublicSite,
+}: {
+  user: User;
+  onLogout: () => void;
+  onViewPublicSite?: () => void;
+}) {
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [selected, setSelected] = useState('');
@@ -27,7 +35,13 @@ export default function ConnectedPortal({ user, onLogout }: { user: User; onLogo
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [focusMode, setFocusMode] = useState(false);
-  const [section, setSection] = useState<'agenda' | 'communications' | 'support' | 'metrics' | 'service' | 'teacher-dashboard' | 'ai-panel' | 'cortex-office'>(user.roles.includes('teacher') ? 'teacher-dashboard' : user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director'].includes(r)) ? 'support' : 'agenda');
+  const [section, setSection] = useState<'agenda' | 'communications' | 'support' | 'metrics' | 'service' | 'teacher-dashboard' | 'ai-panel' | 'cortex-office'>(
+    user.roles.some(r => r === 'teacher' || r === 'admin')
+      ? 'cortex-office'
+      : user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director'].includes(r))
+        ? 'support'
+        : 'agenda',
+  );
   const [draftActive, setDraftActive] = useState(false);
   const requestId = useRef(0);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -122,6 +136,17 @@ export default function ConnectedPortal({ user, onLogout }: { user: User; onLogo
           </button>
         )}
 
+        {onViewPublicSite && (
+          <button
+            type="button"
+            className="button button--secondary connected-public-btn"
+            disabled={draftActive}
+            onClick={onViewPublicSite}
+          >
+            Ver site público
+          </button>
+        )}
+
         <button
           type="button"
           className={`button connected-nav__focus-btn${focusMode ? ' connected-nav__focus-btn--active' : ''}`}
@@ -136,21 +161,19 @@ export default function ConnectedPortal({ user, onLogout }: { user: User; onLogo
     </header>
 
     <main className={`connected-main${isWideStage ? ' connected-main--wide' : ''}`}>
-      {!focusMode && (
-        <div className="connected-nav-wrap">
-          <nav className="connected-nav" aria-label="Serviços do portal">
-            {academicAccess && <button className="button button--secondary" aria-current={section === 'agenda' ? 'page' : undefined} disabled={draftActive} onClick={() => setSection('agenda')}>Agenda</button>}
-            {academicAccess && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'communications' ? 'page' : undefined} onClick={() => setSection('communications')}>Comunicados</button>}
-            {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'teacher-dashboard' ? 'page' : undefined} onClick={() => setSection('teacher-dashboard')}>Painel docente</button>}
-            {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'ai-panel' ? 'page' : undefined} onClick={() => setSection('ai-panel')}>Acervo e IA</button>}
-            {canWrite && <button className="button button--secondary connected-nav__office-tab" disabled={draftActive} aria-current={section === 'cortex-office' ? 'page' : undefined} onClick={() => setSection('cortex-office')}>Escritório IA</button>}
-            <button className="button button--secondary" disabled={draftActive} aria-current={section === 'support' ? 'page' : undefined} onClick={() => setSection('support')}>Atendimento</button>
-            {user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director', 'admin'].includes(r)) && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'metrics' ? 'page' : undefined} onClick={() => setSection('metrics')}>Indicadores</button>}
-            <button className="button button--secondary" disabled={draftActive} aria-current={section === 'service' ? 'page' : undefined} onClick={() => setSection('service')}>Secretaria e equipes</button>
-          </nav>
-          <p className="connected-note">{academicAccess ? 'Rotina acadêmica e agentes pedagógicos em um só painel.' : 'Atendimento institucional conectado.'} · Ambiente dev com dados fictícios.</p>
-        </div>
-      )}
+      <div className="connected-nav-wrap">
+        <nav className="connected-nav" aria-label="Serviços do portal">
+          {academicAccess && <button className="button button--secondary" aria-current={section === 'agenda' ? 'page' : undefined} disabled={draftActive} onClick={() => setSection('agenda')}>Agenda</button>}
+          {academicAccess && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'communications' ? 'page' : undefined} onClick={() => setSection('communications')}>Comunicados</button>}
+          {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'teacher-dashboard' ? 'page' : undefined} onClick={() => setSection('teacher-dashboard')}>Painel docente</button>}
+          {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'ai-panel' ? 'page' : undefined} onClick={() => setSection('ai-panel')}>Acervo e IA</button>}
+          {canWrite && <button className="button button--secondary connected-nav__office-tab" disabled={draftActive} aria-current={section === 'cortex-office' ? 'page' : undefined} onClick={() => setSection('cortex-office')}>Escritório IA</button>}
+          <button className="button button--secondary" disabled={draftActive} aria-current={section === 'support' ? 'page' : undefined} onClick={() => setSection('support')}>Atendimento</button>
+          {user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director', 'admin'].includes(r)) && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'metrics' ? 'page' : undefined} onClick={() => setSection('metrics')}>Indicadores</button>}
+          <button className="button button--secondary" disabled={draftActive} aria-current={section === 'service' ? 'page' : undefined} onClick={() => setSection('service')}>Secretaria e equipes</button>
+        </nav>
+        <p className="connected-note">{academicAccess ? 'Rotina acadêmica e agentes pedagógicos em um só painel.' : 'Atendimento institucional conectado.'} · Ambiente dev com dados fictícios.</p>
+      </div>
 
       {draftActive && <p role="status">Conclua ou descarte o rascunho antes de navegar ou sair da conta.</p>}
       {user.roles.includes('support') && <Availability onExpired={onLogout} />}

@@ -1285,6 +1285,7 @@ function Landing({
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState<User | null>(null);
+  const [viewingPublicSite, setViewingPublicSite] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   useEffect(() => { restoreSession().then(setAuthenticated).catch(() => {}).finally(() => setCheckingSession(false)); }, []);
   const [screen, setScreen] = useState<Screen>("landing");
@@ -1304,10 +1305,41 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
-  }, [screen]);
+  }, [screen, viewingPublicSite]);
 
   if (checkingSession) return <main className="container section" role="status">Carregando Cortéx…</main>;
-  if (authenticated) return <ConnectedPortal user={authenticated} onLogout={() => { setAuthenticated(null); setScreen('login'); }} />;
+  if (authenticated && !viewingPublicSite) {
+    return (
+      <ConnectedPortal
+        user={authenticated}
+        onViewPublicSite={() => setViewingPublicSite(true)}
+        onLogout={() => { setAuthenticated(null); setViewingPublicSite(false); setScreen('login'); }}
+      />
+    );
+  }
+  if (authenticated && viewingPublicSite) {
+    return (
+      <>
+        <div
+          style={{
+            position: 'fixed',
+            top: '0.85rem',
+            right: '1rem',
+            zIndex: 1000,
+          }}
+        >
+          <button
+            type="button"
+            className="button"
+            onClick={() => setViewingPublicSite(false)}
+          >
+            Voltar ao Escritório IA →
+          </button>
+        </div>
+        <Landing onSignup={() => setScreen("signup")} onLogin={() => setViewingPublicSite(false)} />
+      </>
+    );
+  }
   if (screen === "signup") return <SignupScreen onHome={() => setScreen("landing")} />;
   if (screen === "login") return <LoginScreen onAuthenticated={setAuthenticated} onHome={() => setScreen("landing")} onRecovery={() => setScreen("recovery")} onExplore={() => setScreen("profiles")} />;
   if (screen === "recovery") return <RecoveryScreen onHome={() => setScreen("landing")} onLogin={() => setScreen("login")} />;

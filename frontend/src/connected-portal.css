@@ -16,6 +16,16 @@
 .connected-shell--focus {
   background: #06101f;
 }
+.connected-shell--focus .connected-header {
+  padding: .42rem 1rem;
+}
+.connected-shell--focus .connected-nav-wrap {
+  margin-bottom: .65rem;
+  padding: .45rem .75rem;
+}
+.connected-shell--focus .connected-note {
+  display: none;
+}
 
 .connected-header {
   display: flex;

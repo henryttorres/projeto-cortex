@@ -33,7 +33,6 @@ type Props = {
   onToggleRoster?: () => void;
   onToggleActivity?: () => void;
   onToggleHud?: () => void;
-  onToggleFocus?: () => void;
   onAgentSelect: (agentId: OfficeAgentId, roomId: string) => void;
 };
 
@@ -70,8 +69,8 @@ const NAVY = '#0A192F';
 const NAVY_MID = '#102640';
 const CYAN = '#00F0FF';
 const WHITE = '#FFFFFF';
-const ZOOM_MIN = 0.65;
-const ZOOM_MAX = 2.8;
+const ZOOM_MIN = 0.55;
+const ZOOM_MAX = 2.6;
 
 const ROOM_GEOMS: readonly RoomGeom[] = [
   { id: 'reception', label: '01 RECEPÇÃO', x: 220, y: 130, w: 340, h: 240, doorX: 390, doorY: 370, floorType: 'wood', accent: '#38bdf8' },
@@ -103,13 +102,13 @@ const WORK_SPOTS: Record<OfficeAgentId, Point> = {
 };
 
 const SOCIAL_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 604, y: 554 },
-  security: { x: 742, y: 554 },
-  supervisor: { x: 670, y: 582 },
-  customer: { x: 562, y: 642 },
-  professor: { x: 778, y: 642 },
-  personas: { x: 612, y: 688 },
-  bugger: { x: 734, y: 688 },
+  coordinator: { x: 390, y: 296 },
+  security: { x: 676, y: 294 },
+  supervisor: { x: 610, y: 540 },
+  customer: { x: 1122, y: 296 },
+  professor: { x: 365, y: 584 },
+  personas: { x: 606, y: 676 },
+  bugger: { x: 738, y: 676 },
 };
 
 const TRACE_AGENT: Record<string, OfficeAgentId> = {
@@ -494,14 +493,12 @@ export default function OfficePixelCanvas({
   busyMode = 'idle',
   agentLatencies = {},
   lastLatencyMs = null,
-  focusMode = false,
   showRoster = true,
   showActivity = true,
   showHud = true,
   onToggleRoster,
   onToggleActivity,
   onToggleHud,
-  onToggleFocus,
   onAgentSelect,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -509,13 +506,14 @@ export default function OfficePixelCanvas({
   const spriteCacheRef = useRef<Partial<Record<OfficeAgentId, HTMLImageElement>>>({});
   const hitBoxesRef = useRef<HitBox[]>([]);
   const lastWalkKeyRef = useRef('');
+  const drawNowRef = useRef<((now?: number) => void) | null>(null);
   const latestEvent = events[events.length - 1];
 
-  const fitZoom = Math.min(VIEW_W / WORLD_W, VIEW_H / WORLD_H);
+  const fitZoom = Math.max(ZOOM_MIN, Math.min(VIEW_W / WORLD_W, VIEW_H / WORLD_H));
   const cameraRef = useRef({
     x: WORLD_W / 2,
-    y: WORLD_H / 2 - 20,
-    zoom: fitZoom * 1.15,
+    y: WORLD_H / 2,
+    zoom: fitZoom,
     follow: false,
   });
   const dragRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
@@ -528,7 +526,7 @@ export default function OfficePixelCanvas({
 
   const [walk, setWalk] = useState<Walk | null>(null);
   const [followSelected, setFollowSelected] = useState(false);
-  const [zoomLabel, setZoomLabel] = useState(`${Math.round(fitZoom * 115)}%`);
+  const [zoomLabel, setZoomLabel] = useState(`${Math.round(fitZoom * 100)}%`);
   const [hoveredAgent, setHoveredAgent] = useState<HoverCard | null>(null);
 
   const clampCamera = useCallback(() => {
@@ -537,18 +535,20 @@ export default function OfficePixelCanvas({
     cam.x = Math.max(120, Math.min(WORLD_W - 120, cam.x));
     cam.y = Math.max(90, Math.min(WORLD_H - 90, cam.y));
     setZoomLabel(`${Math.round(cam.zoom * 100)}%`);
+    drawNowRef.current?.(performance.now());
   }, []);
 
   const resetCamera = useCallback(() => {
     cameraRef.current.x = WORLD_W / 2;
-    cameraRef.current.y = WORLD_H / 2 - 20;
-    cameraRef.current.zoom = Math.max(ZOOM_MIN, Math.min(1.0, fitZoom * 1.12));
+    cameraRef.current.y = WORLD_H / 2;
+    cameraRef.current.zoom = fitZoom;
     cameraRef.current.follow = false;
     setFollowSelected(false);
     clampCamera();
   }, [clampCamera, fitZoom]);
 
   const stepZoom = useCallback((factor: number) => {
+    setFollowSelected(false);
     cameraRef.current.zoom *= factor;
     clampCamera();
   }, [clampCamera]);
@@ -585,10 +585,11 @@ export default function OfficePixelCanvas({
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let frameId = 0;
+    let lastDrawTime = 0;
 
     const draw = (time: number) => {
+      lastDrawTime = time;
       const cam = cameraRef.current;
       if (followSelected) {
         const target = agentScreenPosRef.current[selectedAgentId];
@@ -690,7 +691,7 @@ export default function OfficePixelCanvas({
         const detail = isCurrent && latestEvent?.details
           ? latestEvent.details
           : mode === 'IDLE'
-            ? (isPingPong ? 'Partida de ping-pong' : 'Pausa no café / lounge')
+            ? (isPingPong ? 'Partida de ping-pong' : agentId === 'supervisor' ? 'Pausa no café' : 'Posto ativo')
             : mode === 'WAITING'
               ? 'Aguardando etapa anterior'
               : 'Em atendimento';
@@ -786,7 +787,7 @@ export default function OfficePixelCanvas({
 
       for (const room of ROOM_GEOMS) {
         const sx = room.x * cam.zoom + offsetX + (room.w * cam.zoom) / 2;
-        const sy = room.y * cam.zoom + offsetY - 12;
+        const sy = (room.y - 12) * cam.zoom + offsetY;
         if (sy < 12 || sy > VIEW_H - 10) continue;
         const tw = Math.min(220, room.label.length * 7 + 22);
         r(ctx, '#091525', sx - tw / 2, sy - 10, tw, 19, 0.9);
@@ -795,7 +796,7 @@ export default function OfficePixelCanvas({
       }
 
       const loungeSx = 672 * cam.zoom + offsetX;
-      const loungeSy = 444 * cam.zoom + offsetY - 12;
+      const loungeSy = (444 - 12) * cam.zoom + offsetY;
       if (loungeSy >= 12 && loungeSy <= VIEW_H - 10) {
         r(ctx, '#091525', loungeSx - 92, loungeSy - 10, 184, 19, 0.9);
         sr(ctx, CYAN, loungeSx - 92, loungeSy - 10, 184, 19, 1, 0.75);
@@ -813,15 +814,15 @@ export default function OfficePixelCanvas({
         txt(ctx, label, sx + 4, sy, WHITE, 9, 'center');
       }
 
-      // Speech / activity bubbles for active or selected agents
+      // Speech / activity bubbles only for active or alerted agents
       const shownX: number[] = [];
       const sortedForBubbles = [...renderQueue].sort((a, b) => {
-        const pa = a.agentId === selectedAgentId ? 3 : a.mode === 'ALERT' ? 2 : a.mode === 'WORKING' ? 1 : 0;
-        const pb = b.agentId === selectedAgentId ? 3 : b.mode === 'ALERT' ? 2 : b.mode === 'WORKING' ? 1 : 0;
+        const pa = a.mode === 'ALERT' ? 2 : a.mode === 'WORKING' ? 1 : 0;
+        const pb = b.mode === 'ALERT' ? 2 : b.mode === 'WORKING' ? 1 : 0;
         return pb - pa;
       });
       for (const item of sortedForBubbles) {
-        if (item.mode !== 'WORKING' && item.mode !== 'ALERT' && item.agentId !== selectedAgentId) continue;
+        if (item.mode !== 'WORKING' && item.mode !== 'ALERT') continue;
         const sx = item.x * cam.zoom + offsetX;
         const sy = (item.feetY - 50) * cam.zoom + offsetY;
         if (shownX.some(px => Math.abs(px - sx) < 135)) continue;
@@ -830,11 +831,22 @@ export default function OfficePixelCanvas({
       }
 
       hitBoxesRef.current = worldBoxes;
-      if (!reducedMotion) frameId = window.requestAnimationFrame(draw);
     };
 
+    const tick = (time: number) => {
+      if (time - lastDrawTime >= 32) {
+        draw(time);
+      }
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    drawNowRef.current = (now = performance.now()) => draw(now);
     draw(performance.now());
-    return () => window.cancelAnimationFrame(frameId);
+    frameId = window.requestAnimationFrame(tick);
+    return () => {
+      drawNowRef.current = null;
+      window.cancelAnimationFrame(frameId);
+    };
   }, [rooms, agentLabels, events, latestEvent, selectedAgentId, busyMode, walk, followSelected]);
 
   function walkProgressFactor(activeWalk: Walk, now: number): number {
@@ -901,6 +913,20 @@ export default function OfficePixelCanvas({
     });
   }
 
+  function canvasToWorld(pt: Point): Point {
+    const cam = cameraRef.current;
+    return {
+      x: (pt.x - VIEW_W / 2) / cam.zoom + cam.x,
+      y: (pt.y - VIEW_H / 2) / cam.zoom + cam.y,
+    };
+  }
+
+  function findRoomAtWorld(world: Point): RoomGeom | undefined {
+    return ROOM_GEOMS.find(
+      room => world.x >= room.x && world.x <= room.x + room.w && world.y >= room.y && world.y <= room.y + room.h,
+    );
+  }
+
   function handlePointerUp(clientX: number, clientY: number): void {
     const wasMoved = dragRef.current.moved;
     dragRef.current.active = false;
@@ -916,13 +942,38 @@ export default function OfficePixelCanvas({
         roomId: hit.roomId,
         state: meta?.state || 'IDLE',
         detail: meta?.detail || 'Selecionado',
-        screenX: Math.min(82, Math.max(14, (pt.x / VIEW_W) * 100)),
-        screenY: Math.min(72, Math.max(12, (pt.y / VIEW_H) * 100)),
+        screenX: Math.min(72, Math.max(8, (pt.x / VIEW_W) * 100)),
+        screenY: Math.min(70, Math.max(12, (pt.y / VIEW_H) * 100)),
       });
+      return;
+    }
+    const roomGeom = findRoomAtWorld(canvasToWorld(pt));
+    if (roomGeom) {
+      const matched = rooms.find(rm => rm.id === roomGeom.id);
+      if (matched && matched.agents.length) {
+        onAgentSelect(matched.agents[0], matched.id);
+      }
     }
   }
 
-  function handleWheel(deltaY: number, clientX: number, clientY: number): void {
+  function handleDoubleClick(clientX: number, clientY: number): void {
+    const pt = pointerToCanvas(clientX, clientY);
+    if (!pt) return;
+    const roomGeom = findRoomAtWorld(canvasToWorld(pt));
+    if (roomGeom) {
+      setFollowSelected(false);
+      cameraRef.current.x = roomGeom.x + roomGeom.w / 2;
+      cameraRef.current.y = roomGeom.y + roomGeom.h / 2;
+      cameraRef.current.zoom = 1.25;
+      clampCamera();
+      const matched = rooms.find(rm => rm.id === roomGeom.id);
+      if (matched && matched.agents.length) {
+        onAgentSelect(matched.agents[0], matched.id);
+      }
+    }
+  }
+
+  const handleWheel = useCallback((deltaY: number, clientX: number, clientY: number) => {
     const pt = pointerToCanvas(clientX, clientY);
     const cam = cameraRef.current;
     const factor = deltaY < 0 ? 1.12 : 0.89;
@@ -936,21 +987,22 @@ export default function OfficePixelCanvas({
     } else {
       cam.zoom = nextZoom;
     }
+    setFollowSelected(false);
     clampCamera();
-  }
+  }, [clampCamera]);
 
-  const activeFloating = hoveredAgent || (() => {
-    const meta = agentScreenPosRef.current[selectedAgentId];
-    if (!meta) return null;
-    return {
-      agentId: selectedAgentId,
-      roomId: HOME_ROOM[selectedAgentId],
-      state: meta.state,
-      detail: meta.detail,
-      screenX: 2,
-      screenY: 4,
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      handleWheel(event.deltaY, event.clientX, event.clientY);
     };
-  })();
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [handleWheel]);
+
+  const activeFloating = hoveredAgent;
 
   const activeLatency = activeFloating
     ? agentLatencies[activeFloating.agentId] ?? lastLatencyMs
@@ -986,11 +1038,6 @@ export default function OfficePixelCanvas({
           {showHud ? 'Ocultar Inspetor' : 'Inspetor & Chat'}
         </button>
       )}
-      {onToggleFocus && (
-        <button type="button" aria-pressed={focusMode} onClick={onToggleFocus}>
-          {focusMode ? 'Restaurar' : 'Tela Cheia'}
-        </button>
-      )}
     </div>
 
     <canvas
@@ -1002,21 +1049,14 @@ export default function OfficePixelCanvas({
       onPointerDown={event => handlePointerDown(event.clientX, event.clientY)}
       onPointerMove={event => handlePointerMove(event.clientX, event.clientY)}
       onPointerUp={event => handlePointerUp(event.clientX, event.clientY)}
+      onDoubleClick={event => handleDoubleClick(event.clientX, event.clientY)}
       onPointerLeave={() => { dragRef.current.active = false; setHoveredAgent(null); }}
-      onWheel={event => {
-        event.preventDefault();
-        handleWheel(event.deltaY, event.clientX, event.clientY);
-      }}
     />
 
     {activeFloating && (
       <div
         className="office-floating-card"
-        style={
-          hoveredAgent
-            ? { left: `${activeFloating.screenX}%`, top: `${activeFloating.screenY}%` }
-            : { left: '12px', top: '48px' }
-        }
+        style={{ left: `${activeFloating.screenX}%`, top: `${activeFloating.screenY}%` }}
         aria-live="polite"
       >
         <img
@@ -1040,15 +1080,17 @@ export default function OfficePixelCanvas({
       </div>
     )}
 
-    <div className="office-pixel-scene__agent-list" role="group" aria-label="Selecionar agente no escritório">
-      {rooms.flatMap(room => room.agents.map(agentId => <button
-        key={agentId}
-        type="button"
-        aria-pressed={selectedAgentId === agentId}
-        onClick={() => onAgentSelect(agentId, room.id)}
-      >
-        {agentLabels[agentId]} · {room.title}
-      </button>))}
-    </div>
+    {!showRoster && (
+      <div className="office-pixel-scene__agent-list" role="group" aria-label="Selecionar agente no escritório">
+        {rooms.flatMap(room => room.agents.map(agentId => <button
+          key={agentId}
+          type="button"
+          aria-pressed={selectedAgentId === agentId}
+          onClick={() => onAgentSelect(agentId, room.id)}
+        >
+          {agentLabels[agentId]} · {room.title}
+        </button>))}
+      </div>
+    )}
   </div>;
 }
