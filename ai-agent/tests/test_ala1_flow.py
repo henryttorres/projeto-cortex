@@ -124,7 +124,7 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
             ["security_agent", "customer_agent", "professor_agent", "supervisor_agent"],
         )
         self.assertIs(professor_agent.model, MODEL_SMART)
-        self.assertIs(supervisor_agent.model, MODEL_SMART)
+        self.assertIsInstance(supervisor_agent, BaseAgent)
 
     def test_security_callbacks_block_pii_in_requests_tools_and_responses(self) -> None:
         request_context = SimpleNamespace(state={})

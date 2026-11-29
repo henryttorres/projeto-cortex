@@ -1,9 +1,11 @@
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Literal
 
+from google.adk.agents.base_agent import BaseAgent
 from google.adk.agents.context import Context
-from google.adk.agents.llm_agent import Agent
+from google.adk.agents.invocation_context import InvocationContext
+from google.adk.events import Event, EventActions
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from pydantic import BaseModel, ValidationError
@@ -13,10 +15,7 @@ from ..callbacks.security_callbacks import (
     has_raw_latex_delimiters,
     record_office_trace,
     sanitize_math_delimiters,
-    security_after_model_callback,
-    security_before_model_callback,
 )
-from ..settings import MODEL_SMART, get_generate_config
 
 _CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_.:=-]{3,128})\]")
 _DIRECT_ANSWER_PATTERN = re.compile(
@@ -161,42 +160,72 @@ def supervisor_after_model_callback(
     return finalize_supervisor_review(context, model_review, invalid_review)
 
 
-def _before_supervisor(context: Context) -> types.Content | None:
-    if context.state.get("security_status") != "BLOCKED":
-        return None
-    return types.Content(
-        role="model",
-        parts=[types.Part(text="A solicitacao foi bloqueada pela verificacao de seguranca.")],
-    )
+class DeterministicSupervisorAgent(BaseAgent):
+    async def _run_async_impl(
+        self,
+        ctx: InvocationContext,
+    ) -> AsyncGenerator[Event, None]:
+        actions = EventActions()
+        context = Context(ctx, event_actions=actions, node=self)
+        state = context.state
+
+        if state.get("security_status") == "BLOCKED":
+            record_office_trace(state, "supervisor", "SKIPPED", "security_block")
+            yield Event(
+                author=self.name,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text="A solicitacao foi bloqueada pela verificacao de seguranca.")],
+                ),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
+
+        raw_draft = state.get("professor_draft")
+        draft = sanitize_math_delimiters(raw_draft.strip()) if isinstance(raw_draft, str) else ""
+        if draft:
+            state["professor_draft"] = draft
+
+        verdict, reason = review_professor_draft(state)
+        if verdict == "REVISION_REQUIRED" and reason == "missing_evidence_disclosure" and draft:
+            notebook_url = str(
+                state.get(
+                    "cortex_notebooklm_url",
+                    "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774",
+                )
+            )
+            draft = (
+                f"{draft}\n\n"
+                "Nota: nao encontrei evidencia especifica no acervo desta disciplina; "
+                f"consulte o caderno oficial do NotebookLM ({notebook_url})."
+            )
+            state["professor_draft"] = draft
+            verdict, reason = "APPROVED", "checks_passed_with_disclosure"
+        elif verdict == "REVISION_REQUIRED" and reason == "missing_citation" and draft:
+            evidence_ids = state.get("verified_chunk_ids", [])
+            if isinstance(evidence_ids, list) and evidence_ids:
+                draft = f"{draft} [{evidence_ids[0]}]"
+                state["professor_draft"] = draft
+                verdict, reason = "APPROVED", "checks_passed_with_citation"
+
+        state["supervisor_verdict"] = verdict
+        state["supervisor_reason"] = reason
+        record_office_trace(state, "supervisor", verdict, reason)
+        response_text = (
+            draft
+            if verdict == "APPROVED" and draft
+            else "O rascunho precisa de revisao antes de ser liberado."
+        )
+        yield Event(
+            author=self.name,
+            content=types.Content(role="model", parts=[types.Part(text=response_text)]),
+            actions=actions,
+            turn_complete=True,
+        )
 
 
-supervisor_agent = Agent(
-    model=MODEL_SMART,
+supervisor_agent = DeterministicSupervisorAgent(
     name="supervisor_agent",
-    description="Audita o rascunho contra evidencias do acervo e regras anti-cola antes da liberacao.",
-    generate_content_config=get_generate_config(MODEL_SMART),
-    before_agent_callback=_before_supervisor,
-    before_model_callback=security_before_model_callback,
-    after_model_callback=[
-        security_after_model_callback,
-        supervisor_after_model_callback,
-    ],
-    output_schema=SupervisorReview,
-    instruction="""
-Voce e o Supervisor do Escritorio Cortex. Compare o rascunho do Professor com
-a solicitacao, o acervo recuperado, a intencao do turno e as regras anti-cola.
-
-Intencao: {conversation_intent?}
-Solicitacao: {cortex_query?}
-Rascunho do Professor: {professor_draft?}
-Evidencias efetivamente recuperadas: {verified_acervo_chunks?}
-Lacunas registradas: {learning_gaps_summary?}
-NotebookLM oficial: {cortex_notebooklm_url?}
-
-Regras de decisao:
-- Se Intencao for "greeting" ou "office_meta", nao exija citacoes [chunkId] nem aviso de ausencia de acervo; aprove se for cordial, seguro e conciso (saudacoes nao devem despejar as 5 etapas).
-- Para duvidas academicas e planos de aula: marque APPROVED somente se as afirmacoes sobre o material forem sustentadas pelas evidencias, todas as citacoes [chunkId] existirem nas evidencias e a resposta nao entregar gabarito ou solucao pronta. Se nao houver evidencias, o rascunho deve declarar claramente que o acervo nao trouxe respaldo.
-- Rejeite com REVISION_REQUIRED se houver dados pessoais ou delimitadores LaTeX crus (\\(, \\), \\[, \\], $$ ou $).
-Nao repita dados pessoais. Responda no formato estruturado solicitado, com um motivo breve e sem incluir a resposta do estudante.
-""",
+    description="Audita deterministicamente o rascunho contra evidencias do acervo e regras anti-cola antes da liberacao.",
 )

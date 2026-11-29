@@ -17,6 +17,7 @@ class ConversationalTuningTests(IsolatedAsyncioTestCase):
     def test_intent_classification_separates_greeting_office_lesson_and_academic(self) -> None:
         self.assertEqual(classify_conversation_intent("Oi!"), "greeting")
         self.assertEqual(classify_conversation_intent("Bom dia, professor!"), "greeting")
+        self.assertEqual(classify_conversation_intent("ola agentes! sejam bem vindos"), "greeting")
         self.assertEqual(
             classify_conversation_intent("Quem são os agentes do Escritório Virtual Cortéx?"),
             "office_meta",

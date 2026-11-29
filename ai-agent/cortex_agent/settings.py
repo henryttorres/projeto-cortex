@@ -1,12 +1,15 @@
+import asyncio
 import contextvars
 import logging
 import os
 import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
+from dotenv import load_dotenv
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.google_llm import Gemini
 from google.adk.models.lite_llm import LiteLlm
@@ -15,6 +18,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from pydantic import PrivateAttr
 
+load_dotenv(Path(__file__).with_name(".env"), override=False)
 os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "0")
 logger = logging.getLogger(__name__)
 
@@ -25,9 +29,10 @@ if CORTEX_MODEL_PROVIDER != "hybrid":
 GEMINI_PRIMARY_MODEL = os.getenv("GEMINI_PRIMARY_MODEL", "gemini-flash-latest").strip()
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-lite-latest").strip()
 OLLAMA_API_BASE = os.getenv("OLLAMA_API_BASE", "http://localhost:11434").rstrip("/")
-OLLAMA_FALLBACK_MODEL = os.getenv(
-    "OLLAMA_FALLBACK_MODEL",
-    "ollama_chat/qwen2.5:1.5b",
+OLLAMA_FALLBACK_MODEL = (
+    os.getenv("OLLAMA_FALLBACK_MODEL")
+    or os.getenv("OLLAMA_MODEL")
+    or "ollama_chat/qwen2.5:3b"
 ).strip()
 if not GEMINI_PRIMARY_MODEL or not GEMINI_FALLBACK_MODEL or not OLLAMA_API_BASE or not OLLAMA_FALLBACK_MODEL:
     raise ValueError("Configure os modelos Gemini e Ollama usados na cascata.")
@@ -267,7 +272,10 @@ class CascadingGemini(BaseLlm):
         stream: bool,
     ) -> list[LlmResponse]:
         try:
-            return await self._collect(primary_candidate, request, stream)
+            return await asyncio.wait_for(
+                self._collect(primary_candidate, request, stream),
+                timeout=16.0,
+            )
         except Exception as primary_error:
             if (
                 use_vertex
@@ -279,7 +287,10 @@ class CascadingGemini(BaseLlm):
                     primary_candidate.model,
                     vertex_candidate.model,
                 )
-                return await self._collect(vertex_candidate, request, stream)
+                return await asyncio.wait_for(
+                    self._collect(vertex_candidate, request, stream),
+                    timeout=16.0,
+                )
             raise
 
     async def generate_content_async(
@@ -347,6 +358,9 @@ CLOUD_MODEL = CascadingGemini()
 LOCAL_FALLBACK_MODEL = LiteLlm(
     model=OLLAMA_FALLBACK_MODEL,
     api_base=OLLAMA_API_BASE,
+    timeout=25,
+    num_ctx=4096,
+    keep_alive="10m",
 )
 MODEL_FAST = CLOUD_MODEL
 MODEL_SMART = CLOUD_MODEL
@@ -358,10 +372,11 @@ retry_config = types.GenerateContentConfig(
         thinking_level=types.ThinkingLevel.LOW,
     ),
     http_options=types.HttpOptions(
+        timeout=15000,
         retry_options=types.HttpRetryOptions(
             attempts=1,
             http_status_codes=[429, 503],
-        )
+        ),
     ),
 )
 

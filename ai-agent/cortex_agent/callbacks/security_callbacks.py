@@ -64,8 +64,9 @@ def inspect_security_issue(text: str) -> str | None:
 
 
 _GREETING_PATTERN = re.compile(
-    r"^\s*(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e a[ií]|tudo bem|td bem|salve|hello|hi)"
-    r"(?:[\s,!?.]+(?:professor|equipe|cortex|cort[eé]x|gente|pessoal|tudo bem|td bem|como vai|amigos?))*"
+    r"^\s*(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e a[ií]|tudo bem|td bem|salve|hello|hi|sejam?\s+bem[- ]?vind[oa]s?)"
+    r"(?:[\s,!?.]+(?:professor(?:es|as)?|agentes?|equipe|time|turma|cortex|cort[eé]x|gente|pessoal|"
+    r"sejam?\s+bem[- ]?vind[oa]s?|tudo bem|td bem|como vai|amigos?))*"
     r"[\s!?.]*$",
     re.IGNORECASE,
 )
@@ -77,6 +78,11 @@ _OFFICE_META_PATTERN = re.compile(
 )
 _LESSON_PLAN_PATTERN = re.compile(
     r"\b(?:plano\s+de\s+aula|roteiro\s+de\s+aula|sequ[eê]ncia\s+did[aá]tica|planejamento\s+de\s+aula)\b",
+    re.IGNORECASE,
+)
+_ACADEMIC_HINT_PATTERN = re.compile(
+    r"\b(?:fun[cç][aã]o|equa[cç][aã]o|fra[cç][aã]o|raiz|mitose|exerc[ií]cio|gabarito|resolva|"
+    r"explique|como\s+calcular|plano\s+de\s+aula)\b",
     re.IGNORECASE,
 )
 _RAW_LATEX_PATTERN = re.compile(
@@ -93,7 +99,7 @@ def classify_conversation_intent(
     cleaned = text.strip()
     if not cleaned:
         return "academic_query"
-    if len(cleaned.split()) <= 8 and _GREETING_PATTERN.match(cleaned):
+    if len(cleaned.split()) <= 12 and _GREETING_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
         return "greeting"
     if _LESSON_PLAN_PATTERN.search(cleaned):
         return "lesson_plan"
