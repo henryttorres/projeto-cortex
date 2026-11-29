@@ -17,6 +17,7 @@
 | 10 (Fechamento Ondas 1–4) | Concluida | Tutoria progressiva 1 etapa/turno, filtro de stopwords no RAG, seed de `História`, NotebookLM dual, Recepção Guiada, proteção contra truncamento, upload híbrido até `20 MB` e 8º agente **Receptor Data** (`ingest_agent`) validados em testes e execução ao vivo na branch `dev`. |
 | 11 (Maquete Isométrica 2.5D) | Concluida | Refatoração de `OfficePixelCanvas.tsx` e ajuste em `CortexOffice.tsx` para motor isométrico 2:1 estilo Habbo Hotel com Átrio Central, emblema do Cérebro Cortéx, letreiro `Instituto Córtex de Aprendizagem`, 6 zonas + Lounge, 8 agentes em Z-sorting e validação visual completa na branch `dev`. |
 | 12 (Tileset Pixel-Art 16×16 + Átrio 2.5D) | Concluida | Integração de 20 sprites pixel-art (`modern-office-tileset-16x16` + `LICENSE.txt`) na planta 2.5D 3/4 de alta legibilidade, letreiro de fachada `INSTITUTO CÓRTEX DE APRENDIZAGEM`, Átrio Central com Cérebro Cortéx, espaçamento >= 154 px entre os 8 agentes e validação visual na branch `dev`. |
+| 13 (60 FPS, Sprites 28×42 Crisp & Cockpit 100dvh) | Concluida | Loop `requestAnimationFrame` desacoplado com `deltaTime` e `ResizeObserver` (`dpr <= 1.5`), sprites procedurais nítidos `28×42` com 7 poses e acessórios dos 8 agentes, zero colisão de crachás, cockpit `100dvh` sem rolagem nem faixa vazia em `1366×768` e `1920×1080`, validado em Playwright (`166 FPS`). |
 
 ## Etapa 0 — evidencias
 
@@ -440,3 +441,25 @@ Nenhum `git push` foi executado.
 - `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
 - `git diff --check`: exit code 0; `referencias/` e `.adk/` fora do índice Git.
 - **Validação visual no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):** confirmados leitura clara à distância (zoom inicial `70%` -> `82%` -> `70%`), letreiro `INSTITUTO CÓRTEX DE APRENDIZAGEM` livre de sobreposição, Cérebro Cortéx no Átrio Central, 8 agentes bem distribuídos, mobiliário do tileset nítido, seleção do `Professor` com retrato `/office/agents/professor-idle.webp` (`512px`) e `pageErrors: []`.
+
+## Etapa 13 — Otimização 60 FPS, Sprites `28×42` Crisp e Cockpit Responsivo `100dvh` (`dev`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Loop `requestAnimationFrame` desacoplado do React (`useEffect(..., [])`):** estado reativo sincronizado via `stateRef` e simulação contínua por `dt` (`Math.min(..., 0.05)`) em `simRef`, sem reiniciar animações a cada evento SSE.
+  - **`ResizeObserver` + `dpr <= 1.5` + `fitToViewport`:** reaplicação imediata de `ctx.imageSmoothingEnabled = false` após qualquer redimensionamento e auto-enquadramento completo do prédio sob a barra flutuante de câmera.
+  - **Offscreen Sprite Atlas `28×42` crisp (`buildAgentSpriteAtlas`):** 7 quadros por agente (`IDLE_A`, `IDLE_B`, `WALK_A`, `WALK_B`, `WORK_A`, `WORK_B`, `ALERT`) com contorno `#050C18`, espelhamento horizontal (`flipX`) ao caminhar e acessórios exclusivos para todos os 8 agentes (`coordinator`, `ingest`, `security`, `supervisor`, `customer`, `professor`, `personas`, `bugger`), mantendo os retratos `*-idle.webp` no Roster, Chat e Inspetor.
+  - **Zero colisão de etiquetas:** espaçamento ampliado (`>= 200 px` no Lounge), `resolveLabelCollisions` em espaço de tela e adaptação de largura das placas de sala em zoom reduzido.
+- [`frontend/src/ConnectedPortal.tsx`](../frontend/src/ConnectedPortal.tsx) e [`frontend/src/connected-portal.css`](../frontend/src/connected-portal.css):
+  - Cockpit `100dvh` (`connected-shell--office-cockpit`, `connected-main--office`) em desktop `>= 1024px` sem rolagem externa; layout `display: flex` onde recolher o `Roster` ou o `Inspetor & Chat` expande o `<canvas>` para ~100% da largura sem faixa vazia; barra de câmera flutuante no topo interno do palco e header superior sem colisão de badges.
+
+### Evidências dos portões e auditoria Playwright
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**).
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Playwright (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):**
+  - Taxa medida via `requestAnimationFrame` em 2s: **166 FPS** (`332` quadros em `2006 ms`).
+  - `1366×768`: `scrollHeight=768 === innerHeight=768` (`noVerticalScroll=true`), `headerBadgeOverlaps=0`, `canvasW=713/715`; após recolher `Roster` e `Inspetor`, `canvasW=1316/1342` (`fillsWidth=true`).
+  - `1920×1080`: `scrollHeight=1080 === innerHeight=1080` (`noVerticalScroll=true`), `headerBadgeOverlaps=0`, `canvasW=1231/1233`.
+  - Todos os **8 agentes** selecionados com retrato WebP (`allPortraitsOk=true`), clique no canvas funcional e `pageErrors: []`.

@@ -104,8 +104,9 @@ export default function ConnectedPortal({
   }
 
   const isWideStage = section === 'cortex-office' || focusMode;
+  const isOfficeCockpit = section === 'cortex-office';
 
-  return <div ref={shellRef} className={`connected-shell${focusMode ? ' connected-shell--focus' : ''}`}>
+  return <div ref={shellRef} className={`connected-shell${focusMode ? ' connected-shell--focus' : ''}${isOfficeCockpit ? ' connected-shell--office-cockpit' : ''}`}>
     <header className="connected-header">
       <div className="connected-header__brand">
         <span className="connected-brand-pill"><img src="/brand/cortex-logo.png" alt="Cortéx Instituto de Aprendizagem" /></span>
@@ -160,7 +161,7 @@ export default function ConnectedPortal({
       </div>
     </header>
 
-    <main className={`connected-main${isWideStage ? ' connected-main--wide' : ''}`}>
+    <main className={`connected-main${isWideStage ? ' connected-main--wide' : ''}${isOfficeCockpit ? ' connected-main--office' : ''}`}>
       <div className="connected-nav-wrap">
         <nav className="connected-nav" aria-label="Serviços do portal">
           {academicAccess && <button className="button button--secondary" aria-current={section === 'agenda' ? 'page' : undefined} disabled={draftActive} onClick={() => setSection('agenda')}>Agenda</button>}

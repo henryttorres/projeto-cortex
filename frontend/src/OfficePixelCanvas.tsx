@@ -51,7 +51,6 @@ type RoomGeom = {
   accent: string;
 };
 type HitBox = { x: number; y: number; w: number; h: number; agentId: OfficeAgentId; roomId: string };
-type Walk = { key: string; agentId: OfficeAgentId; startedAt: number };
 type HoverCard = {
   agentId: OfficeAgentId;
   roomId: string;
@@ -61,16 +60,23 @@ type HoverCard = {
   screenY: number;
 };
 
+type SpritePose = 'IDLE_A' | 'IDLE_B' | 'WALK_A' | 'WALK_B' | 'WORK_A' | 'WORK_B' | 'ALERT';
+const SPRITE_POSES: readonly SpritePose[] = ['IDLE_A', 'IDLE_B', 'WALK_A', 'WALK_B', 'WORK_A', 'WORK_B', 'ALERT'];
+const SPRITE_W = 28;
+const SPRITE_H = 42;
+const DRAW_W = 42;
+const DRAW_H = 63;
+
 const WORLD_W = 1480;
 const WORLD_H = 920;
-const VIEW_W = 1040;
-const VIEW_H = 640;
+const BUILDING_BOUNDS = { x: 185, y: 42, w: 1110, h: 862 };
 const ATRIUM_Y = 411;
 const NAVY = '#0A192F';
 const NAVY_MID = '#102647';
 const CYAN = '#00F0FF';
 const WHITE = '#FFFFFF';
-const ZOOM_MIN = 0.55;
+const OUTLINE = '#050C18';
+const ZOOM_MIN = 0.32;
 const ZOOM_MAX = 2.6;
 
 const TILE_FILES = [
@@ -98,6 +104,7 @@ const TILE_FILES = [
 
 type TileKey = typeof TILE_FILES[number];
 type TileCache = Partial<Record<TileKey, HTMLImageElement>>;
+type SpriteAtlas = Partial<Record<OfficeAgentId, HTMLCanvasElement>>;
 
 const ROOM_GEOMS: readonly RoomGeom[] = [
   { id: 'reception', label: '01 RECEPÇÃO & TRIAGEM', x: 220, y: 130, w: 340, h: 238, doorX: 390, doorY: 368, floorType: 'wood', accent: '#38bdf8' },
@@ -120,25 +127,25 @@ const HOME_ROOM: Record<OfficeAgentId, string> = {
 };
 
 const WORK_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 334, y: 302 },
-  ingest: { x: 488, y: 296 },
-  security: { x: 668, y: 300 },
-  supervisor: { x: 822, y: 300 },
-  customer: { x: 1124, y: 302 },
-  professor: { x: 365, y: 592 },
-  personas: { x: 938, y: 634 },
-  bugger: { x: 1156, y: 634 },
+  coordinator: { x: 334, y: 304 },
+  ingest: { x: 488, y: 298 },
+  security: { x: 668, y: 302 },
+  supervisor: { x: 822, y: 302 },
+  customer: { x: 1124, y: 304 },
+  professor: { x: 365, y: 594 },
+  personas: { x: 938, y: 636 },
+  bugger: { x: 1156, y: 636 },
 };
 
 const SOCIAL_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 334, y: 302 },
-  ingest: { x: 748, y: 540 },
-  security: { x: 668, y: 300 },
-  supervisor: { x: 584, y: 540 },
-  customer: { x: 1124, y: 302 },
-  professor: { x: 365, y: 592 },
-  personas: { x: 588, y: 686 },
-  bugger: { x: 756, y: 686 },
+  coordinator: { x: 334, y: 304 },
+  ingest: { x: 770, y: 540 },
+  security: { x: 668, y: 302 },
+  supervisor: { x: 566, y: 540 },
+  customer: { x: 1124, y: 304 },
+  professor: { x: 365, y: 594 },
+  personas: { x: 572, y: 686 },
+  bugger: { x: 772, y: 686 },
 };
 
 const TRACE_AGENT: Record<string, OfficeAgentId> = {
@@ -167,6 +174,28 @@ const AGENT_BADGE_COLORS: Record<OfficeAgentId, string> = {
 
 const CHAT_PIPELINE: readonly OfficeAgentId[] = ['coordinator', 'security', 'customer', 'professor', 'supervisor'];
 const PINGPONG_AGENTS: readonly OfficeAgentId[] = ['personas', 'bugger'];
+
+type AgentAppearance = {
+  skin: string;
+  skinShade: string;
+  hair: string;
+  hairStyle: 'parted' | 'spiky' | 'bun' | 'short' | 'bob' | 'neat' | 'cap' | 'messy';
+  coat: string;
+  coatShade: string;
+  accent: string;
+  pants: string;
+};
+
+const AGENT_APPEARANCES: Record<OfficeAgentId, AgentAppearance> = {
+  coordinator: { skin: '#f1c29b', skinShade: '#d29a72', hair: '#1d2d44', hairStyle: 'parted', coat: '#122c54', coatShade: '#0b1c38', accent: CYAN, pants: '#0a162b' },
+  ingest: { skin: '#e8b691', skinShade: '#c58f6a', hair: '#2b3e58', hairStyle: 'spiky', coat: '#10315c', coatShade: '#0a203e', accent: '#38bdf8', pants: '#09162a' },
+  security: { skin: '#c68a63', skinShade: '#a46945', hair: '#121c2c', hairStyle: 'short', coat: '#0f274a', coatShade: '#081831', accent: '#2dd4bf', pants: '#071224' },
+  supervisor: { skin: '#f5ccb0', skinShade: '#d5a383', hair: '#4a5568', hairStyle: 'bun', coat: '#15345e', coatShade: '#0d2240', accent: WHITE, pants: '#0b1830' },
+  customer: { skin: '#dfa782', skinShade: '#bc815c', hair: '#28384e', hairStyle: 'bob', coat: '#133059', coatShade: '#0c203d', accent: '#60a5fa', pants: '#0a162b' },
+  professor: { skin: '#ecc09d', skinShade: '#c99672', hair: '#384659', hairStyle: 'neat', coat: '#d9ecff', coatShade: '#adc8e6', accent: CYAN, pants: '#132a4a' },
+  personas: { skin: '#e4b38d', skinShade: '#bf8c66', hair: '#1c2b42', hairStyle: 'cap', coat: '#112d54', coatShade: '#0b1d38', accent: '#00F0FF', pants: '#0a162b' },
+  bugger: { skin: '#f0c5a3', skinShade: '#cf9b75', hair: '#314257', hairStyle: 'messy', coat: '#142f57', coatShade: '#0d203d', accent: '#7dd3fc', pants: '#0a1528' },
+};
 
 function isAlertStatus(status: string): boolean {
   return /BLOCKED|FAIL|FAILED|REVISION_REQUIRED|ERROR|NO_AI|ALERT/.test(status);
@@ -238,6 +267,230 @@ function txt(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, 
   ctx.textBaseline = 'middle';
   ctx.fillText(text, Math.round(x), Math.round(y));
   ctx.textAlign = 'left';
+}
+
+function px(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w = 1, h = 1): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+function applyDarkOutline(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const src = new Uint8ClampedArray(img.data);
+  const dst = img.data;
+  const w = canvas.width;
+  const h = canvas.height;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (src[idx + 3] > 0) continue;
+      let touch = false;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && src[(ny * w + nx) * 4 + 3] > 180) {
+          touch = true;
+          break;
+        }
+      }
+      if (touch) {
+        dst[idx] = 5;
+        dst[idx + 1] = 12;
+        dst[idx + 2] = 24;
+        dst[idx + 3] = 255;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function drawCrispAgentPose(agentId: OfficeAgentId, pose: SpritePose): HTMLCanvasElement {
+  const frame = document.createElement('canvas');
+  frame.width = SPRITE_W;
+  frame.height = SPRITE_H;
+  const c = frame.getContext('2d')!;
+  c.imageSmoothingEnabled = false;
+
+  const app = AGENT_APPEARANCES[agentId];
+  const breath = pose === 'IDLE_B' ? 1 : 0;
+  const workStep = pose === 'WORK_B' ? 1 : 0;
+  const hy = 3 + breath + (pose === 'WORK_A' || pose === 'WORK_B' ? 1 : 0);
+
+  // Head base (12x12 chibi Habbo proportions at x=8..20)
+  px(c, app.skin, 8, hy + 2, 12, 11);
+  px(c, app.skinShade, 8, hy + 11, 12, 2);
+  px(c, app.skinShade, 7, hy + 6, 1, 3); // ear L
+  px(c, app.skinShade, 20, hy + 6, 1, 3); // ear R
+
+  // Crisp pixel eyes with white glint
+  px(c, '#061121', 10, hy + 7, 2, 3);
+  px(c, WHITE, 10, hy + 7, 1, 1);
+  px(c, '#061121', 16, hy + 7, 2, 3);
+  px(c, WHITE, 16, hy + 7, 1, 1);
+
+  // Distinct hairstyles
+  if (app.hairStyle === 'parted') {
+    px(c, app.hair, 8, hy, 12, 4);
+    px(c, app.hair, 7, hy + 2, 2, 4);
+    px(c, app.hair, 19, hy + 2, 2, 3);
+  } else if (app.hairStyle === 'spiky') {
+    px(c, app.hair, 8, hy + 1, 12, 3);
+    px(c, app.hair, 9, hy - 1, 2, 2);
+    px(c, app.hair, 13, hy - 2, 3, 3);
+    px(c, app.hair, 17, hy - 1, 2, 2);
+  } else if (app.hairStyle === 'bun') {
+    px(c, app.hair, 11, hy - 2, 6, 3);
+    px(c, app.hair, 8, hy + 1, 12, 3);
+    px(c, app.hair, 7, hy + 3, 2, 5);
+    px(c, app.hair, 19, hy + 3, 2, 5);
+  } else if (app.hairStyle === 'bob') {
+    px(c, app.hair, 7, hy + 1, 14, 4);
+    px(c, app.hair, 7, hy + 4, 2, 7);
+    px(c, app.hair, 19, hy + 4, 2, 7);
+  } else if (app.hairStyle === 'cap') {
+    px(c, '#0e3059', 8, hy, 12, 4);
+    px(c, CYAN, 8, hy + 3, 14, 2);
+  } else if (app.hairStyle === 'messy') {
+    px(c, app.hair, 7, hy, 14, 4);
+    px(c, app.hair, 8, hy - 1, 3, 2);
+    px(c, app.hair, 15, hy - 1, 4, 2);
+  } else {
+    px(c, app.hair, 8, hy + 1, 12, 3);
+    px(c, app.hair, 8, hy + 3, 1, 3);
+    px(c, app.hair, 19, hy + 3, 1, 3);
+  }
+
+  // Head / Face signature accessories
+  if (agentId === 'coordinator') {
+    px(c, WHITE, 6, hy + 6, 2, 4);
+    px(c, CYAN, 7, hy + 9, 5, 1);
+  } else if (agentId === 'ingest') {
+    px(c, CYAN, 15, hy + 6, 5, 4);
+    px(c, WHITE, 16, hy + 7, 2, 2);
+  } else if (agentId === 'supervisor') {
+    px(c, CYAN, 9, hy + 7, 10, 3);
+    px(c, WHITE, 11, hy + 8, 6, 1);
+  } else if (agentId === 'bugger') {
+    px(c, '#071324', 9, hy + 6, 4, 4);
+    px(c, '#071324', 15, hy + 6, 4, 4);
+    px(c, CYAN, 10, hy + 7, 2, 1);
+    px(c, CYAN, 16, hy + 7, 2, 1);
+    px(c, WHITE, 13, hy + 7, 2, 1);
+  }
+
+  // Torso (y = hy + 13 .. hy + 25)
+  const ty = hy + 13;
+  px(c, app.coat, 7, ty, 14, 12);
+  px(c, app.coatShade, 8, ty + 1, 12, 10);
+  // Collar & center cyan stripe/tie
+  px(c, WHITE, 11, ty, 6, 2);
+  px(c, app.accent, 13, ty + 2, 2, 7);
+
+  // Body signature accessories
+  if (agentId === 'coordinator') {
+    px(c, CYAN, 17, ty + 3, 2, 2); // chest pin
+  } else if (agentId === 'security') {
+    px(c, CYAN, 6, ty, 3, 4); // geometric shoulder shield
+    px(c, CYAN, 19, ty, 3, 4);
+    px(c, WHITE, 12, ty + 3, 4, 4);
+  } else if (agentId === 'professor') {
+    px(c, '#132a4a', 13, ty + 2, 2, 7);
+    px(c, CYAN, 13, ty + 2, 2, 4);
+  }
+
+  // Arms by pose
+  if (pose === 'WALK_A') {
+    px(c, app.coat, 4, ty, 3, 8);
+    px(c, app.skin, 4, ty + 8, 3, 2);
+    px(c, app.coat, 21, ty + 2, 3, 8);
+    px(c, app.skin, 21, ty + 10, 3, 2);
+  } else if (pose === 'WALK_B') {
+    px(c, app.coat, 4, ty + 2, 3, 8);
+    px(c, app.skin, 4, ty + 10, 3, 2);
+    px(c, app.coat, 21, ty, 3, 8);
+    px(c, app.skin, 21, ty + 8, 3, 2);
+  } else if (pose === 'WORK_A' || pose === 'WORK_B') {
+    px(c, app.coat, 4, ty + 2 - workStep, 3, 6);
+    px(c, app.skin, 5, ty + 7 - workStep, 4, 2);
+    px(c, app.coat, 21, ty + 1 + workStep, 3, 6);
+    px(c, app.skin, 19, ty + 6 + workStep, 4, 2);
+  } else if (pose === 'ALERT') {
+    px(c, app.coat, 4, ty + 1, 3, 8);
+    px(c, app.skin, 4, ty + 9, 3, 2);
+    px(c, app.coat, 21, ty - 7, 3, 9);
+    px(c, app.skin, 21, ty - 9, 3, 2);
+  } else {
+    px(c, app.coat, 4, ty + 1, 3, 8);
+    px(c, app.skin, 4, ty + 9, 3, 2);
+    px(c, app.coat, 21, ty + 1, 3, 8);
+    px(c, app.skin, 21, ty + 9, 3, 2);
+  }
+
+  // Hand-held role accessories (always crisp & unmistakable)
+  if (agentId === 'ingest') {
+    // Holographic clipboard
+    px(c, '#0b223e', 20, ty + 5, 6, 7);
+    px(c, CYAN, 21, ty + 6, 4, 5);
+    px(c, WHITE, 22, ty + 7, 2, 1);
+  } else if (agentId === 'customer') {
+    // Neural tablet
+    px(c, '#0a1d36', 1, ty + 5, 6, 6);
+    px(c, CYAN, 2, ty + 6, 4, 4);
+    px(c, WHITE, 3, ty + 7, 2, 2);
+  } else if (agentId === 'professor') {
+    // Pointer stick
+    px(c, WHITE, 22, ty + 4, 2, 10);
+    px(c, CYAN, 22, ty + 2, 2, 2);
+  } else if (agentId === 'personas') {
+    // Floating holographic cube
+    px(c, CYAN, 21, ty + 2, 5, 5);
+    px(c, WHITE, 22, ty + 3, 3, 2);
+  } else if (agentId === 'bugger') {
+    // Technical wrench/tool
+    px(c, '#cbd5e1', 2, ty + 5, 2, 7);
+    px(c, CYAN, 1, ty + 4, 4, 2);
+  }
+
+  // Legs & crisp shoes (y = ty + 12 .. ty + 22)
+  const ly = ty + 12;
+  if (pose === 'WALK_A') {
+    px(c, app.pants, 8, ly, 5, 7);
+    px(c, '#e6f4ff', 7, ly + 7, 6, 3);
+    px(c, app.pants, 15, ly + 1, 5, 5);
+    px(c, '#e6f4ff', 15, ly + 6, 6, 3);
+  } else if (pose === 'WALK_B') {
+    px(c, app.pants, 8, ly + 1, 5, 5);
+    px(c, '#e6f4ff', 7, ly + 6, 6, 3);
+    px(c, app.pants, 15, ly, 5, 7);
+    px(c, '#e6f4ff', 15, ly + 7, 6, 3);
+  } else {
+    px(c, app.pants, 8, ly, 5, 7);
+    px(c, '#e6f4ff', 8, ly + 7, 5, 3);
+    px(c, app.pants, 15, ly, 5, 7);
+    px(c, '#e6f4ff', 15, ly + 7, 5, 3);
+  }
+
+  applyDarkOutline(frame);
+  return frame;
+}
+
+function buildAgentSpriteAtlas(): SpriteAtlas {
+  const atlas: SpriteAtlas = {};
+  for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
+    const sheet = document.createElement('canvas');
+    sheet.width = SPRITE_W * SPRITE_POSES.length;
+    sheet.height = SPRITE_H;
+    const ctx = sheet.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    SPRITE_POSES.forEach((pose, idx) => {
+      const frame = drawCrispAgentPose(agentId, pose);
+      ctx.drawImage(frame, idx * SPRITE_W, 0);
+    });
+    atlas[agentId] = sheet;
+  }
+  return atlas;
 }
 
 function drawTileSprite(
@@ -349,7 +602,6 @@ function drawAtriumBrainEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: nu
   sr(ctx, CYAN, cx - 48, cy - 28, 96, 56, 1.5, 0.8);
   sr(ctx, CYAN, cx - 42, cy - 23, 84, 46, 1, 0.35);
 
-  // Circuit traces
   for (const [lx, ly, lw, lh] of [
     [cx - 38, cy - 1, 16, 2],
     [cx + 22, cy - 1, 16, 2],
@@ -363,13 +615,11 @@ function drawAtriumBrainEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: nu
     r(ctx, CYAN, lx, ly, lw, lh, 0.72);
   }
 
-  // Left & Right brain hemispheres
   r(ctx, '#0d3154', cx - 20, cy - 13, 18, 26);
   sr(ctx, CYAN, cx - 20, cy - 13, 18, 26, 1.5, 0.95);
   r(ctx, '#0d3154', cx + 2, cy - 13, 18, 26);
   sr(ctx, CYAN, cx + 2, cy - 13, 18, 26, 1.5, 0.95);
 
-  // Synaptic nodes
   r(ctx, WHITE, cx - 15, cy - 7, 7, 2, 0.9);
   r(ctx, WHITE, cx - 10, cy - 1, 6, 2, 0.9);
   r(ctx, WHITE, cx - 15, cy + 5, 8, 2, 0.9);
@@ -390,7 +640,7 @@ function drawBookcaseFallback(ctx: CanvasRenderingContext2D, x: number, y: numbe
 }
 
 function drawHourglassIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, time: number): void {
-  const phase = Math.floor(time / 340) % 2;
+  const phase = Math.floor(time * 2.8) % 2;
   const x = Math.round(cx - 5);
   const y = Math.round(cy - 6);
   r(ctx, '#071324', x - 1, y - 1, 12, 14, 0.88);
@@ -409,7 +659,6 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   const ctx = off.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
-  // Exterior campus ground (rich dark emerald contrast)
   r(ctx, '#122b25', 0, 0, WORLD_W, WORLD_H);
   for (let y = 0; y < WORLD_H; y += 24) {
     for (let x = 0; x < WORLD_W; x += 24) {
@@ -418,20 +667,17 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
     }
   }
 
-  // Bottom street road & sidewalk
   r(ctx, '#303b4a', 0, 788, WORLD_W, 18);
   r(ctx, '#141b26', 0, 806, WORLD_W, 114);
   for (let x = 20; x < WORLD_W; x += 68) {
     r(ctx, '#e2c15a', x, 856, 36, 4);
   }
 
-  // Sidewalk path from left entrance
   r(ctx, '#36495c', 96, 384, 124, 54);
   r(ctx, '#465e75', 96, 384, 34, 404);
   r(ctx, '#1f2d3d', 84, 382, 12, 58);
   txt(ctx, 'CX', 90, 411, CYAN, 8, 'center');
 
-  // Campus trees
   for (const [tx, ty, sc] of [
     [62, 140, 1.1], [150, 92, 0.9], [74, 290, 1.0], [160, 560, 1.15], [64, 675, 0.95],
     [1345, 130, 1.1], [1420, 250, 0.95], [1330, 420, 1.05], [1410, 590, 1.1], [1350, 710, 0.9],
@@ -440,7 +686,6 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
     drawTree(ctx, tx, ty, sc);
   }
 
-  // Institutional Facade Sign at top of building (clearly readable with room labels clear below)
   r(ctx, '#061121', 494, 52, 492, 42);
   r(ctx, NAVY, 496, 54, 488, 38);
   sr(ctx, CYAN, 496, 54, 488, 38, 2, 0.95);
@@ -448,15 +693,12 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   r(ctx, CYAN, 954, 92, 6, 32, 0.65);
   txt(ctx, 'INSTITUTO CÓRTEX DE APRENDIZAGEM', 740, 73, WHITE, 16, 'center');
 
-  // Building outer shadow & frame
   r(ctx, '#040b16', 210, 122, 1060, 630, 0.88);
   sr(ctx, '#2b5970', 214, 124, 1052, 622, 4);
 
-  // Central Atrium floor (y: 368..454)
   drawFloorPattern(ctx, 220, 368, 1040, 86, 'checkered');
   r(ctx, '#2b5970', 218, 368, 6, 86);
   drawAtriumBrainEmblem(ctx, 740, 404);
-  // Atrium benches & plants positioned away from Brain Emblem
   r(ctx, '#8f6342', 432, 376, 46, 14);
   r(ctx, '#8f6342', 994, 376, 46, 14);
   if (!drawTileSprite(ctx, tiles, 'plant_small', 238, 376, 2)) {
@@ -466,13 +708,11 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
     r(ctx, '#2aa876', 1218, 378, 16, 16);
   }
 
-  // Draw the 6 main rooms
   for (const room of ROOM_GEOMS) {
     drawFloorPattern(ctx, room.x, room.y, room.w, room.h, room.floorType);
     drawWall25D(ctx, tiles, room.x, room.y, room.w, room.id !== 'personas' && room.id !== 'bugger');
     sr(ctx, '#2b5970', room.x, room.y, room.w, room.h, 2);
 
-    // Translucent glass partitions flanking the doorway toward the Central Atrium
     if (room.y < ATRIUM_Y) {
       drawGlassPartition(ctx, room.x + 8, room.y + room.h - 6, room.doorX - room.x - 36, 6);
       drawGlassPartition(ctx, room.doorX + 28, room.y + room.h - 6, room.x + room.w - (room.doorX + 36), 6);
@@ -481,13 +721,11 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
       drawGlassPartition(ctx, room.doorX + 28, room.y, room.x + room.w - (room.doorX + 36), 6);
     }
 
-    // Illuminated cyan doorway threshold
     r(ctx, '#1c3a57', room.doorX - 24, room.doorY - 3, 48, 8);
     r(ctx, CYAN, room.doorX - 24, room.doorY - 2, 4, 4, 0.85);
     r(ctx, CYAN, room.doorX + 20, room.doorY - 2, 4, 4, 0.85);
   }
 
-  // Copa & Lounge (Social Wing at x=522..822, y=454..740)
   drawFloorPattern(ctx, 522, 454, 300, 128, 'checkered');
   drawFloorPattern(ctx, 522, 582, 300, 158, 'parquet');
   drawWall25D(ctx, tiles, 522, 454, 300, true);
@@ -498,9 +736,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   r(ctx, CYAN, 648, 452, 4, 4, 0.85);
   r(ctx, CYAN, 692, 452, 4, 4, 0.85);
 
-  // =========================================================================
-  // 01 RECEPTION & TRIAGE (Coordinator + Receptor Data Scanner)
-  // =========================================================================
+  // 01 Reception
   r(ctx, '#163859', 268, 198, 260, 134, 0.55);
   sr(ctx, CYAN, 268, 198, 260, 134, 1, 0.35);
   drawTileSprite(ctx, tiles, 'clock', 374, 134, 2);
@@ -512,7 +748,6 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   drawTileSprite(ctx, tiles, 'trash_bin', 274, 296, 1.75);
   drawTileSprite(ctx, tiles, 'sofa', 234, 174, 1.5);
   drawTileSprite(ctx, tiles, 'plant_big', 506, 156, 1.6);
-  // Receptor Data optical scanner station
   r(ctx, '#0a192f', 454, 218, 66, 44);
   sr(ctx, CYAN, 454, 218, 66, 44, 1.5, 0.85);
   r(ctx, '#102640', 460, 224, 54, 24);
@@ -521,11 +756,8 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   r(ctx, '#071324', 340, 140, 100, 16);
   txt(ctx, 'CORTÉX TRIAGEM', 390, 148, CYAN, 8, 'center');
 
-  // =========================================================================
-  // 02 SECURITY & SUPERVISION
-  // =========================================================================
+  // 02 Security & Supervision
   r(ctx, '#132e4a', 606, 196, 272, 134, 0.65);
-  // Server racks with cyan LEDs
   r(ctx, '#0a192f', 580, 166, 28, 54);
   sr(ctx, CYAN, 580, 166, 28, 54, 1, 0.45);
   r(ctx, '#0a192f', 612, 166, 28, 54);
@@ -542,9 +774,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   r(ctx, '#0e223d', 710, 136, 64, 17);
   txt(ctx, 'AUDIT', 742, 145, WHITE, 9, 'center');
 
-  // =========================================================================
-  // 03 CUSTOMER INTELLIGENCE & RAG
-  // =========================================================================
+  // 03 Customer Intelligence & RAG
   r(ctx, '#1a3654', 964, 198, 258, 132, 0.6);
   if (!drawTileSprite(ctx, tiles, 'bookshelf', 936, 154, 1.85)) {
     drawBookcaseFallback(ctx, 942, 166, 62);
@@ -563,9 +793,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   }
   drawTileSprite(ctx, tiles, 'mug', 1152, 234, 1.5);
 
-  // =========================================================================
-  // 04 SOCRATIC CLASSROOM (Professor + f(x) = ax + b)
-  // =========================================================================
+  // 04 Socratic Classroom
   r(ctx, '#183e35', 274, 464, 186, 26);
   sr(ctx, '#8f6342', 274, 464, 186, 26, 2);
   txt(ctx, 'f(x) = ax + b', 367, 477, WHITE, 10, 'center');
@@ -583,9 +811,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
     drawTileSprite(ctx, tiles, 'chair_office_up', dx + 16, dy + 32, 1.35);
   }
 
-  // =========================================================================
-  // COPA & LOUNGE (Ping-Pong, Sofas & Coffee)
-  // =========================================================================
+  // Copa & Lounge
   r(ctx, '#c79260', 540, 492, 144, 24);
   r(ctx, '#071324', 554, 476, 28, 18);
   r(ctx, CYAN, 560, 480, 16, 6);
@@ -597,7 +823,6 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   drawTileSprite(ctx, tiles, 'trash_bin', 730, 496, 1.65);
   drawTileSprite(ctx, tiles, 'plant_small', 528, 536, 1.75);
 
-  // Lounge carpet + sofas + coffee table + ping-pong
   r(ctx, '#18394f', 544, 594, 256, 132, 0.7);
   if (!drawTileSprite(ctx, tiles, 'sofa', 538, 578, 1.75)) {
     r(ctx, '#224c6b', 544, 596, 72, 24);
@@ -606,18 +831,14 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
     r(ctx, '#224c6b', 728, 596, 72, 24);
   }
   drawTileSprite(ctx, tiles, 'coffee_table', 644, 598, 1.75);
-  // Ping-pong table static base
   r(ctx, '#0e4c6b', 606, 660, 132, 44);
   sr(ctx, WHITE, 606, 660, 132, 44, 2);
   r(ctx, WHITE, 671, 658, 2, 48);
   drawTileSprite(ctx, tiles, 'plant_small', 526, 698, 1.75);
   drawTileSprite(ctx, tiles, 'plant_small', 786, 698, 1.75);
 
-  // =========================================================================
-  // 05 PERSONAS LAB & 06 BUGGER WORKSHOP
-  // =========================================================================
+  // 05 Personas Lab & 06 Bugger Workshop
   r(ctx, CYAN, 1044, 490, 3, 246, 0.45);
-  // 05 Personas
   drawTileSprite(ctx, tiles, 'whiteboard', 892, 464, 1.75);
   drawTileSprite(ctx, tiles, 'box_stack', 996, 486, 1.65);
   r(ctx, '#9f7045', 854, 566, 168, 24);
@@ -629,7 +850,6 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   }
   drawTileSprite(ctx, tiles, 'chair_office_up', 924, 628, 1.5);
 
-  // 06 Bugger
   r(ctx, '#0e223d', 1068, 462, 86, 22);
   txt(ctx, 'UI MAP', 1111, 473, CYAN, 8, 'center');
   drawTileSprite(ctx, tiles, 'clock', 1168, 462, 1.6);
@@ -660,7 +880,7 @@ function steppedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath();
 }
 
-function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, rawText: string, alert: boolean): void {
+function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, viewW: number, rawText: string, alert: boolean): void {
   ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
   const maxWidth = 236;
   let text = rawText;
@@ -669,8 +889,8 @@ function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, rawText
   }
   const w = Math.min(maxWidth, Math.max(88, Math.ceil(ctx.measureText(text).width) + 20));
   const h = 23;
-  const bx = Math.max(12, Math.min(VIEW_W - w - 12, Math.round(x - w / 2)));
-  const by = Math.max(46, Math.round(y - h - 10));
+  const bx = Math.max(12, Math.min(viewW - w - 12, Math.round(x - w / 2)));
+  const by = Math.max(54, Math.round(y - h - 10));
 
   ctx.save();
   steppedRectPath(ctx, bx, by, w, h, 3);
@@ -686,25 +906,36 @@ function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, rawText
   ctx.restore();
 }
 
-function traceKey(event?: OfficePixelEvent): string {
-  return event ? `${event.runId}:${event.timestamp}:${event.type}:${event.room}:${event.status}` : '';
-}
+type LabelBox = {
+  agentId: OfficeAgentId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+};
 
-function interpolatePath(start: Point, midA: Point, midB: Point, end: Point, progress: number): Point {
-  if (progress < 0.25) {
-    const t = progress / 0.25;
-    return { x: start.x + (midA.x - start.x) * t, y: start.y + (midA.y - start.y) * t };
+function resolveLabelCollisions(boxes: LabelBox[], viewW: number, viewH: number): void {
+  boxes.sort((a, b) => a.y - b.y || a.x - b.x);
+  for (let i = 0; i < boxes.length; i++) {
+    const cur = boxes[i];
+    cur.x = Math.max(6, Math.min(viewW - cur.w - 6, cur.x));
+    cur.y = Math.max(48, Math.min(viewH - cur.h - 6, cur.y));
+    for (let j = 0; j < i; j++) {
+      const prev = boxes[j];
+      const overlapX = cur.x < prev.x + prev.w + 6 && cur.x + cur.w + 6 > prev.x;
+      const overlapY = cur.y < prev.y + prev.h + 4 && cur.y + cur.h + 4 > prev.y;
+      if (overlapX && overlapY) {
+        const pushRight = cur.x >= prev.x;
+        const shiftedX = pushRight ? prev.x + prev.w + 8 : prev.x - cur.w - 8;
+        if (shiftedX >= 6 && shiftedX + cur.w <= viewW - 6) {
+          cur.x = shiftedX;
+        } else {
+          cur.y = Math.min(viewH - cur.h - 6, prev.y + prev.h + 6);
+        }
+      }
+    }
   }
-  if (progress < 0.55) {
-    const t = (progress - 0.25) / 0.3;
-    return { x: midA.x + (740 - midA.x) * t, y: midA.y + (ATRIUM_Y - midA.y) * t };
-  }
-  if (progress < 0.8) {
-    const t = (progress - 0.55) / 0.25;
-    return { x: 740 + (midB.x - 740) * t, y: ATRIUM_Y + (midB.y - ATRIUM_Y) * t };
-  }
-  const t = (progress - 0.8) / 0.2;
-  return { x: midB.x + (end.x - midB.x) * t, y: midB.y + (end.y - midB.y) * t };
 }
 
 export default function OfficePixelCanvas({
@@ -724,23 +955,46 @@ export default function OfficePixelCanvas({
   onToggleHud,
   onAgentSelect,
 }: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const spriteAtlasRef = useRef<SpriteAtlas>({});
   const tileCacheRef = useRef<TileCache>({});
-  const spriteCacheRef = useRef<Partial<Record<OfficeAgentId, HTMLImageElement>>>({});
   const hitBoxesRef = useRef<HitBox[]>([]);
-  const lastWalkKeyRef = useRef('');
   const ingestPulseUntilRef = useRef(0);
-  const drawNowRef = useRef<((now?: number) => void) | null>(null);
   const latestEvent = events[events.length - 1];
 
-  const fitZoom = Math.max(ZOOM_MIN, Math.min(VIEW_W / WORLD_W, VIEW_H / WORLD_H));
+  const viewRef = useRef({ w: 1040, h: 640, dpr: 1 });
+  const userLockedCameraRef = useRef(false);
   const cameraRef = useRef({
-    x: WORLD_W / 2,
-    y: WORLD_H / 2 - 12,
-    zoom: fitZoom,
+    x: BUILDING_BOUNDS.x + BUILDING_BOUNDS.w / 2,
+    y: BUILDING_BOUNDS.y + BUILDING_BOUNDS.h / 2,
+    zoom: 0.72,
     follow: false,
   });
+
+  const stateRef = useRef({
+    rooms,
+    agentLabels,
+    events,
+    latestEvent,
+    selectedAgentId,
+    busyMode,
+    activeRoute,
+    followSelected: false,
+  });
+
+  const simRef = useRef<Record<OfficeAgentId, { x: number; y: number; facing: 1 | -1; mode: AgentVisualState }>>({
+    coordinator: { ...SOCIAL_SPOTS.coordinator, facing: 1, mode: 'IDLE' },
+    ingest: { ...SOCIAL_SPOTS.ingest, facing: -1, mode: 'IDLE' },
+    security: { ...SOCIAL_SPOTS.security, facing: 1, mode: 'IDLE' },
+    supervisor: { ...SOCIAL_SPOTS.supervisor, facing: 1, mode: 'IDLE' },
+    customer: { ...SOCIAL_SPOTS.customer, facing: 1, mode: 'IDLE' },
+    professor: { ...SOCIAL_SPOTS.professor, facing: 1, mode: 'IDLE' },
+    personas: { ...SOCIAL_SPOTS.personas, facing: 1, mode: 'IDLE' },
+    bugger: { ...SOCIAL_SPOTS.bugger, facing: -1, mode: 'IDLE' },
+  });
+
   const dragRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
     active: false,
     moved: false,
@@ -749,44 +1003,76 @@ export default function OfficePixelCanvas({
   });
   const agentScreenPosRef = useRef<Partial<Record<OfficeAgentId, { sx: number; sy: number; worldX: number; worldY: number; state: AgentVisualState; detail: string }>>>({});
 
-  const [walk, setWalk] = useState<Walk | null>(null);
   const [followSelected, setFollowSelected] = useState(false);
-  const [zoomLabel, setZoomLabel] = useState(`${Math.round(fitZoom * 100)}%`);
+  const [zoomLabel, setZoomLabel] = useState('72%');
   const [hoveredAgent, setHoveredAgent] = useState<HoverCard | null>(null);
+
+  stateRef.current = {
+    rooms,
+    agentLabels,
+    events,
+    latestEvent,
+    selectedAgentId,
+    busyMode,
+    activeRoute,
+    followSelected,
+  };
+
+  useEffect(() => {
+    if (latestEvent?.type === 'ingest.completed' && !isAlertStatus(latestEvent.status)) {
+      ingestPulseUntilRef.current = performance.now() + 2000;
+    }
+  }, [latestEvent?.runId, latestEvent?.timestamp, latestEvent?.type, latestEvent?.status]);
+
+  const computeFitZoom = useCallback((w: number, h: number) => {
+    const topReserve = 58;
+    const padX = 24;
+    const padBottom = 14;
+    const availW = Math.max(200, w - padX);
+    const availH = Math.max(160, h - topReserve - padBottom);
+    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.min(availW / BUILDING_BOUNDS.w, availH / BUILDING_BOUNDS.h)));
+  }, []);
+
+  const fitToViewport = useCallback((w = viewRef.current.w, h = viewRef.current.h) => {
+    const fitZoom = computeFitZoom(w, h);
+    const cam = cameraRef.current;
+    cam.zoom = fitZoom;
+    cam.x = BUILDING_BOUNDS.x + BUILDING_BOUNDS.w / 2;
+    cam.y = BUILDING_BOUNDS.y + BUILDING_BOUNDS.h / 2 - 22 / fitZoom;
+    setZoomLabel(`${Math.round(fitZoom * 100)}%`);
+  }, [computeFitZoom]);
 
   const clampCamera = useCallback(() => {
     const cam = cameraRef.current;
     cam.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cam.zoom));
-    cam.x = Math.max(120, Math.min(WORLD_W - 120, cam.x));
-    cam.y = Math.max(90, Math.min(WORLD_H - 90, cam.y));
+    cam.x = Math.max(100, Math.min(WORLD_W - 100, cam.x));
+    cam.y = Math.max(70, Math.min(WORLD_H - 70, cam.y));
     setZoomLabel(`${Math.round(cam.zoom * 100)}%`);
-    drawNowRef.current?.(performance.now());
   }, []);
 
   const resetCamera = useCallback(() => {
-    cameraRef.current.x = WORLD_W / 2;
-    cameraRef.current.y = WORLD_H / 2 - 12;
-    cameraRef.current.zoom = fitZoom;
-    cameraRef.current.follow = false;
+    userLockedCameraRef.current = false;
     setFollowSelected(false);
-    clampCamera();
-  }, [clampCamera, fitZoom]);
+    fitToViewport();
+  }, [fitToViewport]);
 
   const stepZoom = useCallback((factor: number) => {
+    userLockedCameraRef.current = true;
     setFollowSelected(false);
     cameraRef.current.zoom *= factor;
     clampCamera();
   }, [clampCamera]);
 
+  // One-time setup: offscreen sprites, tileset, ResizeObserver & decoupled 60 FPS animation loop
   useEffect(() => {
+    spriteAtlasRef.current = buildAgentSpriteAtlas();
     baseCanvasRef.current = buildStaticWorldCanvas(tileCacheRef.current);
 
     let pendingTiles = TILE_FILES.length;
-    const rebuildIfNeeded = () => {
+    const onTileLoaded = () => {
       pendingTiles -= 1;
       if (pendingTiles === 0) {
         baseCanvasRef.current = buildStaticWorldCanvas(tileCacheRef.current);
-        drawNowRef.current?.(performance.now());
       }
     };
 
@@ -795,72 +1081,72 @@ export default function OfficePixelCanvas({
       img.src = `/office/tiles/${key}.png`;
       img.onload = () => {
         tileCacheRef.current[key] = img;
-        rebuildIfNeeded();
+        onTileLoaded();
       };
-      img.onerror = rebuildIfNeeded;
+      img.onerror = onTileLoaded;
     }
 
-    for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
-      const img = new Image();
-      img.src = `/office/agents/${agentId}-sprite.png`;
-      img.onload = () => {
-        spriteCacheRef.current[agentId] = img;
-        drawNowRef.current?.(performance.now());
-      };
-    }
-  }, []);
-
-  useEffect(() => {
-    if (latestEvent?.type === 'ingest.completed' && !isAlertStatus(latestEvent.status)) {
-      ingestPulseUntilRef.current = performance.now() + 2000;
-    }
-  }, [latestEvent?.runId, latestEvent?.timestamp, latestEvent?.type, latestEvent?.status]);
-
-  useEffect(() => {
-    if (!latestEvent || !['room.transition', 'chat.started', 'seed.started', 'ingest.started'].includes(latestEvent.type)) {
-      setWalk(null);
-      return;
-    }
-    const key = traceKey(latestEvent);
-    if (lastWalkKeyRef.current === key) return;
-    lastWalkKeyRef.current = key;
-    const agentId = activeAgentFor(latestEvent);
-    if (!agentId) return;
-    setWalk({ key, agentId, startedAt: performance.now() });
-    const timeout = window.setTimeout(() => {
-      setWalk(current => (current?.key === key ? null : current));
-    }, 780);
-    return () => window.clearTimeout(timeout);
-  }, [latestEvent?.runId, latestEvent?.timestamp, latestEvent?.type, latestEvent?.room]);
-
-  useEffect(() => {
     const canvas = canvasRef.current;
+    const container = containerRef.current;
     const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
+    if (!canvas || !container || !ctx) return;
+
+    const syncCanvasSize = () => {
+      const rect = container.getBoundingClientRect();
+      const w = Math.max(320, Math.round(rect.width));
+      const h = Math.max(260, Math.round(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH || viewRef.current.w !== w || viewRef.current.h !== h) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        ctx.imageSmoothingEnabled = false;
+        viewRef.current = { w, h, dpr };
+        if (!userLockedCameraRef.current) {
+          fitToViewport(w, h);
+        }
+      }
+    };
+
+    syncCanvasSize();
+    const ro = new ResizeObserver(() => syncCanvasSize());
+    ro.observe(container);
+
     let frameId = 0;
-    let lastDrawTime = 0;
+    let lastTime = performance.now();
+    let simTime = 0;
     const reducedMotion = typeof window !== 'undefined'
       && typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const draw = (time: number) => {
-      lastDrawTime = time;
+    const drawFrame = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      if (!reducedMotion) {
+        simTime += dt;
+      }
+
+      const st = stateRef.current;
+      const { w: viewW, h: viewH, dpr } = viewRef.current;
       const cam = cameraRef.current;
-      if (followSelected) {
-        const target = agentScreenPosRef.current[selectedAgentId];
+
+      if (st.followSelected) {
+        const target = agentScreenPosRef.current[st.selectedAgentId];
         if (target) {
-          cam.x += (target.worldX - cam.x) * 0.12;
-          cam.y += (target.worldY - cam.y) * 0.12;
+          const lerpRate = 1 - Math.exp(-8 * dt);
+          cam.x += (target.worldX - cam.x) * lerpRate;
+          cam.y += (target.worldY - cam.y) * lerpRate;
         }
       }
 
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.imageSmoothingEnabled = false;
-      r(ctx, '#091523', 0, 0, VIEW_W, VIEW_H);
+      r(ctx, '#091523', 0, 0, viewW, viewH);
 
-      const offsetX = Math.round(VIEW_W / 2 - cam.x * cam.zoom);
-      const offsetY = Math.round(VIEW_H / 2 - cam.y * cam.zoom);
-      ctx.setTransform(cam.zoom, 0, 0, cam.zoom, offsetX, offsetY);
+      const offsetX = Math.round(viewW / 2 - cam.x * cam.zoom);
+      const offsetY = Math.round(viewH / 2 - cam.y * cam.zoom);
+      ctx.setTransform(cam.zoom * dpr, 0, 0, cam.zoom * dpr, offsetX * dpr, offsetY * dpr);
       ctx.imageSmoothingEnabled = false;
 
       if (baseCanvasRef.current) {
@@ -868,16 +1154,16 @@ export default function OfficePixelCanvas({
       }
 
       // Live Server LEDs in 02 Security
-      const ledTick = Math.floor(time / 420) % 2;
+      const ledTick = Math.floor(simTime * 2.4) % 2;
       for (let i = 0; i < 4; i++) {
         r(ctx, (i + ledTick) % 2 === 0 ? CYAN : '#38d99f', 586, 174 + i * 10, 14, 3);
         r(ctx, (i + ledTick) % 2 === 1 ? CYAN : '#38d99f', 618, 174 + i * 10, 14, 3);
       }
 
       // Active route highlight passing through Central Atrium
-      if (activeRoute && time - activeRoute.startedAt < 4000) {
-        const fromRoom = ROOM_GEOMS.find(rm => rm.id === activeRoute.fromRoomId);
-        const toRoom = ROOM_GEOMS.find(rm => rm.id === activeRoute.toRoomId);
+      if (st.activeRoute && now - st.activeRoute.startedAt < 4000) {
+        const fromRoom = ROOM_GEOMS.find(rm => rm.id === st.activeRoute!.fromRoomId);
+        const toRoom = ROOM_GEOMS.find(rm => rm.id === st.activeRoute!.toRoomId);
         if (fromRoom && toRoom) {
           const waypoints: Point[] = [
             { x: fromRoom.doorX, y: fromRoom.doorY },
@@ -886,7 +1172,7 @@ export default function OfficePixelCanvas({
             { x: toRoom.doorX, y: ATRIUM_Y },
             { x: toRoom.doorX, y: toRoom.doorY },
           ];
-          const phaseOffset = (time / 40) % 12;
+          const phaseOffset = (simTime * 25) % 12;
           for (let s = 0; s < waypoints.length - 1; s++) {
             const p0 = waypoints[s];
             const p1 = waypoints[s + 1];
@@ -894,17 +1180,17 @@ export default function OfficePixelCanvas({
             if (dist < 1) continue;
             for (let d = phaseOffset; d <= dist; d += 12) {
               const t = d / dist;
-              const px = p0.x + (p1.x - p0.x) * t;
-              const py = p0.y + (p1.y - p0.y) * t;
-              r(ctx, CYAN, px - 2.5, py - 2.5, 5, 5, 0.9);
+              const pxPos = p0.x + (p1.x - p0.x) * t;
+              const pyPos = p0.y + (p1.y - p0.y) * t;
+              r(ctx, CYAN, pxPos - 2.5, pyPos - 2.5, 5, 5, 0.9);
             }
           }
-          sr(ctx, CYAN, toRoom.x - 3, toRoom.y - 3, toRoom.w + 6, toRoom.h + 6, 3, 0.5 + 0.4 * Math.sin(time / 120));
+          sr(ctx, CYAN, toRoom.x - 3, toRoom.y - 3, toRoom.w + 6, toRoom.h + 6, 3, 0.5 + 0.4 * Math.sin(simTime * 8));
         }
       }
 
       // Dynamic street shuttle on bottom road
-      const carX = ((time * 0.09) % (WORLD_W + 180)) - 90;
+      const carX = ((simTime * 90) % (WORLD_W + 180)) - 90;
       r(ctx, '#071324', carX - 2, 828, 48, 20);
       r(ctx, CYAN, carX, 830, 44, 14, 0.85);
       r(ctx, WHITE, carX + 8, 832, 22, 6, 0.8);
@@ -912,14 +1198,14 @@ export default function OfficePixelCanvas({
 
       // Animated espresso steam in Copa
       for (let s = 0; s < 3; s++) {
-        const phase = (time / 340 + s * 0.9) % 3;
+        const phase = (simTime * 2.9 + s * 0.9) % 3;
         const sy = 472 - phase * 7;
-        const sx = 602 + s * 10 + Math.round(Math.sin(time / 240 + s) * 2);
+        const sx = 602 + s * 10 + Math.round(Math.sin(simTime * 4.2 + s) * 2);
         r(ctx, WHITE, sx, sy, 3, 3, Math.max(0.15, 0.85 - phase * 0.25));
       }
 
-      // Animated ping-pong paddles & ball in Lounge
-      const pt = time / 170;
+      // Animated ping-pong paddles & parabolic ball in Lounge
+      const pt = simTime * 5.8;
       const pLeftY = 678 + Math.round(Math.sin(pt) * 10);
       const pRightY = 678 - Math.round(Math.sin(pt) * 10);
       r(ctx, CYAN, 598, pLeftY, 5, 14);
@@ -929,16 +1215,17 @@ export default function OfficePixelCanvas({
       r(ctx, CYAN, bx - Math.cos(pt) * 5, by + 1, 3, 3, 0.45);
       r(ctx, WHITE, bx, by, 4, 4);
 
-      const currentAgent = activeAgentFor(latestEvent);
-      const isStreamRunning = busyMode !== 'idle' || Boolean(
-        latestEvent && ['chat.started', 'seed.started', 'ingest.started', 'room.transition'].includes(latestEvent.type),
+      const ev = st.latestEvent;
+      const currentAgent = activeAgentFor(ev);
+      const isStreamRunning = st.busyMode !== 'idle' || Boolean(
+        ev && ['chat.started', 'seed.started', 'ingest.started', 'room.transition'].includes(ev.type),
       );
-      const isAlert = Boolean(latestEvent && isAlertStatus(latestEvent.status));
+      const isAlert = Boolean(ev && isAlertStatus(ev.status));
       const pipelineIndex = currentAgent ? CHAT_PIPELINE.indexOf(currentAgent) : -1;
       const isIngestScanning = (isStreamRunning && currentAgent === 'ingest' && !isAlert)
-        || time < ingestPulseUntilRef.current;
+        || now < ingestPulseUntilRef.current;
       if (isIngestScanning) {
-        const beamY = 225 + Math.round(((Math.sin(time / 120) + 1) / 2) * 20);
+        const beamY = 225 + Math.round(((Math.sin(simTime * 8.2) + 1) / 2) * 20);
         r(ctx, CYAN, 461, beamY, 52, 3, 0.94);
         r(ctx, WHITE, 465, beamY + 1, 44, 1, 0.88);
       }
@@ -948,6 +1235,7 @@ export default function OfficePixelCanvas({
         roomId: string;
         x: number;
         feetY: number;
+        facing: 1 | -1;
         mode: AgentVisualState;
         isPingPong: boolean;
         detail: string;
@@ -956,47 +1244,60 @@ export default function OfficePixelCanvas({
 
       for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
         const roomId = HOME_ROOM[agentId];
-        const roomGeom = ROOM_GEOMS.find(rm => rm.id === roomId) || ROOM_GEOMS[0];
         const isCurrent = (isStreamRunning || isAlert) && currentAgent === agentId;
         const isWaitingInChat =
-          (busyMode === 'chat' || (isStreamRunning && latestEvent?.type !== 'seed.started' && latestEvent?.type !== 'ingest.started' && currentAgent !== 'personas' && currentAgent !== 'ingest'))
+          (st.busyMode === 'chat' || (isStreamRunning && ev?.type !== 'seed.started' && ev?.type !== 'ingest.started' && currentAgent !== 'personas' && currentAgent !== 'ingest'))
           && CHAT_PIPELINE.includes(agentId)
           && !isCurrent
           && (pipelineIndex < 0 ? agentId === 'professor' : CHAT_PIPELINE.indexOf(agentId) > pipelineIndex);
 
-        let mode: AgentVisualState = 'IDLE';
-        let pos = SOCIAL_SPOTS[agentId];
+        let targetMode: AgentVisualState = 'IDLE';
+        let targetPos = SOCIAL_SPOTS[agentId];
         let isPingPong = PINGPONG_AGENTS.includes(agentId);
 
         if (isCurrent) {
-          mode = isAlert ? 'ALERT' : 'WORKING';
-          pos = WORK_SPOTS[agentId];
+          targetMode = isAlert ? 'ALERT' : 'WORKING';
+          targetPos = WORK_SPOTS[agentId];
           isPingPong = false;
         } else if (isWaitingInChat) {
-          mode = 'WAITING';
-          pos = WORK_SPOTS[agentId];
+          targetMode = 'WAITING';
+          targetPos = WORK_SPOTS[agentId];
           isPingPong = false;
         }
 
-        if (walk?.agentId === agentId && walkProgressFactor(walk, time) < 1) {
-          const start = SOCIAL_SPOTS[agentId];
-          const midA = { x: 672, y: ATRIUM_Y };
-          const midB = { x: roomGeom.doorX, y: roomGeom.doorY };
-          pos = interpolatePath(start, midA, midB, WORK_SPOTS[agentId], walkProgressFactor(walk, time));
-          mode = 'WALKING';
-          isPingPong = false;
-        }
+        const sim = simRef.current[agentId];
+        const dx = targetPos.x - sim.x;
+        const dy = targetPos.y - sim.y;
+        const dist = Math.hypot(dx, dy);
 
-        const detail = isCurrent && latestEvent?.details
-          ? latestEvent.details
-          : mode === 'IDLE'
+        let renderMode: AgentVisualState = targetMode;
+        if (dist > 3) {
+          const speed = 260;
+          const step = Math.min(dist, speed * dt);
+          sim.x += (dx / dist) * step;
+          sim.y += (dy / dist) * step;
+          if (Math.abs(dx) > 1.5) sim.facing = dx >= 0 ? 1 : -1;
+          renderMode = 'WALKING';
+          isPingPong = false;
+        } else {
+          sim.x = targetPos.x;
+          sim.y = targetPos.y;
+          sim.facing = agentId === 'bugger' || agentId === 'ingest' ? -1 : 1;
+        }
+        sim.mode = renderMode;
+
+        const detail = isCurrent && ev?.details
+          ? ev.details
+          : renderMode === 'IDLE'
             ? (isPingPong ? 'Partida de ping-pong no Lounge' : agentId === 'supervisor' || agentId === 'ingest' ? 'Pausa na Copa' : 'Posto ativo')
-            : mode === 'WAITING'
+            : renderMode === 'WAITING'
               ? 'Aguardando etapa anterior'
-              : 'Em atendimento';
+              : renderMode === 'WALKING'
+                ? 'Em deslocamento pelo Átrio'
+                : 'Em atendimento';
 
-        if (mode === 'WORKING') {
-          const pulse = 0.55 + 0.45 * Math.sin(time / 130);
+        if (renderMode === 'WORKING') {
+          const pulse = 0.55 + 0.45 * Math.sin(simTime * 7.5);
           const ws = WORK_SPOTS[agentId];
           r(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 0.16 * pulse);
           sr(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 2, 0.75 * pulse);
@@ -1005,12 +1306,13 @@ export default function OfficePixelCanvas({
         renderQueue.push({
           agentId,
           roomId,
-          x: pos.x,
-          feetY: pos.y,
-          mode,
+          x: sim.x,
+          feetY: sim.y,
+          facing: sim.facing,
+          mode: renderMode,
           isPingPong,
           detail,
-          bubbleText: shortStatusLabel(agentId, mode, isCurrent ? latestEvent : undefined),
+          bubbleText: shortStatusLabel(agentId, renderMode, isCurrent ? ev : undefined),
         });
       }
 
@@ -1018,46 +1320,66 @@ export default function OfficePixelCanvas({
 
       const worldBoxes: HitBox[] = [];
       for (const item of renderQueue) {
-        const stepFrame = Math.floor(time / (item.mode === 'WALKING' ? 130 : item.isPingPong ? 190 : 380)) % 2;
-        const bob = item.mode === 'IDLE' ? Math.round(Math.sin(time / 420)) : 0;
-        const drawW = 40;
-        const drawH = 50;
-        const dx = Math.round(item.x - drawW / 2);
-        const dy = Math.round(item.feetY - drawH + 4 + bob);
+        const dx = Math.round(item.x - DRAW_W / 2);
+        const dy = Math.round(item.feetY - DRAW_H + 5);
 
         // Oval blob shadow
         ctx.save();
-        ctx.globalAlpha = 0.58;
+        ctx.globalAlpha = 0.6;
         ctx.fillStyle = '#040b16';
         ctx.beginPath();
-        ctx.ellipse(Math.round(item.x), Math.round(item.feetY), 14, 6, 0, 0, Math.PI * 2);
+        ctx.ellipse(Math.round(item.x), Math.round(item.feetY), 15, 6, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        if (selectedAgentId === item.agentId) {
-          sr(ctx, WHITE, dx - 3, dy - 3, drawW + 6, drawH + 6, 2, 0.92);
+        if (st.selectedAgentId === item.agentId) {
+          sr(ctx, WHITE, dx - 3, dy - 3, DRAW_W + 6, DRAW_H + 6, 2, 0.92);
         }
-        if (item.mode === 'ALERT' && Math.sin(time / 100) > 0) {
-          sr(ctx, '#fb7185', dx - 4, dy - 4, drawW + 8, drawH + 8, 2, 1);
+        if (item.mode === 'ALERT' && Math.sin(simTime * 10) > 0) {
+          sr(ctx, '#fb7185', dx - 4, dy - 4, DRAW_W + 8, DRAW_H + 8, 2, 1);
         }
 
-        const sprite = spriteCacheRef.current[item.agentId];
-        if (sprite) {
-          const frameIdx =
-            item.mode === 'ALERT'
-              ? 4
-              : item.mode === 'WORKING'
-                ? 3
-                : item.mode === 'WALKING' || item.isPingPong
-                  ? (stepFrame ? 1 : 2)
-                  : 0;
-          ctx.drawImage(sprite, frameIdx * 32, 0, 32, 40, dx, dy, drawW, drawH);
+        const atlas = spriteAtlasRef.current[item.agentId];
+        let poseIndex = 0;
+        if (item.mode === 'ALERT') {
+          poseIndex = 6;
+        } else if (item.mode === 'WORKING') {
+          poseIndex = 4 + (Math.floor(simTime * 6.5) % 2);
+        } else if (item.mode === 'WALKING') {
+          poseIndex = 2 + (Math.floor(simTime * 8) % 2);
+        } else if (item.isPingPong) {
+          poseIndex = 2 + (Math.floor(simTime * 5) % 2);
         } else {
-          r(ctx, AGENT_BADGE_COLORS[item.agentId], dx + 8, dy + 8, 24, 34);
+          poseIndex = Math.floor(simTime * 2.1) % 2;
+        }
+
+        if (atlas) {
+          ctx.save();
+          if (item.facing < 0 && item.mode === 'WALKING') {
+            ctx.translate(Math.round(item.x), 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(atlas, poseIndex * SPRITE_W, 0, SPRITE_W, SPRITE_H, -Math.round(DRAW_W / 2), dy, DRAW_W, DRAW_H);
+          } else {
+            ctx.drawImage(atlas, poseIndex * SPRITE_W, 0, SPRITE_W, SPRITE_H, dx, dy, DRAW_W, DRAW_H);
+          }
+          ctx.restore();
+        } else {
+          r(ctx, AGENT_BADGE_COLORS[item.agentId], dx + 8, dy + 8, 24, 42);
+        }
+
+        // Animated ping-pong paddle or coffee cup for IDLE agents in social wing
+        if (item.mode === 'IDLE' && item.isPingPong) {
+          const paddleOffset = Math.round(Math.sin(simTime * 6) * 3);
+          const pxPos = item.agentId === 'personas' ? item.x + 17 : item.x - 20;
+          r(ctx, CYAN, pxPos, item.feetY - 26 + paddleOffset, 4, 7);
+          r(ctx, WHITE, pxPos + 1, item.feetY - 19 + paddleOffset, 2, 3);
+        } else if (item.mode === 'IDLE' && (item.agentId === 'supervisor' || item.agentId === 'ingest')) {
+          const sip = Math.floor(simTime * 1.6) % 2;
+          r(ctx, WHITE, item.x + 13, item.feetY - 24 - sip * 3, 5, 5);
         }
 
         if (item.mode === 'WAITING') {
-          drawHourglassIcon(ctx, item.x, dy - 8, time);
+          drawHourglassIcon(ctx, item.x, dy - 8, simTime);
         } else if (item.mode === 'ALERT') {
           r(ctx, WHITE, item.x + 15, dy - 10, 14, 15);
           txt(ctx, '!', item.x + 22, dy - 2, NAVY, 12, 'center');
@@ -1077,47 +1399,75 @@ export default function OfficePixelCanvas({
         worldBoxes.push({
           x: dx * cam.zoom + offsetX,
           y: dy * cam.zoom + offsetY,
-          w: drawW * cam.zoom,
-          h: (drawH + 18) * cam.zoom,
+          w: DRAW_W * cam.zoom,
+          h: (DRAW_H + 18) * cam.zoom,
           agentId: item.agentId,
           roomId: item.roomId,
         });
       }
 
-      // Pass 2: crisp screen-space titles, nameplates, and Habbo bubbles
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      // Pass 2: crisp screen-space titles, collision-free nameplates, and Habbo bubbles
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+
+      const fitRoomBadge = (rawLabel: string, cx: number, sy: number, maxPxW: number, accent: string) => {
+        const fontSize = cam.zoom < 0.58 ? 7.5 : 8.5;
+        ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+        let label = rawLabel;
+        const capW = Math.max(54, maxPxW - 4);
+        while (label.length > 6 && ctx.measureText(label).width + 14 > capW) {
+          label = `${label.slice(0, -2)}…`;
+        }
+        const tw = Math.min(capW, Math.ceil(ctx.measureText(label).width) + 14);
+        r(ctx, '#091525', cx - tw / 2, sy - 9, tw, 17, 0.92);
+        sr(ctx, accent, cx - tw / 2, sy - 9, tw, 17, 1, 0.8);
+        txt(ctx, label, cx, sy, WHITE, fontSize, 'center');
+      };
 
       for (const room of ROOM_GEOMS) {
         const sx = room.x * cam.zoom + offsetX + (room.w * cam.zoom) / 2;
         const labelWorldY = room.y < ATRIUM_Y ? room.y - 12 : room.y - 2;
         const sy = labelWorldY * cam.zoom + offsetY;
-        if (sy < 12 || sy > VIEW_H - 10) continue;
-        const tw = Math.min(220, room.label.length * 6.8 + 20);
-        r(ctx, '#091525', sx - tw / 2, sy - 10, tw, 18, 0.9);
-        sr(ctx, room.accent, sx - tw / 2, sy - 10, tw, 18, 1, 0.78);
-        txt(ctx, room.label, sx, sy, WHITE, 8.5, 'center');
+        if (sy < 46 || sy > viewH - 10) continue;
+        fitRoomBadge(room.label, sx, sy, room.w * cam.zoom, room.accent);
       }
 
       const loungeSx = 672 * cam.zoom + offsetX;
       const loungeSy = (454 - 2) * cam.zoom + offsetY;
-      if (loungeSy >= 12 && loungeSy <= VIEW_H - 10) {
-        r(ctx, '#091525', loungeSx - 92, loungeSy - 10, 184, 18, 0.9);
-        sr(ctx, CYAN, loungeSx - 92, loungeSy - 10, 184, 18, 1, 0.78);
-        txt(ctx, 'COPA & LOUNGE · PING-PONG', loungeSx, loungeSy, WHITE, 8.5, 'center');
+      if (loungeSy >= 46 && loungeSy <= viewH - 10) {
+        fitRoomBadge('COPA & LOUNGE · PING-PONG', loungeSx, loungeSy, 300 * cam.zoom, CYAN);
       }
 
-      for (const item of renderQueue) {
+      const labelBoxes: LabelBox[] = renderQueue.map(item => {
+        const label = st.agentLabels[item.agentId];
+        const pillW = Math.max(66, label.length * 6.5 + 20);
         const sx = item.x * cam.zoom + offsetX;
         const sy = (item.feetY + 12) * cam.zoom + offsetY;
-        const label = agentLabels[item.agentId];
-        const pillW = Math.max(66, label.length * 6.8 + 22);
-        r(ctx, '#081322', sx - pillW / 2, sy - 8, pillW, 16, 0.88);
-        sr(ctx, selectedAgentId === item.agentId ? WHITE : AGENT_BADGE_COLORS[item.agentId], sx - pillW / 2, sy - 8, pillW, 16, 1, 0.85);
-        r(ctx, AGENT_BADGE_COLORS[item.agentId], sx - pillW / 2 + 5, sy - 3, 6, 6);
-        txt(ctx, label, sx + 4, sy, WHITE, 9, 'center');
+        const pairShift =
+          item.agentId === 'supervisor' ? -8
+            : item.agentId === 'ingest' ? 8
+              : item.agentId === 'personas' ? -6
+                : item.agentId === 'bugger' ? 6
+                  : 0;
+        return {
+          agentId: item.agentId,
+          x: Math.round(sx - pillW / 2 + pairShift),
+          y: Math.round(sy - 8),
+          w: Math.round(pillW),
+          h: 15,
+          label,
+        };
+      });
+
+      resolveLabelCollisions(labelBoxes, viewW, viewH);
+
+      for (const lb of labelBoxes) {
+        r(ctx, '#081322', lb.x, lb.y, lb.w, lb.h, 0.92);
+        sr(ctx, st.selectedAgentId === lb.agentId ? WHITE : AGENT_BADGE_COLORS[lb.agentId], lb.x, lb.y, lb.w, lb.h, 1, 0.88);
+        r(ctx, AGENT_BADGE_COLORS[lb.agentId], lb.x + 5, lb.y + 5, 5, 5);
+        txt(ctx, lb.label, lb.x + lb.w / 2 + 4, lb.y + lb.h / 2, WHITE, 8.5, 'center');
       }
 
-      // Speech / activity bubbles for active, waiting, or alerted agents
       const shownX: number[] = [];
       const sortedForBubbles = [...renderQueue].sort((a, b) => {
         const prio = (m: AgentVisualState) => (m === 'ALERT' ? 3 : m === 'WORKING' ? 2 : m === 'WAITING' ? 1 : 0);
@@ -1126,38 +1476,32 @@ export default function OfficePixelCanvas({
       for (const item of sortedForBubbles) {
         if (item.mode !== 'WORKING' && item.mode !== 'ALERT' && item.mode !== 'WAITING') continue;
         const sx = item.x * cam.zoom + offsetX;
-        const sy = (item.feetY - 50) * cam.zoom + offsetY;
-        if (shownX.some(px => Math.abs(px - sx) < 135)) continue;
+        const sy = (item.feetY - DRAW_H + 4) * cam.zoom + offsetY;
+        if (shownX.some(pxPos => Math.abs(pxPos - sx) < 135)) continue;
         shownX.push(sx);
-        drawBubble(ctx, sx, sy, `${agentLabels[item.agentId]} · ${item.bubbleText}`, item.mode === 'ALERT');
+        drawBubble(ctx, sx, sy, viewW, `${st.agentLabels[item.agentId]} · ${item.bubbleText}`, item.mode === 'ALERT');
       }
 
       hitBoxesRef.current = worldBoxes;
     };
 
-    const tick = (time: number) => {
-      if (time - lastDrawTime >= 16) {
-        draw(time);
-      }
+    const tick = (now: number) => {
+      drawFrame(now);
       if (!reducedMotion) {
         frameId = window.requestAnimationFrame(tick);
       }
     };
 
-    drawNowRef.current = (now = performance.now()) => draw(now);
-    draw(performance.now());
+    drawFrame(performance.now());
     if (!reducedMotion) {
       frameId = window.requestAnimationFrame(tick);
     }
+
     return () => {
-      drawNowRef.current = null;
+      ro.disconnect();
       if (frameId) window.cancelAnimationFrame(frameId);
     };
-  }, [rooms, agentLabels, events, latestEvent, selectedAgentId, busyMode, activeRoute, walk, followSelected]);
-
-  function walkProgressFactor(activeWalk: Walk, now: number): number {
-    return Math.min(1, Math.max(0, (now - activeWalk.startedAt) / 720));
-  }
+  }, [fitToViewport]);
 
   function pointerToCanvas(clientX: number, clientY: number): Point | null {
     const canvas = canvasRef.current;
@@ -1165,8 +1509,8 @@ export default function OfficePixelCanvas({
     const bounds = canvas.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return null;
     return {
-      x: ((clientX - bounds.left) * VIEW_W) / bounds.width,
-      y: ((clientY - bounds.top) * VIEW_H) / bounds.height,
+      x: ((clientX - bounds.left) * viewRef.current.w) / bounds.width,
+      y: ((clientY - bounds.top) * viewRef.current.h) / bounds.height,
     };
   }
 
@@ -1178,9 +1522,10 @@ export default function OfficePixelCanvas({
 
   function canvasToWorld(pt: Point): Point {
     const cam = cameraRef.current;
+    const { w, h } = viewRef.current;
     return {
-      x: (pt.x - VIEW_W / 2) / cam.zoom + cam.x,
-      y: (pt.y - VIEW_H / 2) / cam.zoom + cam.y,
+      x: (pt.x - w / 2) / cam.zoom + cam.x,
+      y: (pt.y - h / 2) / cam.zoom + cam.y,
     };
   }
 
@@ -1203,6 +1548,7 @@ export default function OfficePixelCanvas({
 
   function handlePointerMove(clientX: number, clientY: number): void {
     const canvas = canvasRef.current;
+    const { w, h } = viewRef.current;
     if (dragRef.current.active && canvas) {
       const bounds = canvas.getBoundingClientRect();
       const dx = clientX - dragRef.current.lastX;
@@ -1210,8 +1556,9 @@ export default function OfficePixelCanvas({
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragRef.current.moved = true;
       dragRef.current.lastX = clientX;
       dragRef.current.lastY = clientY;
-      const scaleX = VIEW_W / Math.max(1, bounds.width);
-      const scaleY = VIEW_H / Math.max(1, bounds.height);
+      const scaleX = w / Math.max(1, bounds.width);
+      const scaleY = h / Math.max(1, bounds.height);
+      userLockedCameraRef.current = true;
       cameraRef.current.x -= (dx * scaleX) / cameraRef.current.zoom;
       cameraRef.current.y -= (dy * scaleY) / cameraRef.current.zoom;
       setFollowSelected(false);
@@ -1235,8 +1582,8 @@ export default function OfficePixelCanvas({
       roomId: hit.roomId,
       state: meta?.state || 'IDLE',
       detail: meta?.detail || 'Disponível',
-      screenX: Math.min(82, Math.max(14, (pt.x / VIEW_W) * 100)),
-      screenY: Math.min(72, Math.max(12, (pt.y / VIEW_H) * 100)),
+      screenX: Math.min(82, Math.max(14, (pt.x / w) * 100)),
+      screenY: Math.min(72, Math.max(14, (pt.y / h) * 100)),
     });
   }
 
@@ -1246,6 +1593,7 @@ export default function OfficePixelCanvas({
     if (wasMoved) return;
     const pt = pointerToCanvas(clientX, clientY);
     if (!pt) return;
+    const { w, h } = viewRef.current;
     const hit = findHit(pt);
     if (hit) {
       onAgentSelect(hit.agentId, hit.roomId);
@@ -1255,8 +1603,8 @@ export default function OfficePixelCanvas({
         roomId: hit.roomId,
         state: meta?.state || 'IDLE',
         detail: meta?.detail || 'Selecionado',
-        screenX: Math.min(72, Math.max(8, (pt.x / VIEW_W) * 100)),
-        screenY: Math.min(70, Math.max(12, (pt.y / VIEW_H) * 100)),
+        screenX: Math.min(72, Math.max(8, (pt.x / w) * 100)),
+        screenY: Math.min(70, Math.max(14, (pt.y / h) * 100)),
       });
       return;
     }
@@ -1276,6 +1624,7 @@ export default function OfficePixelCanvas({
     const world = canvasToWorld(pt);
     const roomGeom = findRoomAtWorld(world);
     if (roomGeom) {
+      userLockedCameraRef.current = true;
       setFollowSelected(false);
       cameraRef.current.x = roomGeom.x + roomGeom.w / 2;
       cameraRef.current.y = roomGeom.y + roomGeom.h / 2;
@@ -1291,14 +1640,16 @@ export default function OfficePixelCanvas({
   const handleWheel = useCallback((deltaY: number, clientX: number, clientY: number) => {
     const pt = pointerToCanvas(clientX, clientY);
     const cam = cameraRef.current;
+    const { w, h } = viewRef.current;
     const factor = deltaY < 0 ? 1.12 : 0.89;
     const nextZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cam.zoom * factor));
+    userLockedCameraRef.current = true;
     if (pt) {
-      const worldX = cam.x + (pt.x - VIEW_W / 2) / cam.zoom;
-      const worldY = cam.y + (pt.y - VIEW_H / 2) / cam.zoom;
+      const worldX = cam.x + (pt.x - w / 2) / cam.zoom;
+      const worldY = cam.y + (pt.y - h / 2) / cam.zoom;
       cam.zoom = nextZoom;
-      cam.x = worldX - (pt.x - VIEW_W / 2) / nextZoom;
-      cam.y = worldY - (pt.y - VIEW_H / 2) / nextZoom;
+      cam.x = worldX - (pt.x - w / 2) / nextZoom;
+      cam.y = worldY - (pt.y - h / 2) / nextZoom;
     } else {
       cam.zoom = nextZoom;
     }
@@ -1325,75 +1676,78 @@ export default function OfficePixelCanvas({
   const activeRoomTitle = rooms.find(rm => rm.id === activeFloating?.roomId)?.title || activeFloating?.roomId || '';
 
   return <div className="office-pixel-scene">
-    <div className="office-camera-bar" role="toolbar" aria-label="Controles de visualização do escritório">
-      <button type="button" onClick={resetCamera} title="Enquadrar escritório completo">⛶ Enquadrar</button>
-      <button type="button" onClick={() => stepZoom(0.85)} title="Reduzir zoom">−</button>
-      <span className="office-camera-bar__zoom">{zoomLabel}</span>
-      <button type="button" onClick={() => stepZoom(1.18)} title="Aproximar zoom">+</button>
-      <button
-        type="button"
-        aria-pressed={followSelected}
-        className={followSelected ? 'office-camera-bar__btn--active' : undefined}
-        onClick={() => setFollowSelected(prev => !prev)}
-      >
-        {followSelected ? 'Seguindo' : 'Seguir'}
-      </button>
-      {onToggleRoster && (
-        <button type="button" aria-pressed={showRoster} onClick={onToggleRoster}>
-          {showRoster ? 'Ocultar Roster' : 'Roster'}
+    <div ref={containerRef} className="office-pixel-scene__viewport">
+      <div className="office-camera-bar" role="toolbar" aria-label="Controles de visualização do escritório">
+        <button type="button" onClick={resetCamera} title="Enquadrar escritório completo">⛶ Enquadrar</button>
+        <button type="button" onClick={() => stepZoom(0.85)} title="Reduzir zoom">−</button>
+        <span className="office-camera-bar__zoom">{zoomLabel}</span>
+        <button type="button" onClick={() => stepZoom(1.18)} title="Aproximar zoom">+</button>
+        <button
+          type="button"
+          aria-pressed={followSelected}
+          className={followSelected ? 'office-camera-bar__btn--active' : undefined}
+          onClick={() => {
+            userLockedCameraRef.current = true;
+            setFollowSelected(prev => !prev);
+          }}
+        >
+          {followSelected ? 'Seguindo' : 'Seguir'}
         </button>
-      )}
-      {onToggleActivity && (
-        <button type="button" aria-pressed={showActivity} onClick={onToggleActivity}>
-          {showActivity ? 'Ocultar Atividade' : 'Atividade'}
-        </button>
-      )}
-      {onToggleHud && (
-        <button type="button" aria-pressed={showHud} onClick={onToggleHud}>
-          {showHud ? 'Ocultar Inspetor' : 'Inspetor & Chat'}
-        </button>
-      )}
-    </div>
+        {onToggleRoster && (
+          <button type="button" aria-pressed={showRoster} onClick={onToggleRoster}>
+            {showRoster ? 'Ocultar Roster' : 'Roster'}
+          </button>
+        )}
+        {onToggleActivity && (
+          <button type="button" aria-pressed={showActivity} onClick={onToggleActivity}>
+            {showActivity ? 'Ocultar Atividade' : 'Atividade'}
+          </button>
+        )}
+        {onToggleHud && (
+          <button type="button" aria-pressed={showHud} onClick={onToggleHud}>
+            {showHud ? 'Ocultar Inspetor' : 'Inspetor & Chat'}
+          </button>
+        )}
+      </div>
 
-    <canvas
-      ref={canvasRef}
-      className="office-pixel-scene__canvas"
-      width={VIEW_W}
-      height={VIEW_H}
-      aria-label="Maquete 2.5D do Instituto Córtex de Aprendizagem com 8 agentes e tileset pixel-art"
-      onPointerDown={event => handlePointerDown(event.clientX, event.clientY)}
-      onPointerMove={event => handlePointerMove(event.clientX, event.clientY)}
-      onPointerUp={event => handlePointerUp(event.clientX, event.clientY)}
-      onDoubleClick={event => handleDoubleClick(event.clientX, event.clientY)}
-      onPointerLeave={() => { dragRef.current.active = false; setHoveredAgent(null); }}
-    />
+      <canvas
+        ref={canvasRef}
+        className="office-pixel-scene__canvas"
+        aria-label="Maquete 2.5D do Instituto Córtex de Aprendizagem com 8 agentes em 60 FPS"
+        onPointerDown={event => handlePointerDown(event.clientX, event.clientY)}
+        onPointerMove={event => handlePointerMove(event.clientX, event.clientY)}
+        onPointerUp={event => handlePointerUp(event.clientX, event.clientY)}
+        onDoubleClick={event => handleDoubleClick(event.clientX, event.clientY)}
+        onPointerLeave={() => { dragRef.current.active = false; setHoveredAgent(null); }}
+      />
 
-    {activeFloating && (
-      <div
-        className="office-floating-card"
-        style={{ left: `${activeFloating.screenX}%`, top: `${activeFloating.screenY}%` }}
-        aria-live="polite"
-      >
-        <img
-          src={`/office/agents/${activeFloating.agentId}-pixel.png`}
-          alt={agentLabels[activeFloating.agentId]}
-          className="office-floating-card__avatar"
-        />
-        <div className="office-floating-card__body">
-          <div className="office-floating-card__head">
-            <strong>{agentLabels[activeFloating.agentId]}</strong>
-            <span className={`office-floating-card__state office-floating-card__state--${activeFloating.state.toLowerCase()}`}>
-              {activeFloating.state}
+      {activeFloating && (
+        <div
+          className="office-floating-card"
+          style={{ left: `${activeFloating.screenX}%`, top: `${activeFloating.screenY}%` }}
+          aria-live="polite"
+        >
+          <img
+            src={`/office/agents/${activeFloating.agentId}-pixel.png`}
+            alt={agentLabels[activeFloating.agentId]}
+            className="office-floating-card__avatar"
+          />
+          <div className="office-floating-card__body">
+            <div className="office-floating-card__head">
+              <strong>{agentLabels[activeFloating.agentId]}</strong>
+              <span className={`office-floating-card__state office-floating-card__state--${activeFloating.state.toLowerCase()}`}>
+                {activeFloating.state}
+              </span>
+            </div>
+            <span className="office-floating-card__room">{activeRoomTitle}</span>
+            <span className="office-floating-card__detail">{activeFloating.detail}</span>
+            <span className="office-floating-card__latency">
+              Latência: {activeLatency != null ? `${Math.round(activeLatency)} ms` : 'aguardando turno'}
             </span>
           </div>
-          <span className="office-floating-card__room">{activeRoomTitle}</span>
-          <span className="office-floating-card__detail">{activeFloating.detail}</span>
-          <span className="office-floating-card__latency">
-            Latência: {activeLatency != null ? `${Math.round(activeLatency)} ms` : 'aguardando turno'}
-          </span>
         </div>
-      </div>
-    )}
+      )}
+    </div>
 
     {!showRoster && (
       <div className="office-pixel-scene__agent-list" role="group" aria-label="Selecionar agente no escritório">
