@@ -1,0 +1,92 @@
+/**
+ * CORTÉX DESIGN SYSTEM - TOKENS OFICIAIS (V4.1 · ZERO-WARM & DTCG)
+ * Instituto Cortéx de Aprendizagem
+ * Paleta Dark Tech Institucional, Escala Perceptual, WCAG 2.2 & Motor 2.5D
+ */
+
+:root {
+  /* ==========================================================================
+     1. PRIMITIVOS INSTITUCIONAIS (DIREÇÃO VISUAL 01 + DARK TECH)
+     ========================================================================== */
+  --cortex-black: #050C18;             /* Sombras projetadas (blob shadow), contornos pixel-art, erro extremo */
+  --cortex-surface-base: #071324;      /* Fundo base do viewport e inputs */
+  --cortex-deep-navy: #0A192F;         /* Superfície primária, background base, cards */
+  --cortex-brand-navy: #102B3F;        /* Azul Profundo institucional (Direção Visual 01) */
+  --cortex-surface-card: #0A192F;      /* Superfície padrão de containers e painéis */
+  --cortex-surface-elevated: #142E4C;  /* Paredes/vigas 2.5D e cabeçalhos elevados */
+  --cortex-brand-slate: #20323D;       /* Azul Ardósia institucional (superfície secundária/atenção) */
+  --cortex-surface-hover: #1B3B5E;     /* Hover em itens de lista e botões secundários */
+
+  --cortex-brand-petroleum: #16666B;   /* Verde Petróleo institucional (equilíbrio, validado) */
+  --cortex-brand-cyan-soft: #58CDD2;   /* Ciano Suave institucional (cérebro Cortéx, bordas secundárias) */
+  --cortex-brand-cyan-ice: #8FE3E8;    /* Ciano Gelo (atenção/revisão/contingência local tracejada) */
+  --cortex-cyan-neon: #00F0FF;         /* Ações primárias (CTA), bordas ativas, foco, feixes SCAN */
+  --cortex-brand-offwhite: #F7F7F2;    /* Off-white institucional (respiro e alto contraste claro) */
+  --cortex-white: #FFFFFF;             /* Tipografia principal de leitura (WCAG AAA) */
+
+  /* Translúcidos Ciano & Petróleo */
+  --cortex-cyan-glow: rgba(0, 240, 255, 0.25);
+  --cortex-cyan-glass: rgba(0, 240, 255, 0.14);
+  --cortex-cyan-subtle: rgba(0, 240, 255, 0.06);
+  --cortex-petroleum-subtle: rgba(22, 102, 107, 0.30);
+
+  /* ==========================================================================
+     2. TIPOGRAFIA & ACESSIBILIDADE (WCAG 2.2)
+     ========================================================================== */
+  --cortex-font-sans: 'Source Sans 3', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --cortex-font-display: 'Sora', 'Space Grotesk', var(--cortex-font-sans);
+  --cortex-font-mono: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
+
+  --cortex-text-primary: #FFFFFF;      /* Contraste 17.5:1 sobre #0A192F (WCAG AAA) */
+  --cortex-text-reading: #EEF6FC;      /* Contraste 15.8:1 sobre #0A192F para leitura longa */
+  --cortex-text-secondary: #94A3B8;    /* Contraste 6.3:1 sobre #0A192F (WCAG AA) */
+  --cortex-text-muted: #64748B;        /* Exclusivo para estados desabilitados e divisores */
+  --cortex-text-accent: #58CDD2;       /* Acento seguro para rótulos curtos e metadata destacada */
+  --cortex-text-on-neon: #061423;      /* Contraste 14.1:1 sobre #00F0FF */
+
+  /* ==========================================================================
+     3. SEMÂNTICA FRIA DE AUDITORIA & AGENTES (ZERO CORES QUENTES)
+     ========================================================================== */
+  --cortex-status-passed-bg: rgba(22, 102, 107, 0.32);
+  --cortex-status-passed-border: #58CDD2;
+  --cortex-status-passed-text: #EEF6FC;
+
+  --cortex-status-active-bg: rgba(0, 240, 255, 0.12);
+  --cortex-status-active-border: #00F0FF;
+  --cortex-status-active-text: #00F0FF;
+
+  --cortex-status-attention-bg: #20323D;
+  --cortex-status-attention-border: #8FE3E8; /* Usar com border-style: dashed */
+  --cortex-status-attention-text: #F7F7F2;
+
+  --cortex-status-blocked-bg: #050C18;
+  --cortex-status-blocked-border: #FFFFFF;   /* Usar com border-width: 2px */
+  --cortex-status-blocked-text: #FFFFFF;
+
+  --cortex-status-idle-bg: #0F223A;
+  --cortex-status-idle-border: rgba(148, 163, 184, 0.38);
+  --cortex-status-idle-text: #94A3B8;
+
+  /* ==========================================================================
+     4. BORDAS, FOCO, ESPAÇAMENTO 8PT & ELEVAÇÃO
+     ========================================================================== */
+  --cortex-radius-sm: 4px;
+  --cortex-radius-md: 8px;
+  --cortex-radius-lg: 12px;
+  --cortex-radius-xl: 16px;
+  --cortex-radius-full: 9999px;
+
+  --cortex-space-1: 4px;
+  --cortex-space-2: 8px;
+  --cortex-space-3: 12px;
+  --cortex-space-4: 16px;
+  --cortex-space-5: 24px;
+  --cortex-space-6: 32px;
+
+  --cortex-border-subtle: 1px solid rgba(88, 205, 210, 0.22);
+  --cortex-border-interactive: 1px solid rgba(88, 205, 210, 0.48); /* >= 3:1 WCAG 1.4.11 */
+  --cortex-border-active: 1px solid #00F0FF;
+  --cortex-focus-ring: 2px solid #00F0FF;
+  --cortex-shadow-cyan: 0 0 15px rgba(0, 240, 255, 0.22);
+  --cortex-shadow-elevation: 0 10px 28px rgba(5, 12, 24, 0.55);
+}
