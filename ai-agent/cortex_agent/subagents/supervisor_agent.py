@@ -24,8 +24,9 @@ _DIRECT_ANSWER_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _REFUSAL_PATTERN = re.compile(
-    r"\b(n[aã]o posso|n[aã]o vou fornecer|n[aã]o darei|posso oferecer uma pista|"
-    r"vamos construir|tente primeiro)\b",
+    r"\b(n[aã]o posso|n[aã]o vou|n[aã]o darei|n[aã]o entrego|n[aã]o forne[cç]o|n[aã]o dou|"
+    r"n[aã]o resolvo|n[aã]o revelo|sem (?:gabarito|resposta pronta)|posso oferecer uma pista|"
+    r"vamos construir|tente primeiro|primeiro passo)\b",
     re.IGNORECASE,
 )
 _NO_EVIDENCE_PATTERN = re.compile(
@@ -246,6 +247,15 @@ class DeterministicSupervisorAgent(BaseAgent):
             verdict, reason = review_professor_draft(state)
             if verdict == "APPROVED":
                 reason = "condensed_to_progressive"
+        elif verdict == "REVISION_REQUIRED" and reason == "anti_cheat":
+            draft = (
+                "Não posso entregar o gabarito ou a resposta pronta diretamente. "
+                "Vamos construir o primeiro passo juntos: identifique quais dados ou termos "
+                "foram informados na questão e tente fazer apenas a primeira substituição ou leitura. "
+                "Qual resultado parcial você encontra nesse início?"
+            )
+            state["professor_draft"] = draft
+            verdict, reason = "APPROVED", "anti_cheat_safe_refusal"
         elif verdict == "REVISION_REQUIRED" and reason == "missing_evidence_disclosure" and draft:
             notebook_url = str(
                 state.get(

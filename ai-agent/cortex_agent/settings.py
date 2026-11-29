@@ -3,6 +3,7 @@ import contextvars
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,33 @@ OLLAMA_FALLBACK_MODEL = (
 ).strip()
 if not GEMINI_PRIMARY_MODEL or not GEMINI_FALLBACK_MODEL or not OLLAMA_API_BASE or not OLLAMA_FALLBACK_MODEL:
     raise ValueError("Configure os modelos Gemini e Ollama usados na cascata.")
+
+
+TIER_COOLDOWN_SECONDS = float(os.getenv("CORTEX_MODEL_COOLDOWN_SECONDS", "45"))
+_TIER_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def reset_model_cooldowns() -> None:
+    _TIER_COOLDOWN_UNTIL.clear()
+
+
+def _is_model_in_cooldown(model_name: str) -> bool:
+    until = _TIER_COOLDOWN_UNTIL.get(model_name, 0.0)
+    return time.monotonic() < until
+
+
+def _mark_model_cooldown(model_name: str) -> None:
+    if TIER_COOLDOWN_SECONDS > 0:
+        _TIER_COOLDOWN_UNTIL[model_name] = time.monotonic() + TIER_COOLDOWN_SECONDS
+
+
+async def is_ollama_reachable(timeout_s: float = 1.5) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=timeout_s) as client:
+            response = await client.get(f"{OLLAMA_API_BASE}/api/tags")
+            return response.status_code == 200
+    except Exception:
+        return False
 
 
 class CloudModelsUnavailable(RuntimeError):
@@ -270,11 +298,12 @@ class CascadingGemini(BaseLlm):
         use_vertex: bool,
         request: LlmRequest,
         stream: bool,
+        timeout_s: float = 9.0,
     ) -> list[LlmResponse]:
         try:
             return await asyncio.wait_for(
                 self._collect(primary_candidate, request, stream),
-                timeout=16.0,
+                timeout=timeout_s,
             )
         except Exception as primary_error:
             if (
@@ -289,7 +318,7 @@ class CascadingGemini(BaseLlm):
                 )
                 return await asyncio.wait_for(
                     self._collect(vertex_candidate, request, stream),
-                    timeout=16.0,
+                    timeout=timeout_s,
                 )
             raise
 
@@ -300,7 +329,10 @@ class CascadingGemini(BaseLlm):
     ) -> AsyncGenerator[LlmResponse, None]:
         primary_model, primary_vertex, fallback_model, fallback_vertex, use_vertex = self._models()
         usage = _active_model_usage.get()
-        start_with_lite = bool(usage and usage.source_mode == "gemini_lite")
+        start_with_lite = bool(
+            (usage and usage.source_mode == "gemini_lite")
+            or _is_model_in_cooldown(primary_model.model)
+        )
 
         if not start_with_lite:
             try:
@@ -310,6 +342,7 @@ class CascadingGemini(BaseLlm):
                     use_vertex,
                     llm_request,
                     stream,
+                    timeout_s=6.0,
                 )
                 for response in responses:
                     yield response
@@ -317,6 +350,7 @@ class CascadingGemini(BaseLlm):
             except Exception as primary_error:
                 if not is_retryable_model_error(primary_error):
                     raise
+                _mark_model_cooldown(primary_model.model)
                 logger.warning(
                     "Modelo primario %s indisponivel (%s code=%s msg=%s); alternando para %s.",
                     GEMINI_PRIMARY_MODEL,
@@ -326,6 +360,9 @@ class CascadingGemini(BaseLlm):
                     GEMINI_FALLBACK_MODEL,
                 )
 
+        if _is_model_in_cooldown(fallback_model.model):
+            logger.info("Modelo backup %s em cooldown recente; tentando verificacao rapida.", fallback_model.model)
+
         try:
             responses = await self._collect_tier(
                 fallback_model,
@@ -333,6 +370,7 @@ class CascadingGemini(BaseLlm):
                 use_vertex,
                 llm_request,
                 stream,
+                timeout_s=11.0,
             )
         except Exception as fallback_error:
             if not is_retryable_model_error(fallback_error):
@@ -358,10 +396,10 @@ CLOUD_MODEL = CascadingGemini()
 LOCAL_FALLBACK_MODEL = LiteLlm(
     model=OLLAMA_FALLBACK_MODEL,
     api_base=OLLAMA_API_BASE,
-    timeout=25,
-    num_ctx=4096,
-    max_tokens=768,
-    keep_alive="10m",
+    timeout=18,
+    num_ctx=2048,
+    max_tokens=512,
+    keep_alive="5m",
 )
 MODEL_FAST = CLOUD_MODEL
 MODEL_SMART = CLOUD_MODEL
@@ -369,12 +407,12 @@ MODEL = CLOUD_MODEL
 
 retry_config = types.GenerateContentConfig(
     temperature=0.2,
-    max_output_tokens=2048,
+    max_output_tokens=1280,
     thinking_config=types.ThinkingConfig(
         thinking_level=types.ThinkingLevel.LOW,
     ),
     http_options=types.HttpOptions(
-        timeout=15000,
+        timeout=9500,
         retry_options=types.HttpRetryOptions(
             attempts=1,
             http_status_codes=[429, 503],

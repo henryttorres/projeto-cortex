@@ -47,13 +47,19 @@ def _professor_before_tool(
     if blocked is not None:
         return blocked
     intent = str(tool_context.state.get("conversation_intent", "academic_query") or "academic_query")
-    if tool.name == "buscar_acervo" and (
-        intent in {"greeting", "office_meta"} or tool_context.state.get("cortex_rag_seeded") is True
-    ):
-        return {
-            "chunks": tool_context.state.get("verified_acervo_chunks", []),
-            "source": "session_cache",
-        }
+    if tool.name == "buscar_acervo":
+        existing_chunks = tool_context.state.get("verified_acervo_chunks", [])
+        attempts = int(tool_context.state.get("rag_reformulation_attempts", 0) or 0)
+        if (
+            intent in {"greeting", "office_meta"}
+            or (tool_context.state.get("cortex_rag_seeded") is True and bool(existing_chunks))
+            or attempts >= 1
+        ):
+            return {
+                "chunks": existing_chunks if isinstance(existing_chunks, list) else [],
+                "source": "session_cache",
+            }
+        tool_context.state["rag_reformulation_attempts"] = attempts + 1
     return None
 
 
@@ -93,6 +99,7 @@ Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
 Saudacao ja realizada em turno anterior: {greeting_already_sent?}
 Historico recente da conversa: {cortex_history_summary?}
 Caderno NotebookLM oficial: {cortex_notebooklm_url?}
+Disponibilidade NotebookLM: {cortex_notebooklm_status?}
 
 Contexto pedagogico minimizado:
 Perfil: {student_profile?}
@@ -102,9 +109,10 @@ Contexto auxiliar da disciplina: {cortex_rag_context?}
 
 Regras de densidade, progressao e ferramentas:
 - Se "Intencao classificada na Recepcao" for "greeting": responda em 1 a 2 frases curtas e acolhedoras perguntando como pode ajudar na disciplina. NUNCA chame ferramentas nem use listas numeradas.
-- Se "Intencao classificada na Recepcao" for "office_meta": explique em 2 a 3 frases claras como a Recepcao (Sala 01) coordena as 6 salas e os 7 agentes do Escritorio Cortex, sem usar o roteiro de 5 etapas nem chamar ferramentas.
+- Se "Intencao classificada na Recepcao" for "office_meta": explique em 2 a 3 frases claras como a Recepcao (Sala 01) coordena as 6 salas e os 8 agentes do Escritorio Cortex, sem usar o roteiro de 5 etapas nem chamar ferramentas.
 - Se "Saudacao ja realizada em turno anterior" for True: va direto ao ponto sem repetir saudacoes.
-- Sempre que "Trechos ja carregados na sessao" ja estiver preenchido ou a sessao ja tiver consultado o acervo no NestJS, responda em UMA unica passagem sem chamar buscar_acervo novamente.
+- Sempre que "Trechos ja carregados na sessao" ja estiver preenchido, responda em UMA unica passagem sem chamar buscar_acervo novamente.
+- Se "Trechos ja carregados na sessao" estiver vazio em uma duvida academica ou plano de aula, voce pode chamar buscar_acervo UMA unica vez reformulando a consulta para 2 a 4 palavras-chave centrais do tema antes de concluir.
 - Para "academic_query" quando "Roteiro completo de 5 etapas solicitado" NAO for True (modo padrao PROGRESSIVO):
   * Conduza apenas 1 ETAPA por turno (Definir -> Selecionar -> Criar -> Conferir -> Aplicar de forma sutil e implicita), como um dialogo natural de tutoria.
   * Limite de densidade: entregue no maximo 2 a 3 paragrafos curtos (ate ~120 palavras): 1 explicacao objetiva ligada ao acervo + 1 analogia leve + 1 pergunta curta de checagem ao final.

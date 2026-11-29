@@ -114,6 +114,14 @@ class ScriptedSupervisorAgent(BaseAgent):
 
 
 class Ala1FlowTests(IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        from cortex_agent.settings import reset_model_cooldowns
+        reset_model_cooldowns()
+
+    def tearDown(self) -> None:
+        from cortex_agent.settings import reset_model_cooldowns
+        reset_model_cooldowns()
+
     def test_coordinator_uses_hybrid_models_and_ordered_ala1_flow(self) -> None:
         self.assertEqual(
             [agent.name for agent in root_agent.sub_agents],
@@ -476,6 +484,108 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
             with self.assertRaises(CloudModelsUnavailable):
                 async for _ in CLOUD_MODEL.generate_content_async(LlmRequest(contents=[])):
                     pass
+
+    async def test_cooldown_skips_degraded_primary_tier_and_customer_uses_prefetched_gaps(self) -> None:
+        from cortex_agent.settings import begin_model_usage, end_model_usage, reset_model_cooldowns
+        from cortex_agent.tools import acervo_tool
+
+        reset_model_cooldowns()
+        seen_models: list[str] = []
+
+        async def fail_primary_first_call(self_gemini, request, stream=False):
+            seen_models.append(self_gemini.model)
+            if self_gemini.model == GEMINI_PRIMARY_MODEL:
+                raise RuntimeError("429 RESOURCE_EXHAUSTED")
+            yield LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text="ok-lite")]),
+                turn_complete=True,
+            )
+
+        usage1, token1 = begin_model_usage()
+        try:
+            with (
+                patch.dict("os.environ", {"GOOGLE_API_KEY": "AIzaSampleKey"}, clear=False),
+                patch.object(Gemini, "generate_content_async", new=fail_primary_first_call),
+            ):
+                _ = [r async for r in CLOUD_MODEL.generate_content_async(LlmRequest(contents=[]))]
+            self.assertEqual(seen_models, [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL])
+        finally:
+            end_model_usage(token1)
+
+        seen_models.clear()
+        usage2, token2 = begin_model_usage()
+        try:
+            with (
+                patch.dict("os.environ", {"GOOGLE_API_KEY": "AIzaSampleKey"}, clear=False),
+                patch.object(Gemini, "generate_content_async", new=fail_primary_first_call),
+            ):
+                _ = [r async for r in CLOUD_MODEL.generate_content_async(LlmRequest(contents=[]))]
+            self.assertEqual(seen_models, [GEMINI_FALLBACK_MODEL])
+            self.assertEqual(usage2.source_mode, "gemini_lite")
+        finally:
+            end_model_usage(token2)
+            reset_model_cooldowns()
+
+        self.assertEqual(
+            acervo_tool.extract_search_keywords("Explique sobre a funcao afim no grafico cartesiano"),
+            "funcao afim grafico cartesiano",
+        )
+        chunk = RagChunk(
+            id="chunk-ref",
+            title="Funcao afim",
+            sourceName="Apostila",
+            chunkIndex=0,
+            content="f(x)=ax+b",
+        )
+        tool_ctx = SimpleNamespace(
+            state={
+                "cortex_user_id": _USER_ID,
+                "cortex_class_id": _CLASS_ID,
+                "cortex_subject_id": _SUBJECT_ID,
+                "cortex_query": "Explique sobre a funcao afim",
+                "verified_chunk_ids": [],
+                "verified_acervo_chunks": [],
+            }
+        )
+        with patch.object(
+            acervo_tool,
+            "search_rag_chunks",
+            new_callable=AsyncMock,
+            side_effect=[[], [chunk]],
+        ) as mock_search:
+            outcome = await acervo_tool.buscar_acervo("Explique sobre a funcao afim", tool_ctx)
+        self.assertEqual(mock_search.await_count, 2)
+        self.assertEqual(outcome["reformulatedQuery"], "funcao afim")
+        self.assertEqual(len(outcome["chunks"]), 1)
+
+        prefetched_flow = CustomerAgent(name="customer_prefetch_test")
+        session_service = InMemorySessionService()
+        runner = Runner(agent=prefetched_flow, app_name="prefetch-test", session_service=session_service)
+        session = await session_service.create_session(
+            app_name="prefetch-test",
+            user_id="teacher-prefetch",
+            state={
+                "cortex_subject_name": "Historia",
+                "cortex_learning_gaps": [{"kind": "erro_conceitual", "description": "Confunde 1824 com 1891"}],
+            },
+        )
+        _ = [
+            ev
+            async for ev in runner.run_async(
+                user_id=session.user_id,
+                session_id=session.id,
+                new_message=types.Content(role="user", parts=[types.Part(text="Oi")]),
+            )
+        ]
+        updated = await session_service.get_session(
+            app_name="prefetch-test",
+            user_id=session.user_id,
+            session_id=session.id,
+        )
+        self.assertIsNotNone(updated)
+        self.assertTrue(updated.state["customer_context_loaded"])
+        self.assertIn("1824", updated.state["learning_gaps_summary"])
+        self.assertEqual(updated.state["office_trace"][-1]["details"], "1_lacunas_prefetched")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,34 @@
+import re
+import unicodedata
+
 from google.adk.tools import ToolContext
 
 from .nestjs_client import search_rag_chunks, try_get_scope
+
+_PT_STOPWORDS = {
+    "para", "com", "por", "uma", "umas", "uns", "dos", "das", "nos", "nas",
+    "que", "como", "sobre", "qual", "quais", "pelo", "pela", "pelos", "pelas",
+    "este", "esta", "isso", "esse", "essa", "seu", "sua", "seus", "suas",
+    "mais", "muito", "tambem", "entre", "sem", "ate", "aos", "ser", "sao",
+    "foi", "era", "tem", "ter", "nao", "sim", "base", "material", "aula",
+    "disciplina", "explique", "explicar", "entender", "ajude", "ajudar",
+    "voce", "pode", "poderia", "gostaria", "fale", "fonte", "arquivo",
+    "pontos", "principais", "conceito", "acervo", "segundo", "texto", "me",
+}
+
+
+def extract_search_keywords(query: str) -> str:
+    normalized = unicodedata.normalize("NFD", query or "")
+    ascii_text = "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn").lower()
+    tokens = re.findall(r"[a-z0-9]{3,}", ascii_text)
+    keywords: list[str] = []
+    for token in tokens:
+        if token in _PT_STOPWORDS or token in keywords:
+            continue
+        keywords.append(token)
+        if len(keywords) >= 6:
+            break
+    return " ".join(keywords)
 
 
 async def buscar_acervo(query: str, tool_context: ToolContext) -> dict[str, object]:
@@ -13,6 +41,12 @@ async def buscar_acervo(query: str, tool_context: ToolContext) -> dict[str, obje
             "message": "Nenhuma turma ou disciplina foi selecionada nesta sessao; informe que nao ha acervo vinculado.",
         }
     chunks = await search_rag_chunks(scope, query)
+    reformulated_query = ""
+    if not chunks:
+        keywords = extract_search_keywords(query)
+        if keywords and keywords.lower() != (query or "").strip().lower():
+            reformulated_query = keywords
+            chunks = await search_rag_chunks(scope, keywords)
     previous_ids = tool_context.state.get("verified_chunk_ids", [])
     if not isinstance(previous_ids, list) or any(not isinstance(item, str) for item in previous_ids):
         raise TypeError("verified_chunk_ids deve ser uma lista de identificadores textuais.")
@@ -44,5 +78,6 @@ async def buscar_acervo(query: str, tool_context: ToolContext) -> dict[str, obje
     tool_context.state["verified_acervo_chunks"] = list(existing_by_id.values())
     return {
         "chunks": new_chunks,
+        **({"reformulatedQuery": reformulated_query} if reformulated_query else {}),
         "message": "Cite somente IDs devolvidos pela busca; se não houver trechos, diga que não encontrou evidência no acervo.",
     }
