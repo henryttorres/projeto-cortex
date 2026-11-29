@@ -19,6 +19,7 @@
 | 12 (Tileset Pixel-Art 16×16 + Átrio 2.5D) | Concluida | Integração de 20 sprites pixel-art (`modern-office-tileset-16x16` + `LICENSE.txt`) na planta 2.5D 3/4 de alta legibilidade, letreiro de fachada `INSTITUTO CÓRTEX DE APRENDIZAGEM`, Átrio Central com Cérebro Cortéx, espaçamento >= 154 px entre os 8 agentes e validação visual na branch `dev`. |
 | 13 (60 FPS, Sprites 28×42 Crisp & Cockpit 100dvh) | Concluida | Loop `requestAnimationFrame` desacoplado com `deltaTime` e `ResizeObserver` (`dpr <= 1.5`), sprites procedurais nítidos `28×42` com 7 poses e acessórios dos 8 agentes, zero colisão de crachás, cockpit `100dvh` sem rolagem nem faixa vazia em `1366×768` e `1920×1080`, validado em Playwright (`166 FPS`). |
 | 14 (Turno/Intervalo & Caminhada pelo Átrio 60 FPS) | Concluida | Botão `▶ Hora do Trabalho` ↔ `☕ Intervalo` na barra do palco, disparo automático de turno ao chegar requisição SSE e coreografia por waypoints (`buildCorridorPath`, `142–162 px/s`) atravessando portas e Átrio Central sem cruzar paredes, validada a `165 FPS` em Playwright na branch `dev`. |
+| 15 (Personagens 2.5D/3D `*-char.png` & Cinemática 60 FPS) | Concluida | Integração dos 8 sprites `96×128 RGBA` (`*-char.png`) com validação MIME `image/png`, renderização híbrida (`imageSmoothingEnabled = true` nos personagens `38×52` e `false` no mapa/tiles/HUD), física procedural 60 FPS em `simRef` (sombra dinâmica, `ease-out`, respiração assíncrona, micro-cadência e `ALERT` ciano), anti-colisão de crachás contra cabeçalhos (`70%`–`130%`) e auditoria a `165+ FPS` na branch `dev`. |
 
 ## Etapa 0 — evidencias
 
@@ -481,3 +482,24 @@ Nenhum `git push` foi executado.
   - FPS durante caminhada simultânea pelo Átrio Central: **165 FPS** (`331` quadros em `2001 ms`), sem queda de taxa.
   - Alternância validada (`▶ Hora do Trabalho` -> `☕ Intervalo` -> `▶ Hora do Trabalho`), screenshots comprovando deslocamento pelas portas/Átrio sem atravessar paredes, chegada nas 6 salas e retorno ao Lounge, mantendo `noVerticalScroll=true` (`1366×768` e `1920×1080`), `headerBadgeOverlaps=0` e `pageErrors: []`.
   - **Correção de tela escura/congelada sob `prefers-reduced-motion: reduce`:** removido o bloqueio que impedia o `requestAnimationFrame` quando o Windows desativa animações, adicionado `drawLatest?.(performance.now())` imediato dentro do `ResizeObserver` (`syncCanvasSize`) e no `onTileLoaded`, além de guarda contra `rect < 10px` e valores não finitos da câmera. Revalidado com `page.emulateMedia({ reducedMotion: 'reduce' })` (`distinctColors=40`, `133 FPS` em repouso, `122 FPS` caminhando, `pageErrors: []`).
+
+## Etapa 15 — Integração dos 8 Personagens 2.5D/3D (`*-char.png`) com Animação Procedural a 60 FPS (`dev`)
+
+### Arquivos criados ou alterados
+
+- [`frontend/public/office/agents/`](../frontend/public/office/agents/): 8 sprites `96×128 RGBA` (`coordinator-char.png`, `ingest-char.png`, `security-char.png`, `supervisor-char.png`, `customer-char.png`, `professor-char.png`, `personas-char.png`, `bugger-char.png`).
+- [`frontend/src/office-assets.ts`](../frontend/src/office-assets.ts): registro de `/office/agents/<id>-char.png` para os 8 agentes com validação MIME `image/png` (rejeitando fallback `text/html` do Vite) e cache compartilhado em `discoverOfficeAssets()`.
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Renderização híbrida crisp:** `ctx.imageSmoothingEnabled = false` preservado na planta estática Offscreen, nos 20 tiles pixel-art e no HUD; ativação temporária de `ctx.imageSmoothingEnabled = true` (`imageSmoothingQuality = 'high'`) apenas no desenho dos personagens `38×52` (`*-char.png`), restaurando `false` imediatamente após cada sprite e após redimensionamento (`dpr <= 1.5`), mantendo fallback automático para o atlas procedural `28×42`.
+  - **Cinemática procedural 60 FPS em `simRef` (`dt <= 0.05s`):** `WALKING` com `flipX` automático, `stepBounce` senoidal, inclinação frontal limitada (`±0.065 rad`), sombra oval dinâmica proporcional ao passo e desaceleração *ease-out*; `IDLE` com respiração assíncrona por agente e balanço postural; `WORKING` com micro-cadência `±1.2px`, feixe `SCAN` ciano e brilho na lousa/monitor; `WAITING` com ampulheta flutuante e `ALERT` com halo ciano pulsante + balão `!`.
+  - **Higiene de crachás (`70%`–`130%`):** `resolveLabelCollisions` passou a receber as caixas de tela dos cabeçalhos das 6 salas e da Copa/Lounge como obstáculos para impedir sobreposição em qualquer zoom.
+
+### Evidências dos portões e auditoria no navegador (`dev`)
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code `0`, **35 módulos transformados**); confirmados **32/32 assets de agentes** (`8 × *-char.png`, `8 × *-idle.webp`, `8 × *-pixel.png`, `8 × *-sprite.png`, `> 500` bytes) e **20/20 sprites PNG** em `frontend/dist/office/`.
+- `backend`: `npm run build` (`tsc`, exit code `0`) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Auditoria no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`, Chrome/CDP + Browser Subagent):**
+  - Todos os 8 `/office/agents/<id>-char.png` retornaram HTTP `200` com `Content-Type: image/png` (`0` erros de console/página, `0` falhas em `*-char.png`).
+  - **`1366×768`:** `165.3 FPS` em repouso (`331` frames em `2003 ms`) e `165.4 FPS` durante caminhada pelo Átrio Central (`331` frames em `2001 ms`), com `scrollHeight=768 === innerHeight=768` (`scrollLocked=true`).
+  - **`1920×1080`:** `165.5 FPS` (`331` frames em `2000 ms`), `scrollHeight=1080 === innerHeight=1080` (`scrollLocked=true`), zoom testado de `69%` a `133%` (`81%`, `96%`, `113%`, `133%`) sem colisão de crachás com cabeçalhos das salas.
+  - Alternância `▶ Hora do Trabalho` ↔ `☕ Intervalo` e envio de mensagem no chat ao vivo (`IA Cloud · gemini-flash-lite-latest`, `APPROVED`) validados com deslocamento pelo Átrio Central; clique direto nos personagens no `<canvas>` sincronizou o Inspetor lateral exibindo os retratos `*-idle.webp` (`512×512`).
