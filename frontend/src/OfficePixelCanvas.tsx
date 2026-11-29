@@ -66,9 +66,15 @@ const SPRITE_W = 28;
 const SPRITE_H = 42;
 const DRAW_W = 42;
 const DRAW_H = 63;
-const CHAR_DRAW_W = 38;
-const CHAR_DRAW_H = 52;
-type CharSpriteCache = Partial<Record<OfficeAgentId, HTMLImageElement>>;
+const CHAR_DRAW_W = 34;
+const CHAR_DRAW_H = 46;
+const CHAR_POSE_IDLE = 0;
+const CHAR_POSE_WALK_A = 1;
+const CHAR_POSE_WALK_B = 2;
+const CHAR_POSE_WORK_A = 3;
+const CHAR_POSE_WORK_B = 4;
+const CHAR_POSE_COUNT = 5;
+type CharAtlasCache = Partial<Record<OfficeAgentId, HTMLCanvasElement>>;
 // Verified natural facing direction of each 96x128 *-char.png artwork:
 const CHAR_NATURAL_FACING: Record<OfficeAgentId, 1 | -1> = {
   coordinator: -1,
@@ -141,25 +147,33 @@ const HOME_ROOM: Record<OfficeAgentId, string> = {
 };
 
 const WORK_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 334, y: 304 },
-  ingest: { x: 488, y: 298 },
-  security: { x: 668, y: 302 },
-  supervisor: { x: 822, y: 302 },
-  customer: { x: 1124, y: 304 },
-  professor: { x: 365, y: 594 },
-  personas: { x: 938, y: 636 },
-  bugger: { x: 1156, y: 636 },
+  coordinator: { x: 334, y: 254 },
+  ingest: { x: 487, y: 252 },
+  security: { x: 668, y: 254 },
+  supervisor: { x: 822, y: 254 },
+  customer: { x: 1124, y: 254 },
+  professor: { x: 365, y: 556 },
+  personas: { x: 938, y: 570 },
+  bugger: { x: 1156, y: 572 },
 };
 
 const SOCIAL_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 334, y: 304 },
-  ingest: { x: 770, y: 540 },
-  security: { x: 668, y: 302 },
-  supervisor: { x: 566, y: 540 },
-  customer: { x: 1124, y: 304 },
-  professor: { x: 365, y: 594 },
-  personas: { x: 572, y: 686 },
-  bugger: { x: 772, y: 686 },
+  coordinator: { x: 334, y: 254 },
+  ingest: { x: 722, y: 556 },
+  security: { x: 668, y: 254 },
+  supervisor: { x: 610, y: 556 },
+  customer: { x: 1124, y: 254 },
+  professor: { x: 365, y: 556 },
+  personas: { x: 578, y: 694 },
+  bugger: { x: 766, y: 694 },
+};
+
+const DESK_SIDE_WAYPOINTS: Partial<Record<OfficeAgentId, Point>> = {
+  coordinator: { x: 378, y: 278 },
+  ingest: { x: 440, y: 278 },
+  security: { x: 716, y: 278 },
+  supervisor: { x: 774, y: 278 },
+  customer: { x: 1076, y: 278 },
 };
 
 const TRACE_AGENT: Record<string, OfficeAgentId> = {
@@ -207,17 +221,30 @@ function zoneDoor(zoneId: string): Point {
   return room ? { x: room.doorX, y: room.doorY } : LOUNGE_DOOR;
 }
 
-function buildCorridorPath(fromZone: string, toPoint: Point, toZone: string): Point[] {
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function buildCorridorPath(agentId: OfficeAgentId, fromZone: string, toPoint: Point, toZone: string): Point[] {
   if (fromZone === toZone) return [toPoint];
   const fromDoor = zoneDoor(fromZone);
   const toDoor = zoneDoor(toZone);
-  const raw: Point[] = [
+  const deskSide = DESK_SIDE_WAYPOINTS[agentId];
+  const raw: Point[] = [];
+  if (deskSide && fromZone === HOME_ROOM[agentId]) {
+    raw.push(deskSide);
+  }
+  raw.push(
     fromDoor,
     { x: fromDoor.x, y: ATRIUM_Y },
     { x: toDoor.x, y: ATRIUM_Y },
     toDoor,
-    toPoint,
-  ];
+  );
+  if (deskSide && toZone === HOME_ROOM[agentId]) {
+    raw.push(deskSide);
+  }
+  raw.push(toPoint);
   const deduped: Point[] = [];
   for (const pt of raw) {
     const prev = deduped[deduped.length - 1];
@@ -546,6 +573,96 @@ function buildAgentSpriteAtlas(): SpriteAtlas {
   return atlas;
 }
 
+function buildArticulatedCharAtlas(img: HTMLImageElement): HTMLCanvasElement {
+  const baseW = 30;
+  const baseH = 42;
+  const base = document.createElement('canvas');
+  base.width = baseW;
+  base.height = baseH;
+  const bctx = base.getContext('2d')!;
+  bctx.imageSmoothingEnabled = true;
+  bctx.imageSmoothingQuality = 'medium';
+  bctx.drawImage(img, 0, 0, baseW, baseH);
+
+  // Pixel-snap: hard alpha threshold + subtle 12-step quantization to match 16x16 tileset
+  const imgData = bctx.getImageData(0, 0, baseW, baseH);
+  const data = imgData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 105) {
+      data[i + 3] = 0;
+    } else {
+      data[i] = Math.min(255, Math.round(data[i] / 12) * 12);
+      data[i + 1] = Math.min(255, Math.round(data[i + 1] / 12) * 12);
+      data[i + 2] = Math.min(255, Math.round(data[i + 2] / 12) * 12);
+      data[i + 3] = 255;
+    }
+  }
+  bctx.putImageData(imgData, 0, 0);
+
+  const sheet = document.createElement('canvas');
+  sheet.width = CHAR_DRAW_W * CHAR_POSE_COUNT;
+  sheet.height = CHAR_DRAW_H;
+  const sctx = sheet.getContext('2d')!;
+  sctx.imageSmoothingEnabled = false;
+
+  for (let poseIdx = 0; poseIdx < CHAR_POSE_COUNT; poseIdx++) {
+    const frame = document.createElement('canvas');
+    frame.width = CHAR_DRAW_W;
+    frame.height = CHAR_DRAW_H;
+    const fctx = frame.getContext('2d')!;
+    fctx.imageSmoothingEnabled = false;
+
+    if (poseIdx === CHAR_POSE_IDLE) {
+      fctx.drawImage(base, 0, 0, baseW, baseH, 2, 2, baseW, baseH);
+    } else if (poseIdx === CHAR_POSE_WALK_A) {
+      // Left stride forward
+      fctx.drawImage(base, 0, 28, 15, 14, 0, 29, 15, 14);
+      fctx.drawImage(base, 15, 28, 15, 14, 19, 30, 15, 14);
+      fctx.drawImage(base, 9, 16, 12, 12, 11, 17, 12, 12);
+      fctx.drawImage(base, 0, 16, 9, 12, 3, 18, 9, 12);
+      fctx.drawImage(base, 21, 16, 9, 12, 22, 17, 9, 12);
+      fctx.drawImage(base, 0, 0, 30, 16, 2, 1, 30, 16);
+    } else if (poseIdx === CHAR_POSE_WALK_B) {
+      // Right stride forward
+      fctx.drawImage(base, 0, 28, 15, 14, 4, 30, 15, 14);
+      fctx.drawImage(base, 15, 28, 15, 14, 15, 29, 15, 14);
+      fctx.drawImage(base, 9, 16, 12, 12, 11, 17, 12, 12);
+      fctx.drawImage(base, 0, 16, 9, 12, 1, 17, 9, 12);
+      fctx.drawImage(base, 21, 16, 9, 12, 24, 18, 9, 12);
+      fctx.drawImage(base, 0, 0, 30, 16, 2, 1, 30, 16);
+    } else {
+      // Seated WORK_A / WORK_B with alternating typing arms & cyan uniform reflection
+      fctx.drawImage(base, 0, 28, 30, 10, 2, 33, 30, 9);
+      fctx.drawImage(base, 9, 16, 12, 12, 11, 21, 12, 12);
+      if (poseIdx === CHAR_POSE_WORK_A) {
+        fctx.drawImage(base, 0, 16, 9, 12, 3, 20, 9, 12);
+        fctx.drawImage(base, 21, 16, 9, 12, 23, 22, 9, 12);
+      } else {
+        fctx.drawImage(base, 0, 16, 9, 12, 2, 22, 9, 12);
+        fctx.drawImage(base, 21, 16, 9, 12, 22, 20, 9, 12);
+      }
+      fctx.drawImage(base, 0, 0, 30, 16, 2, 5, 30, 16);
+
+      // Subtle cyan monitor/scanner reflection on seated upper torso (y=21..31)
+      const fImg = fctx.getImageData(0, 21, CHAR_DRAW_W, 11);
+      const fd = fImg.data;
+      for (let i = 0; i < fd.length; i += 4) {
+        if (fd[i + 3] > 0) {
+          fd[i] = Math.round(fd[i] * 0.82);
+          fd[i + 1] = Math.round(fd[i + 1] * 0.82 + 240 * 0.18);
+          fd[i + 2] = Math.round(fd[i + 2] * 0.82 + 255 * 0.18);
+        }
+      }
+      fctx.putImageData(fImg, 0, 21);
+    }
+
+    applyDarkOutline(frame);
+    sctx.drawImage(frame, poseIdx * CHAR_DRAW_W, 0);
+  }
+
+  return sheet;
+}
+
 function drawTileSprite(
   ctx: CanvasRenderingContext2D,
   tiles: TileCache,
@@ -789,23 +906,16 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   r(ctx, CYAN, 648, 452, 4, 4, 0.85);
   r(ctx, CYAN, 692, 452, 4, 4, 0.85);
 
-  // 01 Reception
+  // 01 Reception (chairs behind desks; foreground desk & SCAN unit drawn dynamically in Y-sorted pass)
   r(ctx, '#163859', 268, 198, 260, 134, 0.55);
   sr(ctx, CYAN, 268, 198, 260, 134, 1, 0.35);
   drawTileSprite(ctx, tiles, 'clock', 374, 134, 2);
-  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 302, 224, 2)) {
-    drawFallbackDesk(ctx, 294, 240, 84);
-  }
-  drawTileSprite(ctx, tiles, 'mug', 344, 224, 1.5);
+  drawTileSprite(ctx, tiles, 'chair_office_down', 322, 198, 1.5);
+  drawTileSprite(ctx, tiles, 'chair_office_down', 475, 198, 1.5);
   drawTileSprite(ctx, tiles, 'printer', 406, 226, 2);
   drawTileSprite(ctx, tiles, 'trash_bin', 274, 296, 1.75);
   drawTileSprite(ctx, tiles, 'sofa', 234, 174, 1.5);
   drawTileSprite(ctx, tiles, 'plant_big', 506, 156, 1.6);
-  r(ctx, '#0a192f', 454, 218, 66, 44);
-  sr(ctx, CYAN, 454, 218, 66, 44, 1.5, 0.85);
-  r(ctx, '#102640', 460, 224, 54, 24);
-  r(ctx, CYAN, 466, 232, 42, 4, 0.55);
-  txt(ctx, 'SCAN', 487, 255, CYAN, 8, 'center');
   r(ctx, '#071324', 340, 140, 100, 16);
   txt(ctx, 'CORTÉX TRIAGEM', 390, 148, CYAN, 8, 'center');
 
@@ -817,13 +927,8 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   sr(ctx, CYAN, 612, 166, 28, 54, 1, 0.45);
   drawTileSprite(ctx, tiles, 'whiteboard', 710, 156, 1.75);
   drawTileSprite(ctx, tiles, 'filing_cabinet', 862, 160, 1.75);
-  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 636, 224, 2)) {
-    drawFallbackDesk(ctx, 634, 240, 80);
-  }
-  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 790, 224, 2)) {
-    drawFallbackDesk(ctx, 768, 240, 80);
-  }
-  drawTileSprite(ctx, tiles, 'laptop_open', 762, 234, 1.75);
+  drawTileSprite(ctx, tiles, 'chair_office_down', 656, 198, 1.5);
+  drawTileSprite(ctx, tiles, 'chair_office_down', 810, 198, 1.5);
   r(ctx, '#0e223d', 710, 136, 64, 17);
   txt(ctx, 'AUDIT', 742, 145, WHITE, 9, 'center');
 
@@ -841,10 +946,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   txt(ctx, 'RAG 20M', 1085, 224, CYAN, 7, 'center');
   drawTileSprite(ctx, tiles, 'filing_cabinet', 1114, 160, 1.75);
   drawTileSprite(ctx, tiles, 'plant_big', 1196, 156, 1.65);
-  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 1092, 224, 2)) {
-    drawFallbackDesk(ctx, 1076, 240, 84);
-  }
-  drawTileSprite(ctx, tiles, 'mug', 1152, 234, 1.5);
+  drawTileSprite(ctx, tiles, 'chair_office_down', 1112, 198, 1.5);
 
   // 04 Socratic Classroom
   r(ctx, '#183e35', 274, 464, 186, 26);
@@ -853,9 +955,7 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   r(ctx, '#18374d', 252, 526, 226, 188, 0.55);
   drawTileSprite(ctx, tiles, 'bookshelf', 224, 492, 1.5);
   drawTileSprite(ctx, tiles, 'plant_small', 468, 496, 2);
-  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 333, 520, 2)) {
-    drawFallbackDesk(ctx, 323, 536, 84);
-  }
+  drawTileSprite(ctx, tiles, 'chair_office_down', 353, 502, 1.5);
   for (const [dx, dy] of [[266, 614], [398, 614], [266, 672], [398, 672]] as const) {
     if (!drawTileSprite(ctx, tiles, 'desk', dx, dy, 1.75)) {
       r(ctx, '#8f6342', dx, dy, 48, 22);
@@ -894,26 +994,126 @@ function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
   r(ctx, CYAN, 1044, 490, 3, 246, 0.45);
   drawTileSprite(ctx, tiles, 'whiteboard', 892, 464, 1.75);
   drawTileSprite(ctx, tiles, 'box_stack', 996, 486, 1.65);
-  r(ctx, '#9f7045', 854, 566, 168, 24);
-  for (let i = 0; i < 5; i++) {
-    const tx = 864 + i * 32;
-    r(ctx, '#071324', tx, 548, 22, 16);
-    r(ctx, CYAN, tx + 3, 551, 16, 10, 0.72);
-    txt(ctx, `#${i + 1}`, tx + 11, 578, WHITE, 7, 'center');
-  }
-  drawTileSprite(ctx, tiles, 'chair_office_up', 924, 628, 1.5);
+  drawTileSprite(ctx, tiles, 'chair_office_down', 926, 514, 1.5);
 
   r(ctx, '#0e223d', 1068, 462, 86, 22);
   txt(ctx, 'UI MAP', 1111, 473, CYAN, 8, 'center');
   drawTileSprite(ctx, tiles, 'clock', 1168, 462, 1.6);
   drawTileSprite(ctx, tiles, 'filing_cabinet', 1216, 486, 1.75);
-  if (!drawTileSprite(ctx, tiles, 'desk_monitor', 1124, 542, 2)) {
-    drawFallbackDesk(ctx, 1114, 558, 84);
-  }
+  drawTileSprite(ctx, tiles, 'chair_office_down', 1144, 516, 1.5);
   drawTileSprite(ctx, tiles, 'printer', 1072, 562, 2);
   drawTileSprite(ctx, tiles, 'plant_big', 1198, 666, 1.5);
 
   return off;
+}
+
+const FOREGROUND_STATIONS: readonly { id: OfficeAgentId; sortY: number }[] = [
+  { id: 'ingest', sortY: 268 },
+  { id: 'coordinator', sortY: 272 },
+  { id: 'security', sortY: 272 },
+  { id: 'supervisor', sortY: 272 },
+  { id: 'customer', sortY: 272 },
+  { id: 'professor', sortY: 574 },
+  { id: 'personas', sortY: 582 },
+  { id: 'bugger', sortY: 590 },
+];
+
+function drawForegroundStation(
+  ctx: CanvasRenderingContext2D,
+  tiles: TileCache,
+  stationId: OfficeAgentId,
+  isCurrentWorking: boolean,
+  isIngestScanning: boolean,
+  simTime: number,
+): void {
+  const pulse = 0.55 + 0.45 * Math.sin(simTime * 7.5);
+  switch (stationId) {
+    case 'coordinator':
+      if (!drawTileSprite(ctx, tiles, 'desk_monitor', 302, 234, 2)) {
+        drawFallbackDesk(ctx, 294, 250, 84);
+      }
+      drawTileSprite(ctx, tiles, 'mug', 346, 238, 1.4);
+      if (isCurrentWorking) {
+        r(ctx, CYAN, 318, 236, 30, 18, 0.25 * pulse);
+        sr(ctx, CYAN, 300, 234, 68, 44, 1.5, 0.7 * pulse);
+      }
+      break;
+    case 'ingest': {
+      r(ctx, '#0a192f', 454, 234, 66, 44);
+      sr(ctx, CYAN, 454, 234, 66, 44, 1.5, isCurrentWorking || isIngestScanning ? 0.95 : 0.8);
+      r(ctx, '#102640', 460, 240, 54, 24);
+      r(ctx, CYAN, 466, 248, 42, 4, 0.55);
+      txt(ctx, 'SCAN', 487, 271, CYAN, 8, 'center');
+      if (isIngestScanning) {
+        const beamSpeed = isCurrentWorking ? 8.2 : 3.4;
+        const beamAlpha = isCurrentWorking ? 0.94 : 0.52;
+        const beamY = 241 + Math.round(((Math.sin(simTime * beamSpeed) + 1) / 2) * 20);
+        r(ctx, CYAN, 461, beamY, 52, 3, beamAlpha);
+        r(ctx, WHITE, 465, beamY + 1, 44, 1, beamAlpha * 0.9);
+      }
+      break;
+    }
+    case 'security':
+      if (!drawTileSprite(ctx, tiles, 'desk_monitor', 636, 234, 2)) {
+        drawFallbackDesk(ctx, 634, 250, 80);
+      }
+      if (isCurrentWorking) {
+        r(ctx, CYAN, 652, 236, 30, 18, 0.25 * pulse);
+        sr(ctx, CYAN, 634, 234, 68, 44, 1.5, 0.7 * pulse);
+      }
+      break;
+    case 'supervisor':
+      if (!drawTileSprite(ctx, tiles, 'desk_monitor', 790, 234, 2)) {
+        drawFallbackDesk(ctx, 768, 250, 80);
+      }
+      drawTileSprite(ctx, tiles, 'laptop_open', 776, 246, 1.5);
+      if (isCurrentWorking) {
+        r(ctx, CYAN, 806, 236, 30, 18, 0.25 * pulse);
+        sr(ctx, CYAN, 788, 234, 68, 44, 1.5, 0.7 * pulse);
+      }
+      break;
+    case 'customer':
+      if (!drawTileSprite(ctx, tiles, 'desk_monitor', 1092, 234, 2)) {
+        drawFallbackDesk(ctx, 1076, 250, 84);
+      }
+      drawTileSprite(ctx, tiles, 'mug', 1144, 244, 1.4);
+      if (isCurrentWorking) {
+        r(ctx, CYAN, 1108, 236, 30, 18, 0.25 * pulse);
+        sr(ctx, CYAN, 1090, 234, 68, 44, 1.5, 0.7 * pulse);
+      }
+      break;
+    case 'professor':
+      if (!drawTileSprite(ctx, tiles, 'desk_monitor', 333, 536, 2)) {
+        drawFallbackDesk(ctx, 323, 552, 84);
+      }
+      if (isCurrentWorking) {
+        r(ctx, CYAN, 349, 538, 30, 18, 0.25 * pulse);
+        sr(ctx, CYAN, 331, 536, 68, 44, 1.5, 0.7 * pulse);
+        sr(ctx, CYAN, 274, 464, 186, 26, 2, 0.65 * pulse);
+      }
+      break;
+    case 'personas':
+      r(ctx, '#9f7045', 854, 566, 168, 24);
+      for (let i = 0; i < 5; i++) {
+        const tx = 864 + i * 32;
+        r(ctx, '#071324', tx, 548, 22, 16);
+        r(ctx, CYAN, tx + 3, 551, 16, 10, isCurrentWorking ? 0.65 + 0.35 * pulse : 0.72);
+        txt(ctx, `#${i + 1}`, tx + 11, 578, WHITE, 7, 'center');
+      }
+      if (isCurrentWorking) {
+        sr(ctx, CYAN, 854, 546, 168, 46, 1.5, 0.7 * pulse);
+      }
+      break;
+    case 'bugger':
+      if (!drawTileSprite(ctx, tiles, 'desk_monitor', 1124, 552, 2)) {
+        drawFallbackDesk(ctx, 1114, 568, 84);
+      }
+      if (isCurrentWorking) {
+        r(ctx, CYAN, 1140, 554, 30, 18, 0.25 * pulse);
+        sr(ctx, CYAN, 1122, 552, 68, 44, 1.5, 0.7 * pulse);
+      }
+      break;
+  }
 }
 
 function steppedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, s = 3): void {
@@ -972,6 +1172,8 @@ type LabelBox = {
   y: number;
   w: number;
   h: number;
+  anchorX: number;
+  anchorY: number;
   label: string;
 };
 
@@ -979,31 +1181,19 @@ function rectsOverlap(a: RectBox, b: RectBox, padX = 6, padY = 4): boolean {
   return a.x < b.x + b.w + padX && a.x + a.w + padX > b.x && a.y < b.y + b.h + padY && a.y + a.h + padY > b.y;
 }
 
-function clampLabelToView(box: LabelBox, viewW: number, viewH: number): void {
-  box.x = Math.max(6, Math.min(viewW - box.w - 6, box.x));
-  box.y = Math.max(48, Math.min(viewH - box.h - 6, box.y));
+function nudgeBounded(box: LabelBox, nx: number, ny: number): void {
+  const maxNudge = 26;
+  box.x = Math.max(box.anchorX - maxNudge, Math.min(box.anchorX + maxNudge, nx));
+  box.y = Math.max(box.anchorY - maxNudge, Math.min(box.anchorY + maxNudge, ny));
 }
 
-function pushClearOfObstacles(box: LabelBox, obstacles: readonly RectBox[], viewW: number, viewH: number): void {
+function pushClearOfObstacles(box: LabelBox, obstacles: readonly RectBox[]): void {
   for (const obs of obstacles) {
     if (!rectsOverlap(box, obs, 4, 3)) continue;
     const belowY = obs.y + obs.h + 4;
     const aboveY = obs.y - box.h - 4;
-    const canBelow = belowY + box.h <= viewH - 6;
-    const canAbove = aboveY >= 48;
-    if (canBelow && canAbove) {
-      box.y = Math.abs(belowY - box.y) <= Math.abs(aboveY - box.y) ? belowY : aboveY;
-    } else if (canBelow) {
-      box.y = belowY;
-    } else if (canAbove) {
-      box.y = aboveY;
-    } else {
-      const rightX = obs.x + obs.w + 6;
-      const leftX = obs.x - box.w - 6;
-      if (rightX + box.w <= viewW - 6) box.x = rightX;
-      else if (leftX >= 6) box.x = leftX;
-    }
-    clampLabelToView(box, viewW, viewH);
+    const nextY = Math.abs(belowY - box.y) <= Math.abs(aboveY - box.y) ? belowY : aboveY;
+    nudgeBounded(box, box.x, nextY);
   }
 }
 
@@ -1012,28 +1202,29 @@ function resolveLabelCollisions(
   viewW: number,
   viewH: number,
   obstacles: readonly RectBox[] = [],
-): void {
+): LabelBox[] {
   boxes.sort((a, b) => a.y - b.y || a.x - b.x);
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < boxes.length; i++) {
       const cur = boxes[i];
-      clampLabelToView(cur, viewW, viewH);
-      pushClearOfObstacles(cur, obstacles, viewW, viewH);
+      pushClearOfObstacles(cur, obstacles);
       for (let j = 0; j < i; j++) {
         const prev = boxes[j];
         if (!rectsOverlap(cur, prev, 6, 4)) continue;
         const pushRight = cur.x >= prev.x;
         const shiftedX = pushRight ? prev.x + prev.w + 8 : prev.x - cur.w - 8;
-        if (shiftedX >= 6 && shiftedX + cur.w <= viewW - 6) {
-          cur.x = shiftedX;
+        if (Math.abs(shiftedX - cur.anchorX) <= 26) {
+          nudgeBounded(cur, shiftedX, cur.y);
         } else {
-          cur.y = Math.min(viewH - cur.h - 6, prev.y + prev.h + 6);
+          nudgeBounded(cur, cur.x, prev.y + prev.h + 5);
         }
-        clampLabelToView(cur, viewW, viewH);
-        pushClearOfObstacles(cur, obstacles, viewW, viewH);
+        pushClearOfObstacles(cur, obstacles);
       }
     }
   }
+  return boxes.filter(
+    box => box.x >= 4 && box.x + box.w <= viewW - 4 && box.y >= 46 && box.y + box.h <= viewH - 4,
+  );
 }
 
 export default function OfficePixelCanvas({
@@ -1057,7 +1248,7 @@ export default function OfficePixelCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const spriteAtlasRef = useRef<SpriteAtlas>({});
-  const charSpritesRef = useRef<CharSpriteCache>({});
+  const charAtlasRef = useRef<CharAtlasCache>({});
   const tileCacheRef = useRef<TileCache>({});
   const hitBoxesRef = useRef<HitBox[]>([]);
   const ingestPulseUntilRef = useRef(0);
@@ -1097,6 +1288,8 @@ export default function OfficePixelCanvas({
     goalKey: string;
     waypoints: Point[];
     wpIndex: number;
+    pathTotalDist: number;
+    pathTraveled: number;
     walkPhase: number;
     idlePhase: number;
     workPhase: number;
@@ -1104,14 +1297,14 @@ export default function OfficePixelCanvas({
   };
 
   const simRef = useRef<Record<OfficeAgentId, SimAgent>>({
-    coordinator: { ...SOCIAL_SPOTS.coordinator, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'reception', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 0.0, workPhase: 0.0, speedRatio: 0 },
-    ingest: { ...SOCIAL_SPOTS.ingest, vx: 0, vy: 0, facing: -1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 0.85, workPhase: 0.7, speedRatio: 0 },
-    security: { ...SOCIAL_SPOTS.security, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'security', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 1.7, workPhase: 1.4, speedRatio: 0 },
-    supervisor: { ...SOCIAL_SPOTS.supervisor, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 2.55, workPhase: 2.1, speedRatio: 0 },
-    customer: { ...SOCIAL_SPOTS.customer, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'customer', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 3.4, workPhase: 2.8, speedRatio: 0 },
-    professor: { ...SOCIAL_SPOTS.professor, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'classroom', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 4.25, workPhase: 3.5, speedRatio: 0 },
-    personas: { ...SOCIAL_SPOTS.personas, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 5.1, workPhase: 4.2, speedRatio: 0 },
-    bugger: { ...SOCIAL_SPOTS.bugger, vx: 0, vy: 0, facing: -1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, walkPhase: 0, idlePhase: 5.95, workPhase: 4.9, speedRatio: 0 },
+    coordinator: { ...SOCIAL_SPOTS.coordinator, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'reception', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 0.0, workPhase: 0.0, speedRatio: 0 },
+    ingest: { ...SOCIAL_SPOTS.ingest, vx: 0, vy: 0, facing: -1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 0.85, workPhase: 0.7, speedRatio: 0 },
+    security: { ...SOCIAL_SPOTS.security, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'security', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 1.7, workPhase: 1.4, speedRatio: 0 },
+    supervisor: { ...SOCIAL_SPOTS.supervisor, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 2.55, workPhase: 2.1, speedRatio: 0 },
+    customer: { ...SOCIAL_SPOTS.customer, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'customer', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 3.4, workPhase: 2.8, speedRatio: 0 },
+    professor: { ...SOCIAL_SPOTS.professor, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'classroom', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 4.25, workPhase: 3.5, speedRatio: 0 },
+    personas: { ...SOCIAL_SPOTS.personas, vx: 0, vy: 0, facing: 1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 5.1, workPhase: 4.2, speedRatio: 0 },
+    bugger: { ...SOCIAL_SPOTS.bugger, vx: 0, vy: 0, facing: -1, mode: 'IDLE', currentZone: 'lounge', goalKey: '', waypoints: [], wpIndex: 0, pathTotalDist: 0, pathTraveled: 0, walkPhase: 0, idlePhase: 5.95, workPhase: 4.9, speedRatio: 0 },
   });
 
   const dragRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
@@ -1212,7 +1405,7 @@ export default function OfficePixelCanvas({
           img.src = charPath;
           img.onload = () => {
             if (cancelled) return;
-            charSpritesRef.current[agentId] = img;
+            charAtlasRef.current[agentId] = buildArticulatedCharAtlas(img);
             drawLatest?.(performance.now());
           };
         }
@@ -1272,6 +1465,8 @@ export default function OfficePixelCanvas({
     let frameId = 0;
     let lastTime = performance.now();
     let simTime = 0;
+    let fpsFrames = 0;
+    let fpsWindowStart = performance.now();
 
     const drawFrame = (now: number) => {
       const dt = Math.max(0, Math.min((now - lastTime) / 1000, 0.05));
@@ -1388,21 +1583,15 @@ export default function OfficePixelCanvas({
       const isIngestScanning = (isStreamRunning && currentAgent === 'ingest' && !isAlert)
         || now < ingestPulseUntilRef.current
         || isIngestWorkingInRoom;
-      if (isIngestScanning) {
-        const beamSpeed = currentAgent === 'ingest' || now < ingestPulseUntilRef.current ? 8.2 : 3.4;
-        const beamAlpha = currentAgent === 'ingest' || now < ingestPulseUntilRef.current ? 0.94 : 0.48;
-        const beamY = 225 + Math.round(((Math.sin(simTime * beamSpeed) + 1) / 2) * 20);
-        r(ctx, CYAN, 461, beamY, 52, 3, beamAlpha);
-        r(ctx, WHITE, 465, beamY + 1, 44, 1, beamAlpha * 0.9);
-      }
 
-      const renderQueue: Array<{
+      type RenderAgentItem = {
         agentId: OfficeAgentId;
         roomId: string;
         x: number;
         feetY: number;
         facing: 1 | -1;
         mode: AgentVisualState;
+        isCurrent: boolean;
         isPingPong: boolean;
         hasSseBubble: boolean;
         detail: string;
@@ -1413,7 +1602,8 @@ export default function OfficePixelCanvas({
         speedRatio: number;
         currentZone: string;
         drawH: number;
-      }> = [];
+      };
+      const renderQueue: RenderAgentItem[] = [];
 
       for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
         const roomId = HOME_ROOM[agentId];
@@ -1451,18 +1641,27 @@ export default function OfficePixelCanvas({
         const goalKey = `${targetZone}:${targetPos.x}:${targetPos.y}`;
         if (sim.goalKey !== goalKey) {
           sim.goalKey = goalKey;
-          sim.waypoints = buildCorridorPath(sim.currentZone, targetPos, targetZone);
+          sim.waypoints = buildCorridorPath(agentId, sim.currentZone, targetPos, targetZone);
           sim.wpIndex = 0;
+          let totalDist = 0;
+          let px0 = sim.x;
+          let py0 = sim.y;
+          for (const wp of sim.waypoints) {
+            totalDist += Math.hypot(wp.x - px0, wp.y - py0);
+            px0 = wp.x;
+            py0 = wp.y;
+          }
+          sim.pathTotalDist = totalDist;
+          sim.pathTraveled = 0;
         }
 
         let renderMode: AgentVisualState = targetMode;
         if (sim.wpIndex < sim.waypoints.length) {
-          const lastWp = sim.waypoints[sim.waypoints.length - 1];
-          const finalDist = Math.hypot(lastWp.x - sim.x, lastWp.y - sim.y);
-          const easeFactor = sim.wpIndex === sim.waypoints.length - 1 && finalDist < 44
-            ? Math.max(0.32, finalDist / 44)
-            : 1;
-          const effectiveSpeed = AGENT_SPEEDS[agentId] * easeFactor;
+          const remDist = Math.max(0, sim.pathTotalDist - sim.pathTraveled);
+          const accel = 0.35 + 0.65 * smoothstep(0, 36, sim.pathTraveled);
+          const decel = 0.30 + 0.70 * smoothstep(0, 48, remDist);
+          const speedFactor = Math.min(accel, decel);
+          const effectiveSpeed = AGENT_SPEEDS[agentId] * speedFactor;
           let remaining = effectiveSpeed * dt;
           while (remaining > 0 && sim.wpIndex < sim.waypoints.length) {
             const wp = sim.waypoints[sim.wpIndex];
@@ -1472,6 +1671,7 @@ export default function OfficePixelCanvas({
             if (dist <= remaining) {
               sim.x = wp.x;
               sim.y = wp.y;
+              sim.pathTraveled += dist;
               remaining -= dist;
               sim.wpIndex += 1;
             } else {
@@ -1479,6 +1679,7 @@ export default function OfficePixelCanvas({
               const uy = dy / dist;
               sim.x += ux * remaining;
               sim.y += uy * remaining;
+              sim.pathTraveled += remaining;
               sim.vx = ux * effectiveSpeed;
               sim.vy = uy * effectiveSpeed;
               if (Math.abs(sim.vx) > 1.5) sim.facing = sim.vx >= 0 ? 1 : -1;
@@ -1488,8 +1689,8 @@ export default function OfficePixelCanvas({
           if (sim.wpIndex < sim.waypoints.length) {
             renderMode = 'WALKING';
             isPingPong = false;
-            sim.speedRatio = easeFactor;
-            sim.walkPhase += dt * (11.5 * (0.55 + 0.45 * easeFactor));
+            sim.speedRatio = speedFactor;
+            sim.walkPhase += dt * (9.5 * (0.45 + 0.55 * speedFactor));
           } else {
             sim.vx = 0;
             sim.vy = 0;
@@ -1525,17 +1726,7 @@ export default function OfficePixelCanvas({
                   ? 'Em expediente na estação'
                   : 'Em atendimento';
 
-        if (renderMode === 'WORKING' && isCurrent) {
-          const pulse = 0.55 + 0.45 * Math.sin(simTime * 7.5);
-          const ws = WORK_SPOTS[agentId];
-          r(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 0.16 * pulse);
-          sr(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 2, 0.75 * pulse);
-          if (agentId === 'professor') {
-            sr(ctx, CYAN, 274, 464, 186, 26, 2, 0.65 * pulse);
-          }
-        }
-
-        const hasCharLoaded = Boolean(charSpritesRef.current[agentId]?.complete && charSpritesRef.current[agentId]?.naturalWidth);
+        const hasCharLoaded = Boolean(charAtlasRef.current[agentId]);
         renderQueue.push({
           agentId,
           roomId,
@@ -1543,6 +1734,7 @@ export default function OfficePixelCanvas({
           feetY: sim.y,
           facing: sim.facing,
           mode: renderMode,
+          isCurrent,
           isPingPong,
           hasSseBubble,
           detail,
@@ -1556,12 +1748,37 @@ export default function OfficePixelCanvas({
         });
       }
 
-      renderQueue.sort((a, b) => a.feetY - b.feetY);
+      const workingByAgent: Partial<Record<OfficeAgentId, boolean>> = {};
+      for (const item of renderQueue) {
+        workingByAgent[item.agentId] = item.mode === 'WORKING' && item.isCurrent;
+      }
+
+      type SceneLayerItem =
+        | { kind: 'agent'; sortY: number; item: RenderAgentItem }
+        | { kind: 'station'; sortY: number; id: OfficeAgentId };
+      const sceneLayers: SceneLayerItem[] = [
+        ...renderQueue.map(item => ({ kind: 'agent' as const, sortY: item.feetY, item })),
+        ...FOREGROUND_STATIONS.map(stItem => ({ kind: 'station' as const, sortY: stItem.sortY, id: stItem.id })),
+      ];
+      sceneLayers.sort((a, b) => a.sortY - b.sortY || (a.kind === 'agent' ? -1 : 1));
 
       const worldBoxes: HitBox[] = [];
-      for (const item of renderQueue) {
-        const charImg = charSpritesRef.current[item.agentId];
-        const hasChar = Boolean(charImg && charImg.complete && charImg.naturalWidth > 0);
+      for (const layer of sceneLayers) {
+        if (layer.kind === 'station') {
+          drawForegroundStation(
+            ctx,
+            tileCacheRef.current,
+            layer.id,
+            Boolean(workingByAgent[layer.id]),
+            isIngestScanning,
+            simTime,
+          );
+          continue;
+        }
+
+        const item = layer.item;
+        const charAtlas = charAtlasRef.current[item.agentId];
+        const hasChar = Boolean(charAtlas);
         const drawW = hasChar ? CHAR_DRAW_W : DRAW_W;
         const drawH = hasChar ? CHAR_DRAW_H : DRAW_H;
         const anchorOffset = hasChar ? 3 : 5;
@@ -1575,10 +1792,10 @@ export default function OfficePixelCanvas({
 
         if (item.mode === 'WALKING') {
           const srRatio = Math.max(0.35, item.speedRatio);
-          stepBounce = Math.abs(Math.sin(item.walkPhase)) * 3.8 * srRatio;
-          tilt = Math.max(-0.065, Math.min(0.065, Math.sin(item.walkPhase) * 0.045 * srRatio + item.facing * 0.02 * srRatio));
-          scaleY = 1 + Math.sin(item.walkPhase * 2) * 0.015 * srRatio;
-          scaleX = 1 - Math.sin(item.walkPhase * 2) * 0.01 * srRatio;
+          stepBounce = Math.abs(Math.sin(item.walkPhase)) * 2.4 * srRatio;
+          tilt = Math.max(-0.045, Math.min(0.045, Math.sin(item.walkPhase) * 0.032 * srRatio + item.facing * 0.014 * srRatio));
+          scaleY = 1 + Math.sin(item.walkPhase * 2) * 0.012 * srRatio;
+          scaleX = 1 - Math.sin(item.walkPhase * 2) * 0.008 * srRatio;
         } else if (item.mode === 'IDLE') {
           scaleY = 1 + Math.sin(item.idlePhase) * 0.018;
           scaleX = 1 - Math.sin(item.idlePhase) * 0.008;
@@ -1586,15 +1803,15 @@ export default function OfficePixelCanvas({
             tilt = Math.sin(simTime * 5.8 + (item.agentId === 'personas' ? 0 : Math.PI)) * 0.045;
             swayX = Math.sin(simTime * 5.8) * 1.4;
           } else if (item.currentZone === 'lounge') {
-            tilt = Math.sin(item.idlePhase * 0.65) * 0.024;
+            tilt = Math.sin(item.idlePhase * 0.65) * 0.022;
           } else {
             tilt = Math.sin(item.idlePhase * 0.5) * 0.01;
           }
         } else if (item.mode === 'WORKING') {
-          swayY = Math.sin(item.workPhase) * 1.2;
-          swayX = Math.cos(item.workPhase * 0.5) * 0.5;
-          scaleY = 1 + Math.sin(item.idlePhase * 1.1) * 0.012;
-          tilt = Math.sin(item.workPhase * 0.5) * 0.016;
+          swayY = Math.sin(item.workPhase) * 0.8;
+          swayX = Math.cos(item.workPhase * 0.5) * 0.4;
+          scaleY = 1 + Math.sin(item.idlePhase * 1.1) * 0.01;
+          tilt = Math.sin(item.workPhase * 0.5) * 0.012;
         } else if (item.mode === 'WAITING') {
           scaleY = 1 + Math.sin(item.idlePhase) * 0.016;
           tilt = Math.sin(item.idlePhase * 0.7) * 0.014;
@@ -1606,17 +1823,19 @@ export default function OfficePixelCanvas({
         const dx = Math.round(item.x + swayX - drawW / 2);
         const dy = Math.round(item.feetY - stepBounce + swayY - drawH + anchorOffset);
 
-        // Dynamic oval blob shadow anchored to floor (scales down as stepBounce rises)
-        const bounceNorm = Math.min(1, stepBounce / 3.8);
-        const shadowScale = 1 - bounceNorm * 0.25;
-        const shadowAlpha = 0.58 - bounceNorm * 0.22;
-        ctx.save();
-        ctx.globalAlpha = shadowAlpha;
-        ctx.fillStyle = '#040b16';
-        ctx.beginPath();
-        ctx.ellipse(Math.round(item.x), Math.round(item.feetY), 14 * shadowScale, 5.2 * shadowScale, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        // Dynamic oval blob shadow anchored to floor (hidden behind desk when seated WORKING)
+        if (item.mode !== 'WORKING') {
+          const bounceNorm = Math.min(1, stepBounce / 2.4);
+          const shadowScale = 1 - bounceNorm * 0.25;
+          const shadowAlpha = 0.58 - bounceNorm * 0.22;
+          ctx.save();
+          ctx.globalAlpha = shadowAlpha;
+          ctx.fillStyle = '#040b16';
+          ctx.beginPath();
+          ctx.ellipse(Math.round(item.x), Math.round(item.feetY), 13 * shadowScale, 4.8 * shadowScale, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
 
         // Pulsing cyan ground halo & outline for ALERT
         if (item.mode === 'ALERT') {
@@ -1626,7 +1845,7 @@ export default function OfficePixelCanvas({
           ctx.strokeStyle = CYAN;
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.ellipse(Math.round(item.x), Math.round(item.feetY), 17 + alertPulse * 4, 6.5 + alertPulse * 2, 0, 0, Math.PI * 2);
+          ctx.ellipse(Math.round(item.x), Math.round(item.feetY), 16 + alertPulse * 4, 6 + alertPulse * 2, 0, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
           sr(ctx, CYAN, dx - 4, dy - 4, drawW + 8, drawH + 8, 2, 0.45 + 0.55 * alertPulse);
@@ -1637,17 +1856,26 @@ export default function OfficePixelCanvas({
         }
 
         const atlas = spriteAtlasRef.current[item.agentId];
-        let poseIndex = 0;
+        let charPose = CHAR_POSE_IDLE;
+        let fallbackPose = 0;
         if (item.mode === 'ALERT') {
-          poseIndex = 6;
+          charPose = CHAR_POSE_IDLE;
+          fallbackPose = 6;
         } else if (item.mode === 'WORKING') {
-          poseIndex = 4 + (Math.floor(simTime * 6.5) % 2);
+          const workSub = Math.floor(item.workPhase / 1.8) % 2;
+          charPose = workSub === 0 ? CHAR_POSE_WORK_A : CHAR_POSE_WORK_B;
+          fallbackPose = 4 + workSub;
         } else if (item.mode === 'WALKING') {
-          poseIndex = 2 + (Math.floor(simTime * 8) % 2);
+          const walkSub = Math.floor(item.walkPhase / Math.PI) % 2;
+          charPose = walkSub === 0 ? CHAR_POSE_WALK_A : CHAR_POSE_WALK_B;
+          fallbackPose = 2 + walkSub;
         } else if (item.isPingPong) {
-          poseIndex = 2 + (Math.floor(simTime * 5) % 2);
+          const ppSub = Math.floor(simTime * 5) % 2;
+          charPose = ppSub === 0 ? CHAR_POSE_WALK_A : CHAR_POSE_WALK_B;
+          fallbackPose = 2 + ppSub;
         } else {
-          poseIndex = Math.floor(simTime * 2.1) % 2;
+          charPose = CHAR_POSE_IDLE;
+          fallbackPose = Math.floor(simTime * 2.1) % 2;
         }
 
         const flipX = hasChar
@@ -1655,17 +1883,31 @@ export default function OfficePixelCanvas({
           : (item.facing < 0 && item.mode === 'WALKING' ? -1 : 1);
 
         ctx.save();
-        ctx.translate(item.x + swayX, item.feetY - stepBounce + swayY);
+        ctx.imageSmoothingEnabled = false;
+        ctx.translate(Math.round(item.x + swayX), Math.round(item.feetY - stepBounce + swayY));
         ctx.rotate(tilt);
         ctx.scale(flipX * scaleX, scaleY);
-        if (hasChar && charImg) {
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(charImg, -CHAR_DRAW_W / 2, -CHAR_DRAW_H + 3, CHAR_DRAW_W, CHAR_DRAW_H);
-          ctx.imageSmoothingEnabled = false;
+        if (hasChar && charAtlas) {
+          ctx.drawImage(
+            charAtlas,
+            charPose * CHAR_DRAW_W,
+            0,
+            CHAR_DRAW_W,
+            CHAR_DRAW_H,
+            -Math.round(CHAR_DRAW_W / 2),
+            -CHAR_DRAW_H + 3,
+            CHAR_DRAW_W,
+            CHAR_DRAW_H,
+          );
+          if (item.mode === 'WORKING' && item.isCurrent) {
+            const glowPulse = 0.14 + 0.14 * Math.sin(simTime * 7.5);
+            ctx.fillStyle = CYAN;
+            ctx.globalAlpha = glowPulse;
+            ctx.fillRect(-7, -23, 14, 11);
+            ctx.globalAlpha = 1;
+          }
         } else if (atlas) {
-          ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(atlas, poseIndex * SPRITE_W, 0, SPRITE_W, SPRITE_H, -DRAW_W / 2, -DRAW_H + 5, DRAW_W, DRAW_H);
+          ctx.drawImage(atlas, fallbackPose * SPRITE_W, 0, SPRITE_W, SPRITE_H, -DRAW_W / 2, -DRAW_H + 5, DRAW_W, DRAW_H);
         } else {
           r(ctx, AGENT_BADGE_COLORS[item.agentId], -12, -DRAW_H + 13, 24, 42);
         }
@@ -1675,12 +1917,12 @@ export default function OfficePixelCanvas({
         // Animated ping-pong paddle or coffee cup for IDLE agents in social wing
         if (item.mode === 'IDLE' && item.isPingPong) {
           const paddleOffset = Math.round(Math.sin(simTime * 6) * 3);
-          const pxPos = item.agentId === 'personas' ? item.x + 17 : item.x - 20;
-          r(ctx, CYAN, pxPos, item.feetY - 26 + paddleOffset, 4, 7);
-          r(ctx, WHITE, pxPos + 1, item.feetY - 19 + paddleOffset, 2, 3);
+          const pxPos = item.agentId === 'personas' ? item.x + 15 : item.x - 18;
+          r(ctx, CYAN, pxPos, item.feetY - 22 + paddleOffset, 4, 7);
+          r(ctx, WHITE, pxPos + 1, item.feetY - 15 + paddleOffset, 2, 3);
         } else if (item.mode === 'IDLE' && (item.agentId === 'supervisor' || item.agentId === 'ingest')) {
           const sip = Math.floor(simTime * 1.6) % 2;
-          r(ctx, WHITE, item.x + 13, item.feetY - 24 - sip * 3, 5, 5);
+          r(ctx, WHITE, item.x + 12, item.feetY - 21 - sip * 3, 5, 5);
         }
 
         if (item.mode === 'WAITING') {
@@ -1712,7 +1954,7 @@ export default function OfficePixelCanvas({
         });
       }
 
-      // Pass 2: crisp screen-space titles, collision-free nameplates, and Habbo bubbles
+      // Pass 2: crisp screen-space titles, anchored collision-free nameplates (viewport-culled), and Habbo bubbles
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.imageSmoothingEnabled = false;
 
@@ -1748,30 +1990,38 @@ export default function OfficePixelCanvas({
         fitRoomBadge('COPA & LOUNGE · PING-PONG', loungeSx, loungeSy, 300 * cam.zoom, CYAN);
       }
 
-      const labelBoxes: LabelBox[] = renderQueue.map(item => {
+      const rawLabelBoxes: LabelBox[] = [];
+      for (const item of renderQueue) {
         const label = st.agentLabels[item.agentId];
-        const pillW = Math.max(66, label.length * 6.5 + 20);
+        const pillW = Math.round(Math.max(66, label.length * 6.5 + 20));
         const sx = item.x * cam.zoom + offsetX;
-        const sy = (item.feetY + 12) * cam.zoom + offsetY;
+        const sy = (item.feetY + (item.mode === 'WORKING' ? 24 : 12)) * cam.zoom + offsetY;
+        if (sx + pillW / 2 < 4 || sx - pillW / 2 > viewW - 4 || sy - 8 < 46 || sy + 7 > viewH - 4) {
+          continue;
+        }
         const pairShift =
           item.agentId === 'supervisor' ? -8
             : item.agentId === 'ingest' ? 8
               : item.agentId === 'personas' ? -6
                 : item.agentId === 'bugger' ? 6
                   : 0;
-        return {
+        const bx = Math.round(sx - pillW / 2 + pairShift);
+        const by = Math.round(sy - 8);
+        rawLabelBoxes.push({
           agentId: item.agentId,
-          x: Math.round(sx - pillW / 2 + pairShift),
-          y: Math.round(sy - 8),
-          w: Math.round(pillW),
+          x: bx,
+          y: by,
+          w: pillW,
           h: 15,
+          anchorX: bx,
+          anchorY: by,
           label,
-        };
-      });
+        });
+      }
 
-      resolveLabelCollisions(labelBoxes, viewW, viewH, roomHeaderRects);
+      const visibleLabelBoxes = resolveLabelCollisions(rawLabelBoxes, viewW, viewH, roomHeaderRects);
 
-      for (const lb of labelBoxes) {
+      for (const lb of visibleLabelBoxes) {
         r(ctx, '#081322', lb.x, lb.y, lb.w, lb.h, 0.92);
         sr(ctx, st.selectedAgentId === lb.agentId ? WHITE : AGENT_BADGE_COLORS[lb.agentId], lb.x, lb.y, lb.w, lb.h, 1, 0.88);
         r(ctx, AGENT_BADGE_COLORS[lb.agentId], lb.x + 5, lb.y + 5, 5, 5);
@@ -1788,12 +2038,23 @@ export default function OfficePixelCanvas({
         if (item.mode !== 'WORKING' && item.mode !== 'ALERT' && item.mode !== 'WAITING') continue;
         const sx = item.x * cam.zoom + offsetX;
         const sy = (item.feetY - item.drawH + 2) * cam.zoom + offsetY;
+        if (sx < 0 || sx > viewW || sy < 46 || sy > viewH) continue;
         if (shownX.some(pxPos => Math.abs(pxPos - sx) < 135)) continue;
         shownX.push(sx);
         drawBubble(ctx, sx, sy, viewW, `${st.agentLabels[item.agentId]} · ${item.bubbleText}`, item.mode === 'ALERT');
       }
 
       hitBoxesRef.current = worldBoxes;
+
+      fpsFrames += 1;
+      if (now - fpsWindowStart >= 1000) {
+        const measuredFps = Math.round((fpsFrames / ((now - fpsWindowStart) / 1000)) * 10) / 10;
+        canvas.dataset.fps = String(measuredFps);
+        canvas.dataset.visibleBadges = String(visibleLabelBoxes.length);
+        canvas.dataset.edgeBadges = String(visibleLabelBoxes.filter(lb => lb.y + lb.h >= viewH - 18).length);
+        fpsFrames = 0;
+        fpsWindowStart = now;
+      }
     };
 
     drawLatest = drawFrame;

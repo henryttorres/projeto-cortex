@@ -20,6 +20,7 @@
 | 13 (60 FPS, Sprites 28×42 Crisp & Cockpit 100dvh) | Concluida | Loop `requestAnimationFrame` desacoplado com `deltaTime` e `ResizeObserver` (`dpr <= 1.5`), sprites procedurais nítidos `28×42` com 7 poses e acessórios dos 8 agentes, zero colisão de crachás, cockpit `100dvh` sem rolagem nem faixa vazia em `1366×768` e `1920×1080`, validado em Playwright (`166 FPS`). |
 | 14 (Turno/Intervalo & Caminhada pelo Átrio 60 FPS) | Concluida | Botão `▶ Hora do Trabalho` ↔ `☕ Intervalo` na barra do palco, disparo automático de turno ao chegar requisição SSE e coreografia por waypoints (`buildCorridorPath`, `142–162 px/s`) atravessando portas e Átrio Central sem cruzar paredes, validada a `165 FPS` em Playwright na branch `dev`. |
 | 15 (Personagens 2.5D/3D `*-char.png` & Cinemática 60 FPS) | Concluida | Integração dos 8 sprites `96×128 RGBA` (`*-char.png`) com validação MIME `image/png`, renderização híbrida (`imageSmoothingEnabled = true` nos personagens `38×52` e `false` no mapa/tiles/HUD), física procedural 60 FPS em `simRef` (sombra dinâmica, `ease-out`, respiração assíncrona, micro-cadência e `ALERT` ciano), anti-colisão de crachás contra cabeçalhos (`70%`–`130%`) e auditoria a `165+ FPS` na branch `dev`. |
+| 16 (Harmonização Pixel-Art `34×46`, Mesas 2.5D & 4 Poses) | Concluida | Pré-processamento pixel-snapped `34×46` (`buildArticulatedCharAtlas`, contorno 1px `#050C18` e 4 poses articuladas em `170×46` mantendo `imageSmoothingEnabled = false`), cadeiras atrás das mesas + bancadas frontais ordenadas por `sortY`, caminhada `smoothstep`, culling de crachás fora do viewport (`data-edge-badges=0` em `183%`) e auditoria a `147–165 FPS` na branch `dev`. |
 
 ## Etapa 0 — evidencias
 
@@ -503,3 +504,21 @@ Nenhum `git push` foi executado.
   - **`1366×768`:** `165.3 FPS` em repouso (`331` frames em `2003 ms`) e `165.4 FPS` durante caminhada pelo Átrio Central (`331` frames em `2001 ms`), com `scrollHeight=768 === innerHeight=768` (`scrollLocked=true`).
   - **`1920×1080`:** `165.5 FPS` (`331` frames em `2000 ms`), `scrollHeight=1080 === innerHeight=1080` (`scrollLocked=true`), zoom testado de `69%` a `133%` (`81%`, `96%`, `113%`, `133%`) sem colisão de crachás com cabeçalhos das salas.
   - Alternância `▶ Hora do Trabalho` ↔ `☕ Intervalo` e envio de mensagem no chat ao vivo (`IA Cloud · gemini-flash-lite-latest`, `APPROVED`) validados com deslocamento pelo Átrio Central; clique direto nos personagens no `<canvas>` sincronizou o Inspetor lateral exibindo os retratos `*-idle.webp` (`512×512`).
+
+## Etapa 16 — Harmonização Pixel-Art (`34×46`), Encaixe 2.5D nas Mesas, 4 Poses Articuladas & Culling de Crachás (`dev`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Atlas articulado pixel-snapped (`buildArticulatedCharAtlas`):** downscale de cada `*-char.png` para `30×42` com threshold rígido de alpha (`< 105 -> 0`, opaco `255`), quantização leve de cor (passo `12`), fatiamento anatômico em 5 quadros (`POSE_IDLE`, `POSE_WALK_A`, `POSE_WALK_B`, `POSE_WORK_A`, `POSE_WORK_B` com mãos alternadas e reflexo ciano sutil no uniforme) com contorno 1px `#050C18` em folha `170×46` (`34×46` por quadro) e `ctx.imageSmoothingEnabled = false` preservado em toda a renderização.
+  - **Encaixe realista nas cadeiras e profundidade 2.5D:** cadeiras `chair_office_down` fixadas atrás das estações no canvas estático (`buildStaticWorldCanvas`), estações frontais (`FOREGROUND_STATIONS` + `drawForegroundStation`) ordenadas por `sortY` junto aos agentes na Passada 1 (cobrindo a metade inferior dos agentes sentados em `WORKING`), waypoints laterais `DESK_SIDE_WAYPOINTS` para sair/entrar sem atravessar monitores e posições livres na Copa/Ping-Pong (`Personas` e `Bugger` frente a frente com `flipX` opostos; `Supervisor` e `Receptor Data` em área aberta).
+  - **Caminhada `smoothstep` & culling de crachás:** aceleração/desaceleração `smoothstep` ao longo do percurso pelo Átrio Central, remoção de `clampLabelToView` com deslocamento local limitado (`±26px`) e descarte natural de crachás e balões fora dos limites visíveis do `<canvas>`, além de telemetria zero-overhead em `data-fps`, `data-visible-badges` e `data-edge-badges`.
+
+### Evidências dos portões e auditoria no navegador (`dev`)
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code `0`, **35 módulos transformados**).
+- `backend`: `npm run build` (`tsc`, exit code `0`) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Auditoria no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`, viewport `1366×768`):**
+  - `0` erros de console, `pageErrors: []`, viewport travado em `1366.4×768` sem rolagem vertical externa.
+  - **`80%`–`90%` zoom (`☕ Intervalo` e `▶ Hora do Trabalho`):** `data-fps="165"` em repouso e durante caminhada/chegada pelo Átrio Central (`33%` visão geral com `data-fps="147.1"` e `data-visible-badges="8"` mostrando os 8 agentes sentados atrás das mesas/monitores/`SCAN`; `Personas` e `Bugger` frente a frente no ping-pong e `Supervisor` + `Receptor Data` livres na Copa).
+  - **`183%` zoom (`Seguindo` Coordinator na Sala 01):** `data-fps="165"`, `data-visible-badges="2"` (apenas `Coordinator` e `Receptor Data`), **`data-edge-badges="0"`** (zero crachás grudados na borda inferior) e captura visual confirmando encaixe atrás da mesa/`SCAN` e contorno pixel-art nítido.
