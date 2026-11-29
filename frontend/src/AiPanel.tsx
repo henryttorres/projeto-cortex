@@ -1,7 +1,8 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from './api';
+import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 
-type Subject = { id: string; name: string };
+type Subject = { id: string; name: string; notebookLmUrl?: string | null };
 type GapKind = 'duvida_recorrente' | 'tentativa_cola' | 'erro_conceitual';
 type LearningGap = { id: string; subjectId: string | null; kind: GapKind; description: string; createdAt: string };
 type Diagnosis = {
@@ -243,6 +244,10 @@ export default function AiPanel({ classId, className, onSessionExpired }: {
     {error && <p className="field__error" role="alert">{error}</p>}
     {notice && <p className="confirmation" role="status">{notice}</p>}
     {!loading && !subjects.length && <p role="status">Cadastre uma disciplina no Painel docente antes de usar o acervo e a IA.</p>}
+    {subjectId && <NotebookLmSpace
+      subjectName={subjects.find(item => item.id === subjectId)?.name}
+      notebookUrl={subjects.find(item => item.id === subjectId)?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
+    />}
     {subjectId && <div className="ai-panel__grid">
       <section className="ai-card" aria-labelledby="assistant-title">
         <h3 id="assistant-title">Assistente docente</h3>

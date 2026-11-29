@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OfficeAgentId } from './office-assets';
 
 export type AgentVisualState = 'IDLE' | 'WALKING' | 'WORKING' | 'WAITING' | 'ALERT';
@@ -24,47 +24,63 @@ type Props = {
   events: readonly OfficePixelEvent[];
   selectedAgentId: OfficeAgentId;
   busyMode?: 'idle' | 'chat' | 'seed';
+  agentLatencies?: Partial<Record<OfficeAgentId, number>>;
+  lastLatencyMs?: number | null;
+  focusMode?: boolean;
+  showRoster?: boolean;
+  showActivity?: boolean;
+  showHud?: boolean;
+  onToggleRoster?: () => void;
+  onToggleActivity?: () => void;
+  onToggleHud?: () => void;
+  onToggleFocus?: () => void;
   onAgentSelect: (agentId: OfficeAgentId, roomId: string) => void;
 };
 
 type Point = { x: number; y: number };
-type RoomRect = { x: number; y: number; w: number; h: number; doorX: number; doorY: number };
-type HitBox = { x: number; y: number; w: number; h: number; agentId: OfficeAgentId; roomId: string };
-type Walk = { key: string; agentId: OfficeAgentId; startedAt: number };
-type BubbleSpec = {
+type RoomGeom = {
+  id: string;
+  label: string;
   x: number;
   y: number;
-  text: string;
-  alert: boolean;
-  priority: number;
+  w: number;
+  h: number;
+  doorX: number;
+  doorY: number;
+  floorType: 'wood' | 'slate' | 'checkered' | 'parquet' | 'tech';
+  accent: string;
+};
+type HitBox = { x: number; y: number; w: number; h: number; agentId: OfficeAgentId; roomId: string };
+type Walk = { key: string; agentId: OfficeAgentId; startedAt: number };
+type HoverCard = {
+  agentId: OfficeAgentId;
+  roomId: string;
+  state: AgentVisualState;
+  detail: string;
+  screenX: number;
+  screenY: number;
 };
 
-const WIDTH = 980;
-const HEIGHT = 600;
+const WORLD_W = 1480;
+const WORLD_H = 900;
+const VIEW_W = 1040;
+const VIEW_H = 640;
+const CORRIDOR_Y = 407;
 const NAVY = '#0A192F';
 const NAVY_MID = '#102640';
-const NAVY_LINE = '#17405b';
 const CYAN = '#00F0FF';
 const WHITE = '#FFFFFF';
-const CORRIDOR_Y = 207;
+const ZOOM_MIN = 0.65;
+const ZOOM_MAX = 2.8;
 
-const ROOM_TITLES: Record<string, string> = {
-  reception: '01 RECEPÇÃO',
-  security: '02 SEGURANÇA & SUPERVISÃO',
-  customer: '03 INTELIGÊNCIA DO ALUNO',
-  classroom: '04 SALA DE AULA',
-  personas: '05 LAB DE PERSONAS',
-  bugger: '06 OFICINA BUGGER',
-};
-
-const ROOM_RECTS: Record<string, RoomRect> = {
-  reception: { x: 18, y: 26, w: 304, h: 158, doorX: 170, doorY: 184 },
-  security: { x: 338, y: 26, w: 304, h: 158, doorX: 490, doorY: 184 },
-  customer: { x: 658, y: 26, w: 304, h: 158, doorX: 810, doorY: 184 },
-  classroom: { x: 18, y: 230, w: 304, h: 162, doorX: 170, doorY: 230 },
-  personas: { x: 338, y: 230, w: 304, h: 162, doorX: 490, doorY: 230 },
-  bugger: { x: 658, y: 230, w: 304, h: 162, doorX: 810, doorY: 230 },
-};
+const ROOM_GEOMS: readonly RoomGeom[] = [
+  { id: 'reception', label: '01 RECEPÇÃO', x: 220, y: 130, w: 340, h: 240, doorX: 390, doorY: 370, floorType: 'wood', accent: '#38bdf8' },
+  { id: 'security', label: '02 SEGURANÇA & SUPERVISÃO', x: 572, y: 130, w: 340, h: 240, doorX: 742, doorY: 370, floorType: 'slate', accent: '#2dd4bf' },
+  { id: 'customer', label: '03 INTELIGÊNCIA DO ALUNO', x: 924, y: 130, w: 336, h: 240, doorX: 1092, doorY: 370, floorType: 'parquet', accent: '#60a5fa' },
+  { id: 'classroom', label: '04 SALA DE AULA', x: 220, y: 444, w: 290, h: 282, doorX: 365, doorY: 444, floorType: 'wood', accent: '#34d399' },
+  { id: 'personas', label: '05 LAB DE PERSONAS', x: 834, y: 444, w: 210, h: 282, doorX: 939, doorY: 444, floorType: 'tech', accent: '#f59e0b' },
+  { id: 'bugger', label: '06 OFICINA BUGGER', x: 1050, y: 444, w: 210, h: 282, doorX: 1155, doorY: 444, floorType: 'tech', accent: '#fb7185' },
+];
 
 const HOME_ROOM: Record<OfficeAgentId, string> = {
   coordinator: 'reception',
@@ -77,23 +93,23 @@ const HOME_ROOM: Record<OfficeAgentId, string> = {
 };
 
 const WORK_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 170, y: 152 },
-  security: { x: 438, y: 152 },
-  supervisor: { x: 544, y: 152 },
-  customer: { x: 830, y: 152 },
-  professor: { x: 170, y: 356 },
-  personas: { x: 490, y: 356 },
-  bugger: { x: 810, y: 356 },
+  coordinator: { x: 390, y: 296 },
+  security: { x: 676, y: 294 },
+  supervisor: { x: 810, y: 294 },
+  customer: { x: 1122, y: 296 },
+  professor: { x: 365, y: 584 },
+  personas: { x: 938, y: 616 },
+  bugger: { x: 1156, y: 616 },
 };
 
 const SOCIAL_SPOTS: Record<OfficeAgentId, Point> = {
-  coordinator: { x: 142, y: 542 },
-  security: { x: 752, y: 516 },
-  supervisor: { x: 846, y: 516 },
-  customer: { x: 256, y: 512 },
-  professor: { x: 804, y: 554 },
-  personas: { x: 382, y: 522 },
-  bugger: { x: 602, y: 522 },
+  coordinator: { x: 604, y: 554 },
+  security: { x: 742, y: 554 },
+  supervisor: { x: 670, y: 582 },
+  customer: { x: 562, y: 642 },
+  professor: { x: 778, y: 642 },
+  personas: { x: 612, y: 688 },
+  bugger: { x: 734, y: 688 },
 };
 
 const TRACE_AGENT: Record<string, OfficeAgentId> = {
@@ -106,6 +122,16 @@ const TRACE_AGENT: Record<string, OfficeAgentId> = {
   personas: 'personas',
   bugger: 'bugger',
   lacuna: 'professor',
+};
+
+const AGENT_BADGE_COLORS: Record<OfficeAgentId, string> = {
+  coordinator: '#00F0FF',
+  security: '#2dd4bf',
+  supervisor: '#ffffff',
+  customer: '#60a5fa',
+  professor: '#34d399',
+  personas: '#fbbf24',
+  bugger: '#fb7185',
 };
 
 const CHAT_PIPELINE: readonly OfficeAgentId[] = ['coordinator', 'security', 'customer', 'professor', 'supervisor'];
@@ -124,14 +150,14 @@ function activeAgentFor(event?: OfficePixelEvent): OfficeAgentId | null {
   return null;
 }
 
-function fillRect(ctx: CanvasRenderingContext2D, color: string, alpha: number, x: number, y: number, w: number, h: number): void {
+function r(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number, alpha = 1): void {
   ctx.globalAlpha = alpha;
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
   ctx.globalAlpha = 1;
 }
 
-function strokeRect(ctx: CanvasRenderingContext2D, color: string, alpha: number, x: number, y: number, w: number, h: number, lineWidth = 2): void {
+function sr(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number, lineWidth = 2, alpha = 1): void {
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
@@ -139,13 +165,265 @@ function strokeRect(ctx: CanvasRenderingContext2D, color: string, alpha: number,
   ctx.globalAlpha = 1;
 }
 
-function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color = CYAN, size = 10, align: CanvasTextAlign = 'left'): void {
+function txt(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color = WHITE, size = 11, align: CanvasTextAlign = 'left'): void {
   ctx.fillStyle = color;
   ctx.font = `700 ${size}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
   ctx.fillText(text, Math.round(x), Math.round(y));
   ctx.textAlign = 'left';
+}
+
+function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number, scale = 1): void {
+  const s = scale;
+  r(ctx, '#061512', x - 14 * s, y + 8 * s, 28 * s, 8 * s, 0.55);
+  r(ctx, '#4f3524', x - 4 * s, y - 6 * s, 8 * s, 16 * s);
+  r(ctx, '#1b4d3e', x - 16 * s, y - 28 * s, 32 * s, 24 * s);
+  r(ctx, '#276b53', x - 12 * s, y - 34 * s, 24 * s, 22 * s);
+  r(ctx, '#358a69', x - 8 * s, y - 32 * s, 14 * s, 10 * s);
+}
+
+function drawFloorPattern(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, type: RoomGeom['floorType']): void {
+  if (type === 'wood') {
+    r(ctx, '#262332', x, y, w, h);
+    for (let py = y; py < y + h; py += 12) {
+      r(ctx, '#1e1b28', x, py + 11, w, 1);
+      const offset = (Math.floor(py / 12) % 2) * 20;
+      for (let px = x + offset; px < x + w; px += 40) {
+        r(ctx, '#312c3f', px + 2, py + 2, 16, 4);
+        r(ctx, '#1b1824', px, py, 1, 11);
+      }
+    }
+  } else if (type === 'checkered') {
+    r(ctx, '#1a2f47', x, y, w, h);
+    for (let py = y; py < y + h; py += 16) {
+      for (let px = x; px < x + w; px += 16) {
+        if (((px >> 4) + (py >> 4)) % 2 === 0) {
+          r(ctx, '#233f5d', px, py, Math.min(16, x + w - px), Math.min(16, y + h - py));
+        }
+      }
+    }
+  } else if (type === 'parquet') {
+    r(ctx, '#1a293d', x, y, w, h);
+    for (let py = y; py < y + h; py += 16) {
+      for (let px = x; px < x + w; px += 16) {
+        r(ctx, ((px + py) >> 4) % 2 ? '#1f324a' : '#162436', px + 1, py + 1, 14, 14);
+      }
+    }
+  } else if (type === 'tech') {
+    r(ctx, '#0c1d34', x, y, w, h);
+    for (let gx = x + 16; gx < x + w; gx += 16) r(ctx, '#14314f', gx, y, 1, h);
+    for (let gy = y + 16; gy < y + h; gy += 16) r(ctx, '#14314f', x, gy, w, 1);
+  } else {
+    r(ctx, '#13263d', x, y, w, h);
+    for (let py = y; py < y + h; py += 20) {
+      for (let px = x; px < x + w; px += 20) {
+        r(ctx, '#19314e', px + 2, py + 2, 16, 16);
+      }
+    }
+  }
+}
+
+function drawWall25D(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, hasWindows = true): void {
+  r(ctx, '#07111f', x, y, w, 6);
+  r(ctx, '#1d3c5e', x, y + 6, w, 24);
+  r(ctx, '#2e5982', x, y + 6, w, 2);
+  r(ctx, '#10243a', x, y + 30, w, 4);
+  if (hasWindows && w >= 180) {
+    const winPositions = w >= 280 ? [x + 42, x + w - 94] : [x + w / 2 - 26];
+    for (const wx of winPositions) {
+      r(ctx, '#07111f', wx - 2, y + 9, 54, 18);
+      r(ctx, '#72c5e8', wx, y + 11, 50, 14, 0.35);
+      r(ctx, '#ffffff', wx + 6, y + 13, 14, 2, 0.45);
+      r(ctx, '#0e223d', wx + 24, y + 11, 2, 14);
+    }
+  }
+}
+
+function drawDeskUnit(ctx: CanvasRenderingContext2D, x: number, y: number, w = 84, hasChair = true): void {
+  r(ctx, '#071324', x + 4, y + 32, w - 8, 6, 0.45);
+  r(ctx, '#9f7045', x, y, w, 28);
+  r(ctx, '#c79260', x + 2, y + 2, w - 4, 8);
+  r(ctx, '#765132', x, y + 26, w, 6);
+  // Monitor
+  const mx = x + w / 2 - 14;
+  r(ctx, '#071324', mx, y - 16, 28, 20);
+  r(ctx, '#102640', mx + 2, y - 14, 24, 14);
+  r(ctx, '#00F0FF', mx + 4, y - 11, 14, 2, 0.8);
+  r(ctx, '#ffffff', mx + 4, y - 7, 18, 2, 0.7);
+  r(ctx, '#00F0FF', mx + 11, y + 4, 6, 4);
+  if (hasChair) {
+    r(ctx, '#173857', x + w / 2 - 11, y + 34, 22, 14);
+    sr(ctx, '#00F0FF', x + w / 2 - 11, y + 34, 22, 14, 1, 0.5);
+  }
+}
+
+function drawBookcase(ctx: CanvasRenderingContext2D, x: number, y: number, w = 58): void {
+  r(ctx, '#5c3d28', x, y, w, 46);
+  r(ctx, '#3c2618', x + 3, y + 4, w - 6, 12);
+  r(ctx, '#3c2618', x + 3, y + 20, w - 6, 12);
+  r(ctx, '#3c2618', x + 3, y + 36, w - 6, 7);
+  const colors = ['#00F0FF', '#f59e0b', '#34d399', '#fb7185', '#ffffff'];
+  for (let i = 0; i < 6; i++) {
+    r(ctx, colors[i % colors.length], x + 5 + i * 8, y + 6, 6, 9, 0.85);
+    r(ctx, colors[(i + 2) % colors.length], x + 5 + i * 8, y + 22, 6, 9, 0.85);
+  }
+}
+
+function drawPixelPlant(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  r(ctx, '#071324', x + 2, y + 18, 16, 5, 0.5);
+  r(ctx, '#8c5534', x + 4, y + 10, 12, 10);
+  r(ctx, '#2aa876', x + 2, y, 16, 11);
+  r(ctx, '#4fd69c', x + 5, y - 3, 10, 8);
+}
+
+function buildStaticWorldCanvas(): HTMLCanvasElement {
+  const off = document.createElement('canvas');
+  off.width = WORLD_W;
+  off.height = WORLD_H;
+  const ctx = off.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  // Exterior campus ground
+  r(ctx, '#122b25', 0, 0, WORLD_W, WORLD_H);
+  for (let y = 0; y < WORLD_H; y += 24) {
+    for (let x = 0; x < WORLD_W; x += 24) {
+      if ((x + y) % 48 === 0) r(ctx, '#16352d', x + 4, y + 4, 6, 3);
+      if ((x * 3 + y) % 72 === 0) r(ctx, '#1c4439', x + 12, y + 14, 4, 4);
+    }
+  }
+
+  // Bottom street road & sidewalk
+  r(ctx, '#303b4a', 0, 772, WORLD_W, 18);
+  r(ctx, '#141b26', 0, 790, WORLD_W, 110);
+  for (let x = 20; x < WORLD_W; x += 68) {
+    r(ctx, '#e2c15a', x, 842, 36, 4);
+  }
+
+  // Sidewalk path from left entrance
+  r(ctx, '#36495c', 96, 384, 124, 52);
+  r(ctx, '#465e75', 96, 384, 34, 396);
+  r(ctx, '#1f2d3d', 84, 382, 12, 56);
+  txt(ctx, 'CX', 90, 408, CYAN, 8, 'center');
+
+  // Campus trees
+  for (const [tx, ty, sc] of [
+    [62, 140, 1.1], [150, 92, 0.9], [74, 290, 1.0], [160, 560, 1.15], [64, 675, 0.95],
+    [1345, 130, 1.1], [1420, 250, 0.95], [1330, 420, 1.05], [1410, 590, 1.1], [1350, 710, 0.9],
+    [420, 70, 0.95], [760, 62, 1.0], [1120, 68, 0.95],
+  ] as const) {
+    drawTree(ctx, tx, ty, sc);
+  }
+
+  // Building outer shadow & frame
+  r(ctx, '#040b16', 210, 120, 1060, 618, 0.85);
+  sr(ctx, '#2b5970', 214, 124, 1052, 608, 4);
+
+  // Corridor floor
+  drawFloorPattern(ctx, 220, 374, 1040, 66, 'checkered');
+  r(ctx, '#2b5970', 218, 374, 6, 66);
+  // Corridor benches & cooler
+  r(ctx, '#8f6342', 456, 382, 46, 14);
+  r(ctx, '#8f6342', 874, 382, 46, 14);
+  drawPixelPlant(ctx, 240, 380);
+  drawPixelPlant(ctx, 1220, 380);
+
+  // Draw the 6 main rooms
+  for (const room of ROOM_GEOMS) {
+    drawFloorPattern(ctx, room.x, room.y, room.w, room.h, room.floorType);
+    drawWall25D(ctx, room.x, room.y, room.w, room.id !== 'personas' && room.id !== 'bugger');
+    sr(ctx, '#2b5970', room.x, room.y, room.w, room.h, 2);
+
+    // Door threshold
+    r(ctx, '#233f5d', room.doorX - 24, room.doorY - 3, 48, 8);
+    r(ctx, CYAN, room.doorX - 24, room.doorY - 2, 4, 4, 0.8);
+    r(ctx, CYAN, room.doorX + 20, room.doorY - 2, 4, 4, 0.8);
+  }
+
+  // Copa & Lounge (Social Wing at x=522..822, y=444..726)
+  drawFloorPattern(ctx, 522, 444, 300, 134, 'checkered');
+  drawFloorPattern(ctx, 522, 578, 300, 148, 'parquet');
+  drawWall25D(ctx, 522, 444, 300, true);
+  sr(ctx, '#2b5970', 522, 444, 300, 282, 2);
+  r(ctx, '#233f5d', 648, 441, 48, 8);
+
+  // Room-specific rich furniture
+  // 01 Reception
+  r(ctx, '#163859', 268, 198, 244, 132, 0.55);
+  sr(ctx, CYAN, 268, 198, 244, 132, 1, 0.35);
+  drawDeskUnit(ctx, 326, 250, 128, true);
+  r(ctx, '#8f6342', 240, 246, 52, 22);
+  drawPixelPlant(ctx, 236, 174);
+  drawPixelPlant(ctx, 522, 174);
+  r(ctx, '#071324', 350, 142, 80, 16);
+  txt(ctx, 'CORTÉX', 390, 150, CYAN, 9, 'center');
+
+  // 02 Security & Supervision
+  r(ctx, '#132e4a', 606, 196, 272, 132, 0.65);
+  drawDeskUnit(ctx, 634, 248, 84, true);
+  drawDeskUnit(ctx, 768, 248, 84, true);
+  r(ctx, '#0a192f', 584, 166, 26, 52);
+  for (let i = 0; i < 4; i++) r(ctx, i % 2 ? CYAN : '#38d99f', 590, 174 + i * 10, 14, 3);
+  drawBookcase(ctx, 846, 166, 54);
+  r(ctx, '#0e223d', 710, 138, 64, 18);
+  txt(ctx, 'AUDIT', 742, 147, WHITE, 9, 'center');
+
+  // 03 Customer Intelligence
+  r(ctx, '#1a3654', 964, 198, 258, 130, 0.6);
+  drawBookcase(ctx, 942, 166, 62);
+  r(ctx, '#0a192f', 1016, 166, 36, 48);
+  for (let i = 0; i < 4; i++) r(ctx, '#60a5fa', 1022, 174 + i * 9, 24, 4);
+  drawDeskUnit(ctx, 1076, 250, 94, true);
+  drawPixelPlant(ctx, 1218, 174);
+
+  // 04 Classroom
+  r(ctx, '#183e35', 268, 456, 194, 24);
+  sr(ctx, '#8f6342', 268, 456, 194, 24, 2);
+  txt(ctx, 'f(x) = ax + b', 365, 468, WHITE, 9, 'center');
+  r(ctx, '#18374d', 252, 524, 226, 168, 0.55);
+  drawDeskUnit(ctx, 323, 538, 84, true);
+  for (const [dx, dy] of [[256, 630], [410, 630], [256, 676], [410, 676]] as const) {
+    r(ctx, '#8f6342', dx, dy, 44, 18);
+    r(ctx, '#173857', dx + 12, dy + 20, 20, 10);
+  }
+  drawBookcase(ctx, 228, 484, 48);
+
+  // Copa & Lounge furniture
+  r(ctx, '#c79260', 540, 482, 140, 26);
+  r(ctx, '#071324', 554, 466, 28, 18);
+  r(ctx, CYAN, 560, 470, 16, 6);
+  r(ctx, WHITE, 600, 474, 8, 8);
+  r(ctx, WHITE, 616, 474, 8, 8);
+  r(ctx, '#60a5fa', 762, 482, 42, 24);
+  // Lounge carpet + sofas
+  r(ctx, '#18394f', 546, 594, 252, 118, 0.7);
+  r(ctx, '#224c6b', 544, 596, 68, 22);
+  r(ctx, '#224c6b', 730, 596, 68, 22);
+  // Ping-pong table static base
+  r(ctx, '#0e4c6b', 606, 650, 132, 44);
+  sr(ctx, WHITE, 606, 650, 132, 44, 2);
+  r(ctx, WHITE, 671, 648, 2, 48);
+  drawPixelPlant(ctx, 528, 686);
+  drawPixelPlant(ctx, 796, 686);
+
+  // 05 Personas Lab & 06 Bugger Office (glass divider between them)
+  r(ctx, '#00F0FF', 1044, 478, 3, 244, 0.35);
+  // 05 Personas 5 seed terminals
+  r(ctx, '#9f7045', 854, 558, 168, 24);
+  for (let i = 0; i < 5; i++) {
+    const tx = 864 + i * 32;
+    r(ctx, '#071324', tx, 540, 22, 16);
+    r(ctx, '#00F0FF', tx + 3, 543, 16, 10, 0.65);
+    txt(ctx, `#${i + 1}`, tx + 11, 570, WHITE, 7, 'center');
+  }
+  drawBookcase(ctx, 846, 482, 54);
+  // 06 Bugger workbench
+  drawDeskUnit(ctx, 1114, 558, 88, true);
+  r(ctx, '#0e223d', 1068, 456, 86, 22);
+  txt(ctx, 'UI MAP', 1111, 467, CYAN, 8, 'center');
+  drawPixelPlant(ctx, 1222, 484);
+
+  return off;
 }
 
 function steppedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, s = 3): void {
@@ -165,315 +443,29 @@ function steppedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath();
 }
 
-function drawShadow(ctx: CanvasRenderingContext2D, x: number, feetY: number): void {
-  fillRect(ctx, CYAN, 0.16, x - 9, feetY - 2, 18, 4);
-  fillRect(ctx, NAVY, 0.65, x - 7, feetY - 1, 14, 2);
-}
-
-function drawDesk(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, activeGlow: boolean, time: number): void {
-  const pulse = activeGlow ? 0.65 + 0.35 * Math.sin(time / 140) : 0.35;
-  if (activeGlow) {
-    fillRect(ctx, CYAN, 0.14 * pulse, x - 4, y - 26, w + 8, 48);
-  }
-  fillRect(ctx, NAVY_MID, 1, x, y, w, 18);
-  strokeRect(ctx, CYAN, activeGlow ? 1 : 0.72, x, y, w, 18);
-  fillRect(ctx, NAVY, 1, x + w / 2 - 11, y - 22, 22, 18);
-  strokeRect(ctx, activeGlow ? WHITE : CYAN, 0.95, x + w / 2 - 11, y - 22, 22, 18);
-  fillRect(ctx, CYAN, activeGlow ? 0.85 * pulse : 0.35, x + w / 2 - 8, y - 19, 16, 12);
-  if (activeGlow) {
-    fillRect(ctx, WHITE, 0.9, x + w / 2 - 6, y - 16, 8, 2);
-    fillRect(ctx, WHITE, 0.75, x + w / 2 - 6, y - 12, 11, 2);
-  }
-  fillRect(ctx, CYAN, 0.5, x + 5, y + 18, 3, 9);
-  fillRect(ctx, CYAN, 0.5, x + w - 8, y + 18, 3, 9);
-}
-
-function drawPlant(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-  fillRect(ctx, CYAN, 0.85, x + 5, y + 12, 12, 10);
-  fillRect(ctx, NAVY, 1, x + 7, y + 14, 8, 6);
-  fillRect(ctx, CYAN, 0.78, x + 9, y + 1, 4, 12);
-  fillRect(ctx, CYAN, 0.62, x + 2, y + 5, 9, 4);
-  fillRect(ctx, CYAN, 0.62, x + 11, y + 7, 9, 4);
-}
-
-function drawFloorGrid(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
-  fillRect(ctx, NAVY, 1, x, y, w, h);
-  for (let gx = x + 12; gx < x + w; gx += 16) {
-    fillRect(ctx, CYAN, 0.06, gx, y + 26, 1, h - 28);
-  }
-  for (let gy = y + 28; gy < y + h; gy += 16) {
-    fillRect(ctx, CYAN, 0.06, x + 2, gy, w - 4, 1);
-  }
-}
-
-function drawRoomFurniture(
-  ctx: CanvasRenderingContext2D,
-  roomId: string,
-  rect: RoomRect,
-  activeAgents: Set<OfficeAgentId>,
-  time: number,
-): void {
-  const y = rect.y + 106;
-  const cx = rect.x + rect.w / 2;
-  if (roomId === 'reception') {
-    const active = activeAgents.has('coordinator');
-    fillRect(ctx, NAVY_MID, 1, cx - 70, y, 140, 26);
-    strokeRect(ctx, active ? WHITE : CYAN, 0.9, cx - 70, y, 140, 26);
-    fillRect(ctx, CYAN, active ? 0.85 : 0.45, cx - 42, y + 7, 84, 3);
-    fillRect(ctx, NAVY, 1, cx - 14, y - 20, 28, 17);
-    strokeRect(ctx, CYAN, 0.9, cx - 14, y - 20, 28, 17);
-    fillRect(ctx, CYAN, active ? 0.85 : 0.3, cx - 10, y - 16, 20, 9);
-    drawPlant(ctx, rect.x + 20, rect.y + 74);
-  } else if (roomId === 'security') {
-    drawDesk(ctx, cx - 88, y, 64, activeAgents.has('security'), time);
-    drawDesk(ctx, cx + 22, y, 64, activeAgents.has('supervisor'), time);
-    fillRect(ctx, NAVY_MID, 1, cx - 20, rect.y + 42, 40, 22);
-    strokeRect(ctx, CYAN, 0.75, cx - 20, rect.y + 42, 40, 22);
-    drawLabel(ctx, 'AUDIT', cx, rect.y + 53, WHITE, 9, 'center');
-  } else if (roomId === 'customer') {
-    fillRect(ctx, NAVY_MID, 1, rect.x + 22, rect.y + 62, 54, 48);
-    strokeRect(ctx, CYAN, 0.8, rect.x + 22, rect.y + 62, 54, 48);
-    for (let i = 0; i < 4; i++) {
-      fillRect(ctx, CYAN, 0.65, rect.x + 29, rect.y + 70 + i * 9, 40, 3);
-    }
-    drawDesk(ctx, cx + 16, y, 70, activeAgents.has('customer'), time);
-  } else if (roomId === 'classroom') {
-    fillRect(ctx, NAVY_MID, 1, rect.x + 42, rect.y + 42, 220, 36);
-    strokeRect(ctx, CYAN, 0.9, rect.x + 42, rect.y + 42, 220, 36);
-    drawLabel(ctx, 'f(x) = ax + b', cx, rect.y + 60, WHITE, 10, 'center');
-    drawDesk(ctx, cx - 34, y, 68, activeAgents.has('professor'), time);
-    fillRect(ctx, CYAN, 0.16, rect.x + 30, rect.y + 128, 36, 14);
-    strokeRect(ctx, CYAN, 0.55, rect.x + 30, rect.y + 128, 36, 14);
-    fillRect(ctx, CYAN, 0.16, rect.x + 238, rect.y + 128, 36, 14);
-    strokeRect(ctx, CYAN, 0.55, rect.x + 238, rect.y + 128, 36, 14);
-  } else if (roomId === 'personas') {
-    const active = activeAgents.has('personas');
-    fillRect(ctx, NAVY_MID, 1, cx - 84, y, 168, 22);
-    strokeRect(ctx, active ? WHITE : CYAN, 0.9, cx - 84, y, 168, 22);
-    for (let i = 0; i < 5; i++) {
-      const tx = cx - 72 + i * 31;
-      fillRect(ctx, NAVY, 1, tx, y - 16, 20, 14);
-      strokeRect(ctx, CYAN, active ? 0.95 : 0.65, tx, y - 16, 20, 14);
-      fillRect(ctx, CYAN, active ? 0.8 : 0.3, tx + 3, y - 13, 14, 8);
-    }
-  } else {
-    drawDesk(ctx, cx - 36, y, 72, activeAgents.has('bugger'), time);
-    fillRect(ctx, NAVY_MID, 1, rect.x + 24, rect.y + 52, 46, 32);
-    strokeRect(ctx, CYAN, 0.75, rect.x + 24, rect.y + 52, 46, 32);
-    drawLabel(ctx, 'UI MAP', rect.x + 47, rect.y + 68, CYAN, 8, 'center');
-  }
-}
-
-function drawRoom(
-  ctx: CanvasRenderingContext2D,
-  room: OfficePixelRoom,
-  isRoomActive: boolean,
-  isRoomSelected: boolean,
-  activeAgents: Set<OfficeAgentId>,
-  time: number,
-): void {
-  const rect = ROOM_RECTS[room.id];
-  if (!rect) return;
-  drawFloorGrid(ctx, rect.x, rect.y, rect.w, rect.h);
-  const borderColor = isRoomSelected ? WHITE : CYAN;
-  const borderAlpha = isRoomActive || isRoomSelected ? 1 : 0.55;
-  strokeRect(ctx, borderColor, borderAlpha, rect.x, rect.y, rect.w, rect.h);
-  fillRect(ctx, CYAN, isRoomActive ? 0.2 : 0.11, rect.x + 2, rect.y + 2, rect.w - 4, 22);
-
-  // Doorway gap facing central corridor
-  fillRect(ctx, NAVY, 1, rect.doorX - 18, rect.doorY - 2, 36, 5);
-  fillRect(ctx, CYAN, 0.85, rect.doorX - 18, rect.doorY - 2, 4, 5);
-  fillRect(ctx, CYAN, 0.85, rect.doorX + 14, rect.doorY - 2, 4, 5);
-
-  drawRoomFurniture(ctx, room.id, rect, activeAgents, time);
-}
-
-function drawCorridor(ctx: CanvasRenderingContext2D): void {
-  fillRect(ctx, NAVY_MID, 0.72, 18, 188, WIDTH - 36, 38);
-  strokeRect(ctx, CYAN, 0.35, 18, 188, WIDTH - 36, 38, 1);
-  for (let x = 36; x < WIDTH - 48; x += 36) {
-    fillRect(ctx, CYAN, 0.22, x, CORRIDOR_Y - 1, 14, 2);
-  }
-  drawLabel(ctx, 'ALA 1 · OPERAÇÃO AO VIVO', 28, 13, CYAN, 9);
-  drawLabel(ctx, 'ALA 2 · QA & ENGENHARIA', 656, 207, WHITE, 9);
-}
-
-function drawLounge(ctx: CanvasRenderingContext2D, time: number): void {
-  const rect = { x: 18, y: 406, w: 944, h: 178 };
-  drawFloorGrid(ctx, rect.x, rect.y, rect.w, rect.h);
-  strokeRect(ctx, CYAN, 0.72, rect.x, rect.y, rect.w, rect.h);
-  fillRect(ctx, CYAN, 0.12, rect.x + 2, rect.y + 2, rect.w - 4, 22);
-
-  // Coffee bar on the left
-  const barX = rect.x + 34;
-  const barY = rect.y + 52;
-  fillRect(ctx, NAVY_MID, 1, barX, barY, 152, 26);
-  strokeRect(ctx, CYAN, 0.85, barX, barY, 152, 26);
-  // Espresso machine + cups
-  fillRect(ctx, NAVY, 1, barX + 14, barY - 18, 30, 18);
-  strokeRect(ctx, WHITE, 0.9, barX + 14, barY - 18, 30, 18);
-  fillRect(ctx, CYAN, 0.8, barX + 20, barY - 13, 18, 6);
-  fillRect(ctx, WHITE, 0.9, barX + 64, barY - 8, 8, 8);
-  fillRect(ctx, WHITE, 0.9, barX + 82, barY - 8, 8, 8);
-  // Animated steam particles
-  for (let s = 0; s < 3; s++) {
-    const phase = ((time / 320 + s * 0.9) % 3);
-    const sy = barY - 12 - phase * 6;
-    const sx = barX + 67 + (s % 2) * 18 + Math.round(Math.sin(time / 240 + s) * 2);
-    fillRect(ctx, WHITE, Math.max(0.15, 0.85 - phase * 0.25), sx, sy, 2, 2);
-  }
-  drawLabel(ctx, 'CAFÉ', barX + 124, barY + 13, WHITE, 9, 'center');
-
-  // Ping-pong table in the center
-  const tableX = rect.x + rect.w / 2 - 86;
-  const tableY = rect.y + 68;
-  fillRect(ctx, NAVY_MID, 1, tableX, tableY, 172, 54);
-  strokeRect(ctx, CYAN, 0.95, tableX, tableY, 172, 54);
-  fillRect(ctx, WHITE, 0.95, tableX + 84, tableY - 2, 3, 58);
-  fillRect(ctx, CYAN, 0.35, tableX + 6, tableY + 26, 160, 2);
-  // Animated ping-pong paddles & ball
-  const t = time / 170;
-  const paddleLeftY = tableY + 22 + Math.round(Math.sin(t) * 10);
-  const paddleRightY = tableY + 22 - Math.round(Math.sin(t) * 10);
-  fillRect(ctx, CYAN, 1, tableX - 8, paddleLeftY, 5, 14);
-  fillRect(ctx, CYAN, 1, tableX + 175, paddleRightY, 5, 14);
-  const ballX = tableX + 86 + Math.sin(t) * 68;
-  const ballY = tableY + 26 - Math.abs(Math.cos(t * 2)) * 12;
-  fillRect(ctx, CYAN, 0.45, ballX - Math.cos(t) * 6, ballY + 1, 3, 3);
-  fillRect(ctx, WHITE, 1, ballX, ballY, 4, 4);
-
-  // Lounge sofas on the right
-  fillRect(ctx, NAVY_MID, 1, rect.x + rect.w - 220, rect.y + 58, 92, 22);
-  strokeRect(ctx, CYAN, 0.78, rect.x + rect.w - 220, rect.y + 58, 92, 22);
-  fillRect(ctx, NAVY_MID, 1, rect.x + rect.w - 104, rect.y + 58, 64, 22);
-  strokeRect(ctx, CYAN, 0.78, rect.x + rect.w - 104, rect.y + 58, 64, 22);
-  drawPlant(ctx, rect.x + rect.w - 38, rect.y + 132);
-  drawPlant(ctx, rect.x + 12, rect.y + 132);
-}
-
-function drawAgentHeadAccent(ctx: CanvasRenderingContext2D, agentId: OfficeAgentId, left: number, top: number): void {
-  if (agentId === 'coordinator') {
-    // Reception headset & mic
-    fillRect(ctx, WHITE, 0.95, left + 4, top + 4, 2, 7);
-    fillRect(ctx, CYAN, 1, left + 5, top + 10, 5, 2);
-  } else if (agentId === 'security') {
-    // Cyan security visor
-    fillRect(ctx, WHITE, 0.95, left + 7, top + 7, 10, 3);
-  } else if (agentId === 'supervisor') {
-    // Crest pin + glasses
-    fillRect(ctx, WHITE, 1, left + 10, top, 4, 2);
-    fillRect(ctx, WHITE, 0.9, left + 7, top + 7, 4, 2);
-    fillRect(ctx, WHITE, 0.9, left + 13, top + 7, 4, 2);
-  } else if (agentId === 'customer') {
-    // Analytics glasses
-    fillRect(ctx, CYAN, 1, left + 7, top + 7, 10, 2);
-  } else if (agentId === 'professor') {
-    // Professor glasses + tie
-    fillRect(ctx, WHITE, 0.95, left + 7, top + 7, 4, 2);
-    fillRect(ctx, WHITE, 0.95, left + 13, top + 7, 4, 2);
-    fillRect(ctx, WHITE, 0.95, left + 11, top + 15, 2, 7);
-  } else if (agentId === 'personas') {
-    // Cap visor
-    fillRect(ctx, WHITE, 0.95, left + 6, top + 1, 14, 3);
-  } else {
-    // Bugger goggles on forehead
-    fillRect(ctx, WHITE, 0.95, left + 6, top + 3, 5, 3);
-    fillRect(ctx, WHITE, 0.95, left + 13, top + 3, 5, 3);
-  }
-}
-
-function drawPixelAgent(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  feetY: number,
-  mode: AgentVisualState,
-  isPingPong: boolean,
-  label: string,
-  agentId: OfficeAgentId,
-  roomId: string,
-  selected: boolean,
-  time: number,
-): HitBox {
-  const stepMs = mode === 'WALKING' ? 120 : isPingPong ? 180 : mode === 'WORKING' ? 220 : 420;
-  const frame = Math.floor(time / stepMs) % 2;
-  const bob = mode === 'IDLE' ? Math.round(Math.sin(time / 420)) : mode === 'WORKING' ? (frame ? 1 : 0) : 0;
-  const left = Math.round(x - 12);
-  const top = Math.round(feetY - 38 + bob);
-
-  drawShadow(ctx, x, feetY);
-
-  if (selected) {
-    strokeRect(ctx, WHITE, 0.95, left - 5, top - 4, 34, 46, 2);
-  }
-  if (mode === 'ALERT' && Math.sin(time / 100) > 0) {
-    strokeRect(ctx, WHITE, 1, left - 6, top - 5, 36, 48, 2);
-  }
-
-  // Head + face
-  fillRect(ctx, CYAN, 0.92, left + 6, top + 1, 12, 12);
-  fillRect(ctx, NAVY, 1, left + 6, top + 1, 12, 4);
-  fillRect(ctx, WHITE, 1, left + 8, top + 8, 2, 2);
-  fillRect(ctx, WHITE, 1, left + 14, top + 8, 2, 2);
-  drawAgentHeadAccent(ctx, agentId, left, top);
-
-  // Torso
-  fillRect(ctx, CYAN, 0.9, left + 4, top + 14, 16, 13);
-  fillRect(ctx, NAVY, 1, left + 7, top + 16, 10, 8);
-
-  // Arms
-  const armLift = isPingPong ? (frame ? -5 : 0) : mode === 'ALERT' ? -6 : mode === 'WORKING' ? (frame ? 1 : 3) : 0;
-  fillRect(ctx, CYAN, 0.95, left + 1, top + 16 + armLift, 4, 10);
-  fillRect(ctx, CYAN, 0.95, left + 19, top + 16 + (mode === 'WALKING' && frame ? -3 : -armLift), 4, 10);
-
-  // Legs + shoes
-  const legOffset = mode === 'WALKING' && frame ? 3 : isPingPong && frame ? 2 : 0;
-  fillRect(ctx, NAVY_MID, 1, left + 6 - legOffset, top + 27, 5, 9);
-  fillRect(ctx, NAVY_MID, 1, left + 13 + legOffset, top + 27, 5, 9);
-  fillRect(ctx, WHITE, 0.92, left + 5 - legOffset, top + 34, 7, 3);
-  fillRect(ctx, WHITE, 0.92, left + 12 + legOffset, top + 34, 7, 3);
-
-  // State props
-  if (mode === 'WORKING') {
-    fillRect(ctx, WHITE, 0.95, left + 9, top + 19, 6, 2);
-  } else if (isPingPong) {
-    fillRect(ctx, WHITE, 1, left + (frame ? 19 : -1), top + 17, 4, 8);
-  } else if (mode === 'WAITING') {
-    const dotPhase = Math.floor(time / 280) % 3;
-    for (let d = 0; d < 3; d++) {
-      fillRect(ctx, d === dotPhase ? WHITE : CYAN, d === dotPhase ? 1 : 0.45, left + 6 + d * 5, top - 8, 3, 3);
-    }
-  } else if (mode === 'ALERT') {
-    fillRect(ctx, WHITE, 1, left + 22, top - 6, 10, 12);
-    drawLabel(ctx, '!', left + 27, top, NAVY, 11, 'center');
-  }
-
-  return { x: left - 5, y: top - 5, w: 34, h: 52, agentId, roomId };
-}
-
-function drawBubble(ctx: CanvasRenderingContext2D, bubble: BubbleSpec): void {
-  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-  const maxWidth = 220;
-  let text = bubble.text;
+function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, rawText: string, alert: boolean): void {
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+  const maxWidth = 236;
+  let text = rawText;
   while (text.length > 8 && ctx.measureText(text).width > maxWidth - 18) {
     text = `${text.slice(0, -2)}…`;
   }
-  const w = Math.min(maxWidth, Math.max(82, Math.ceil(ctx.measureText(text).width) + 18));
-  const h = 22;
-  const bx = Math.max(24, Math.min(WIDTH - w - 24, Math.round(bubble.x - w / 2)));
-  const by = Math.max(8, Math.round(bubble.y - h - 8));
+  const w = Math.min(maxWidth, Math.max(88, Math.ceil(ctx.measureText(text).width) + 20));
+  const h = 23;
+  const bx = Math.max(12, Math.min(VIEW_W - w - 12, Math.round(x - w / 2)));
+  const by = Math.max(46, Math.round(y - h - 10));
 
   ctx.save();
   steppedRectPath(ctx, bx, by, w, h, 3);
-  ctx.fillStyle = bubble.alert ? WHITE : NAVY_MID;
+  ctx.fillStyle = alert ? WHITE : '#0b182c';
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = bubble.alert ? WHITE : CYAN;
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = alert ? WHITE : CYAN;
   ctx.stroke();
 
-  // Bubble pointer tail
-  const tx = Math.max(bx + 8, Math.min(bx + w - 8, Math.round(bubble.x)));
-  fillRect(ctx, bubble.alert ? WHITE : CYAN, 1, tx - 2, by + h, 4, 4);
-  drawLabel(ctx, text, bx + w / 2, by + h / 2, bubble.alert ? NAVY : WHITE, 10, 'center');
+  const tx = Math.max(bx + 10, Math.min(bx + w - 10, Math.round(x)));
+  r(ctx, alert ? WHITE : CYAN, tx - 2, by + h, 4, 4);
+  txt(ctx, text, bx + w / 2, by + h / 2, alert ? NAVY : WHITE, 10, 'center');
   ctx.restore();
 }
 
@@ -500,13 +492,77 @@ export default function OfficePixelCanvas({
   events,
   selectedAgentId,
   busyMode = 'idle',
+  agentLatencies = {},
+  lastLatencyMs = null,
+  focusMode = false,
+  showRoster = true,
+  showActivity = true,
+  showHud = true,
+  onToggleRoster,
+  onToggleActivity,
+  onToggleHud,
+  onToggleFocus,
   onAgentSelect,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const hitBoxes = useRef<HitBox[]>([]);
-  const lastWalkKey = useRef('');
+  const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const spriteCacheRef = useRef<Partial<Record<OfficeAgentId, HTMLImageElement>>>({});
+  const hitBoxesRef = useRef<HitBox[]>([]);
+  const lastWalkKeyRef = useRef('');
   const latestEvent = events[events.length - 1];
+
+  const fitZoom = Math.min(VIEW_W / WORLD_W, VIEW_H / WORLD_H);
+  const cameraRef = useRef({
+    x: WORLD_W / 2,
+    y: WORLD_H / 2 - 20,
+    zoom: fitZoom * 1.15,
+    follow: false,
+  });
+  const dragRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
+    active: false,
+    moved: false,
+    lastX: 0,
+    lastY: 0,
+  });
+  const agentScreenPosRef = useRef<Partial<Record<OfficeAgentId, { sx: number; sy: number; worldX: number; worldY: number; state: AgentVisualState; detail: string }>>>({});
+
   const [walk, setWalk] = useState<Walk | null>(null);
+  const [followSelected, setFollowSelected] = useState(false);
+  const [zoomLabel, setZoomLabel] = useState(`${Math.round(fitZoom * 115)}%`);
+  const [hoveredAgent, setHoveredAgent] = useState<HoverCard | null>(null);
+
+  const clampCamera = useCallback(() => {
+    const cam = cameraRef.current;
+    cam.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cam.zoom));
+    cam.x = Math.max(120, Math.min(WORLD_W - 120, cam.x));
+    cam.y = Math.max(90, Math.min(WORLD_H - 90, cam.y));
+    setZoomLabel(`${Math.round(cam.zoom * 100)}%`);
+  }, []);
+
+  const resetCamera = useCallback(() => {
+    cameraRef.current.x = WORLD_W / 2;
+    cameraRef.current.y = WORLD_H / 2 - 20;
+    cameraRef.current.zoom = Math.max(ZOOM_MIN, Math.min(1.0, fitZoom * 1.12));
+    cameraRef.current.follow = false;
+    setFollowSelected(false);
+    clampCamera();
+  }, [clampCamera, fitZoom]);
+
+  const stepZoom = useCallback((factor: number) => {
+    cameraRef.current.zoom *= factor;
+    clampCamera();
+  }, [clampCamera]);
+
+  useEffect(() => {
+    baseCanvasRef.current = buildStaticWorldCanvas();
+    for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
+      const img = new Image();
+      img.src = `/office/agents/${agentId}-sprite.png`;
+      img.onload = () => {
+        spriteCacheRef.current[agentId] = img;
+      };
+    }
+  }, []);
 
   useEffect(() => {
     if (!latestEvent || !['room.transition', 'chat.started', 'seed.started'].includes(latestEvent.type)) {
@@ -514,8 +570,8 @@ export default function OfficePixelCanvas({
       return;
     }
     const key = traceKey(latestEvent);
-    if (lastWalkKey.current === key) return;
-    lastWalkKey.current = key;
+    if (lastWalkKeyRef.current === key) return;
+    lastWalkKeyRef.current = key;
     const agentId = activeAgentFor(latestEvent);
     if (!agentId) return;
     setWalk({ key, agentId, startedAt: performance.now() });
@@ -529,39 +585,63 @@ export default function OfficePixelCanvas({
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
-    ctx.imageSmoothingEnabled = false;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let frameId = 0;
 
     const draw = (time: number) => {
+      const cam = cameraRef.current;
+      if (followSelected) {
+        const target = agentScreenPosRef.current[selectedAgentId];
+        if (target) {
+          cam.x += (target.worldX - cam.x) * 0.12;
+          cam.y += (target.worldY - cam.y) * 0.12;
+        }
+      }
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.imageSmoothingEnabled = false;
-      fillRect(ctx, NAVY, 1, 0, 0, WIDTH, HEIGHT);
+      r(ctx, '#091523', 0, 0, VIEW_W, VIEW_H);
+
+      const offsetX = Math.round(VIEW_W / 2 - cam.x * cam.zoom);
+      const offsetY = Math.round(VIEW_H / 2 - cam.y * cam.zoom);
+      ctx.setTransform(cam.zoom, 0, 0, cam.zoom, offsetX, offsetY);
+      ctx.imageSmoothingEnabled = false;
+
+      if (baseCanvasRef.current) {
+        ctx.drawImage(baseCanvasRef.current, 0, 0);
+      }
+
+      // Dynamic street shuttle on bottom road
+      const carX = ((time * 0.09) % (WORLD_W + 180)) - 90;
+      r(ctx, '#071324', carX - 2, 814, 48, 20);
+      r(ctx, '#00F0FF', carX, 816, 44, 14, 0.85);
+      r(ctx, '#ffffff', carX + 8, 818, 22, 6, 0.8);
+      r(ctx, '#ffffff', carX + 40, 820, 4, 4);
+
+      // Animated espresso steam in Copa
+      for (let s = 0; s < 3; s++) {
+        const phase = (time / 340 + s * 0.9) % 3;
+        const sy = 468 - phase * 7;
+        const sx = 604 + s * 8 + Math.round(Math.sin(time / 240 + s) * 2);
+        r(ctx, WHITE, sx, sy, 3, 3, Math.max(0.15, 0.85 - phase * 0.25));
+      }
+
+      // Animated ping-pong paddles & ball in Lounge
+      const pt = time / 170;
+      const pLeftY = 668 + Math.round(Math.sin(pt) * 10);
+      const pRightY = 668 - Math.round(Math.sin(pt) * 10);
+      r(ctx, CYAN, 598, pLeftY, 5, 14);
+      r(ctx, CYAN, 741, pRightY, 5, 14);
+      const bx = 672 + Math.sin(pt) * 54;
+      const by = 672 - Math.abs(Math.cos(pt * 2)) * 12;
+      r(ctx, CYAN, bx - Math.cos(pt) * 5, by + 1, 3, 3, 0.45);
+      r(ctx, WHITE, bx, by, 4, 4);
 
       const currentAgent = activeAgentFor(latestEvent);
       const isStreamRunning = busyMode !== 'idle' || Boolean(
         latestEvent && ['chat.started', 'seed.started', 'room.transition'].includes(latestEvent.type),
       );
       const isAlert = Boolean(latestEvent && isAlertStatus(latestEvent.status));
-      const activeRoom = currentAgent ? HOME_ROOM[currentAgent] : '';
-      const activeAgents = new Set<OfficeAgentId>();
-      if (isStreamRunning && currentAgent) activeAgents.add(currentAgent);
-      if (isAlert && currentAgent) activeAgents.add(currentAgent);
-
-      const selectedRoomId = HOME_ROOM[selectedAgentId];
-      for (const room of rooms) {
-        drawRoom(
-          ctx,
-          room,
-          activeRoom === room.id && (isStreamRunning || isAlert),
-          selectedRoomId === room.id,
-          activeAgents,
-          time,
-        );
-      }
-      drawCorridor(ctx);
-      drawLounge(ctx, time);
-
-      const walkProgress = walk ? Math.min(1, Math.max(0, (time - walk.startedAt) / 720)) : 1;
       const pipelineIndex = currentAgent ? CHAT_PIPELINE.indexOf(currentAgent) : -1;
 
       const renderQueue: Array<{
@@ -571,11 +651,12 @@ export default function OfficePixelCanvas({
         feetY: number;
         mode: AgentVisualState;
         isPingPong: boolean;
+        detail: string;
       }> = [];
 
       for (const agentId of Object.keys(HOME_ROOM) as OfficeAgentId[]) {
         const roomId = HOME_ROOM[agentId];
-        const roomRect = ROOM_RECTS[roomId];
+        const roomGeom = ROOM_GEOMS.find(rm => rm.id === roomId) || ROOM_GEOMS[0];
         const isCurrent = (isStreamRunning || isAlert) && currentAgent === agentId;
         const isWaitingInChat =
           (busyMode === 'chat' || (isStreamRunning && latestEvent?.type !== 'seed.started' && currentAgent !== 'personas'))
@@ -597,13 +678,29 @@ export default function OfficePixelCanvas({
           isPingPong = false;
         }
 
-        if (walk?.agentId === agentId && walkProgress < 1) {
+        if (walk?.agentId === agentId && walkProgressFactor(walk, time) < 1) {
           const start = SOCIAL_SPOTS[agentId];
-          const midA = { x: roomRect.doorX, y: CORRIDOR_Y };
-          const midB = { x: roomRect.doorX, y: roomRect.doorY };
-          pos = interpolatePath(start, midA, midB, WORK_SPOTS[agentId], walkProgress);
+          const midA = { x: roomGeom.doorX, y: CORRIDOR_Y };
+          const midB = { x: roomGeom.doorX, y: roomGeom.doorY };
+          pos = interpolatePath(start, midA, midB, WORK_SPOTS[agentId], walkProgressFactor(walk, time));
           mode = 'WALKING';
           isPingPong = false;
+        }
+
+        const detail = isCurrent && latestEvent?.details
+          ? latestEvent.details
+          : mode === 'IDLE'
+            ? (isPingPong ? 'Partida de ping-pong' : 'Pausa no café / lounge')
+            : mode === 'WAITING'
+              ? 'Aguardando etapa anterior'
+              : 'Em atendimento';
+
+        // Active cyan station pulse
+        if (mode === 'WORKING') {
+          const pulse = 0.55 + 0.45 * Math.sin(time / 130);
+          const ws = WORK_SPOTS[agentId];
+          r(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 0.16 * pulse);
+          sr(ctx, CYAN, ws.x - 36, ws.y - 68, 72, 42, 2, 0.75 * pulse);
         }
 
         renderQueue.push({
@@ -613,102 +710,336 @@ export default function OfficePixelCanvas({
           feetY: pos.y,
           mode,
           isPingPong,
+          detail,
         });
       }
 
-      // Pass 1 depth sorting by feetY
       renderQueue.sort((a, b) => a.feetY - b.feetY);
 
-      const boxes: HitBox[] = [];
-      const bubbles: BubbleSpec[] = [];
-
+      const worldBoxes: HitBox[] = [];
       for (const item of renderQueue) {
-        const hit = drawPixelAgent(
-          ctx,
-          item.x,
-          item.feetY,
-          item.mode,
-          item.isPingPong,
-          agentLabels[item.agentId],
-          item.agentId,
-          item.roomId,
-          selectedAgentId === item.agentId,
-          time,
-        );
-        boxes.push(hit);
+        const stepFrame = Math.floor(time / (item.mode === 'WALKING' ? 130 : item.isPingPong ? 190 : 380)) % 2;
+        const bob = item.mode === 'IDLE' ? Math.round(Math.sin(time / 420)) : 0;
+        const drawW = 40;
+        const drawH = 50;
+        const dx = Math.round(item.x - drawW / 2);
+        const dy = Math.round(item.feetY - drawH + 4 + bob);
 
-        if (item.agentId === selectedAgentId || item.mode === 'WORKING' || item.mode === 'ALERT') {
-          const statusDetail = item.agentId === currentAgent && latestEvent?.details
-            ? `${agentLabels[item.agentId]} · ${item.mode}: ${latestEvent.details}`
-            : `${agentLabels[item.agentId]} · ${item.mode}`;
-          bubbles.push({
-            x: item.x,
-            y: item.feetY - 38,
-            text: statusDetail,
-            alert: item.mode === 'ALERT',
-            priority: item.agentId === selectedAgentId ? 3 : item.mode === 'ALERT' ? 2 : 1,
-          });
+        // Contact shadow
+        r(ctx, '#040b16', item.x - 13, item.feetY - 3, 26, 6, 0.55);
+
+        if (selectedAgentId === item.agentId) {
+          sr(ctx, WHITE, dx - 3, dy - 3, drawW + 6, drawH + 6, 2, 0.9);
         }
+        if (item.mode === 'ALERT' && Math.sin(time / 100) > 0) {
+          sr(ctx, '#fb7185', dx - 4, dy - 4, drawW + 8, drawH + 8, 2, 1);
+        }
+
+        const sprite = spriteCacheRef.current[item.agentId];
+        if (sprite) {
+          const frameIdx =
+            item.mode === 'ALERT'
+              ? 4
+              : item.mode === 'WORKING'
+                ? 3
+                : item.mode === 'WALKING' || item.isPingPong
+                  ? (stepFrame ? 1 : 2)
+                  : 0;
+          ctx.drawImage(sprite, frameIdx * 32, 0, 32, 40, dx, dy, drawW, drawH);
+        } else {
+          r(ctx, AGENT_BADGE_COLORS[item.agentId], dx + 8, dy + 8, 24, 34);
+        }
+
+        if (item.mode === 'WAITING') {
+          const dotPhase = Math.floor(time / 280) % 3;
+          for (let d = 0; d < 3; d++) {
+            r(ctx, d === dotPhase ? WHITE : CYAN, item.x - 7 + d * 6, dy - 10, 4, 4, d === dotPhase ? 1 : 0.45);
+          }
+        } else if (item.mode === 'ALERT') {
+          r(ctx, WHITE, item.x + 15, dy - 10, 14, 15);
+          txt(ctx, '!', item.x + 22, dy - 2, NAVY, 12, 'center');
+        }
+
+        const screenX = item.x * cam.zoom + offsetX;
+        const screenY = item.feetY * cam.zoom + offsetY;
+        agentScreenPosRef.current[item.agentId] = {
+          sx: screenX,
+          sy: screenY,
+          worldX: item.x,
+          worldY: item.feetY,
+          state: item.mode,
+          detail: item.detail,
+        };
+
+        worldBoxes.push({
+          x: dx * cam.zoom + offsetX,
+          y: dy * cam.zoom + offsetY,
+          w: drawW * cam.zoom,
+          h: (drawH + 18) * cam.zoom,
+          agentId: item.agentId,
+          roomId: item.roomId,
+        });
       }
 
-      // Pass 2: crisp screen-space titles, nameplates, and status bubbles
-      for (const room of rooms) {
-        const rect = ROOM_RECTS[room.id];
-        if (!rect) continue;
-        drawLabel(ctx, ROOM_TITLES[room.id] || room.title.toUpperCase(), rect.x + 10, rect.y + 13, WHITE, 10);
+      // Pass 2: crisp screen-space titles, nameplates, and bubbles
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+      for (const room of ROOM_GEOMS) {
+        const sx = room.x * cam.zoom + offsetX + (room.w * cam.zoom) / 2;
+        const sy = room.y * cam.zoom + offsetY - 12;
+        if (sy < 12 || sy > VIEW_H - 10) continue;
+        const tw = Math.min(220, room.label.length * 7 + 22);
+        r(ctx, '#091525', sx - tw / 2, sy - 10, tw, 19, 0.9);
+        sr(ctx, room.accent, sx - tw / 2, sy - 10, tw, 19, 1, 0.75);
+        txt(ctx, room.label, sx, sy, WHITE, 9, 'center');
       }
-      drawLabel(ctx, 'ÁREA DE CONVIVÊNCIA · PING-PONG & CAFÉ', 28, 419, WHITE, 10);
+
+      const loungeSx = 672 * cam.zoom + offsetX;
+      const loungeSy = 444 * cam.zoom + offsetY - 12;
+      if (loungeSy >= 12 && loungeSy <= VIEW_H - 10) {
+        r(ctx, '#091525', loungeSx - 92, loungeSy - 10, 184, 19, 0.9);
+        sr(ctx, CYAN, loungeSx - 92, loungeSy - 10, 184, 19, 1, 0.75);
+        txt(ctx, 'COPA & LOUNGE · PING-PONG', loungeSx, loungeSy, WHITE, 9, 'center');
+      }
 
       for (const item of renderQueue) {
-        drawLabel(
-          ctx,
-          agentLabels[item.agentId].toUpperCase(),
-          item.x,
-          item.feetY + 10,
-          selectedAgentId === item.agentId ? WHITE : CYAN,
-          9,
-          'center',
-        );
+        const sx = item.x * cam.zoom + offsetX;
+        const sy = (item.feetY + 12) * cam.zoom + offsetY;
+        const label = agentLabels[item.agentId];
+        const pillW = Math.max(66, label.length * 7 + 22);
+        r(ctx, '#081322', sx - pillW / 2, sy - 8, pillW, 16, 0.88);
+        sr(ctx, selectedAgentId === item.agentId ? WHITE : AGENT_BADGE_COLORS[item.agentId], sx - pillW / 2, sy - 8, pillW, 16, 1, 0.85);
+        r(ctx, AGENT_BADGE_COLORS[item.agentId], sx - pillW / 2 + 5, sy - 3, 6, 6);
+        txt(ctx, label, sx + 4, sy, WHITE, 9, 'center');
       }
 
-      bubbles.sort((a, b) => a.priority - b.priority);
-      const shownPositions: number[] = [];
-      for (const bubble of bubbles.reverse()) {
-        if (shownPositions.some(px => Math.abs(px - bubble.x) < 120) && bubble.priority < 3) continue;
-        shownPositions.push(bubble.x);
-        drawBubble(ctx, bubble);
+      // Speech / activity bubbles for active or selected agents
+      const shownX: number[] = [];
+      const sortedForBubbles = [...renderQueue].sort((a, b) => {
+        const pa = a.agentId === selectedAgentId ? 3 : a.mode === 'ALERT' ? 2 : a.mode === 'WORKING' ? 1 : 0;
+        const pb = b.agentId === selectedAgentId ? 3 : b.mode === 'ALERT' ? 2 : b.mode === 'WORKING' ? 1 : 0;
+        return pb - pa;
+      });
+      for (const item of sortedForBubbles) {
+        if (item.mode !== 'WORKING' && item.mode !== 'ALERT' && item.agentId !== selectedAgentId) continue;
+        const sx = item.x * cam.zoom + offsetX;
+        const sy = (item.feetY - 50) * cam.zoom + offsetY;
+        if (shownX.some(px => Math.abs(px - sx) < 135)) continue;
+        shownX.push(sx);
+        drawBubble(ctx, sx, sy, `${agentLabels[item.agentId]} · ${item.mode}: ${item.detail}`, item.mode === 'ALERT');
       }
 
-      hitBoxes.current = boxes;
+      hitBoxesRef.current = worldBoxes;
       if (!reducedMotion) frameId = window.requestAnimationFrame(draw);
     };
 
     draw(performance.now());
     return () => window.cancelAnimationFrame(frameId);
-  }, [rooms, agentLabels, events, latestEvent, selectedAgentId, busyMode, walk]);
+  }, [rooms, agentLabels, events, latestEvent, selectedAgentId, busyMode, walk, followSelected]);
 
-  function selectAtPoint(clientX: number, clientY: number): void {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const bounds = canvas.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const x = ((clientX - bounds.left) * WIDTH) / bounds.width;
-    const y = ((clientY - bounds.top) * HEIGHT) / bounds.height;
-    const hit = [...hitBoxes.current].reverse().find(
-      box => x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h,
-    );
-    if (hit) onAgentSelect(hit.agentId, hit.roomId);
+  function walkProgressFactor(activeWalk: Walk, now: number): number {
+    return Math.min(1, Math.max(0, (now - activeWalk.startedAt) / 720));
   }
 
+  function pointerToCanvas(clientX: number, clientY: number): Point | null {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return null;
+    return {
+      x: ((clientX - bounds.left) * VIEW_W) / bounds.width,
+      y: ((clientY - bounds.top) * VIEW_H) / bounds.height,
+    };
+  }
+
+  function findHit(pt: Point): HitBox | undefined {
+    return [...hitBoxesRef.current].reverse().find(
+      box => pt.x >= box.x && pt.x <= box.x + box.w && pt.y >= box.y && pt.y <= box.y + box.h,
+    );
+  }
+
+  function handlePointerDown(clientX: number, clientY: number): void {
+    dragRef.current = { active: true, moved: false, lastX: clientX, lastY: clientY };
+  }
+
+  function handlePointerMove(clientX: number, clientY: number): void {
+    const canvas = canvasRef.current;
+    if (dragRef.current.active && canvas) {
+      const bounds = canvas.getBoundingClientRect();
+      const dx = clientX - dragRef.current.lastX;
+      const dy = clientY - dragRef.current.lastY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragRef.current.moved = true;
+      dragRef.current.lastX = clientX;
+      dragRef.current.lastY = clientY;
+      const scaleX = VIEW_W / Math.max(1, bounds.width);
+      const scaleY = VIEW_H / Math.max(1, bounds.height);
+      cameraRef.current.x -= (dx * scaleX) / cameraRef.current.zoom;
+      cameraRef.current.y -= (dy * scaleY) / cameraRef.current.zoom;
+      setFollowSelected(false);
+      clampCamera();
+      return;
+    }
+
+    const pt = pointerToCanvas(clientX, clientY);
+    if (!pt) {
+      setHoveredAgent(null);
+      return;
+    }
+    const hit = findHit(pt);
+    if (!hit) {
+      setHoveredAgent(null);
+      return;
+    }
+    const meta = agentScreenPosRef.current[hit.agentId];
+    setHoveredAgent({
+      agentId: hit.agentId,
+      roomId: hit.roomId,
+      state: meta?.state || 'IDLE',
+      detail: meta?.detail || 'Disponível',
+      screenX: Math.min(82, Math.max(14, (pt.x / VIEW_W) * 100)),
+      screenY: Math.min(72, Math.max(12, (pt.y / VIEW_H) * 100)),
+    });
+  }
+
+  function handlePointerUp(clientX: number, clientY: number): void {
+    const wasMoved = dragRef.current.moved;
+    dragRef.current.active = false;
+    if (wasMoved) return;
+    const pt = pointerToCanvas(clientX, clientY);
+    if (!pt) return;
+    const hit = findHit(pt);
+    if (hit) {
+      onAgentSelect(hit.agentId, hit.roomId);
+      const meta = agentScreenPosRef.current[hit.agentId];
+      setHoveredAgent({
+        agentId: hit.agentId,
+        roomId: hit.roomId,
+        state: meta?.state || 'IDLE',
+        detail: meta?.detail || 'Selecionado',
+        screenX: Math.min(82, Math.max(14, (pt.x / VIEW_W) * 100)),
+        screenY: Math.min(72, Math.max(12, (pt.y / VIEW_H) * 100)),
+      });
+    }
+  }
+
+  function handleWheel(deltaY: number, clientX: number, clientY: number): void {
+    const pt = pointerToCanvas(clientX, clientY);
+    const cam = cameraRef.current;
+    const factor = deltaY < 0 ? 1.12 : 0.89;
+    const nextZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cam.zoom * factor));
+    if (pt) {
+      const worldX = cam.x + (pt.x - VIEW_W / 2) / cam.zoom;
+      const worldY = cam.y + (pt.y - VIEW_H / 2) / cam.zoom;
+      cam.zoom = nextZoom;
+      cam.x = worldX - (pt.x - VIEW_W / 2) / nextZoom;
+      cam.y = worldY - (pt.y - VIEW_H / 2) / nextZoom;
+    } else {
+      cam.zoom = nextZoom;
+    }
+    clampCamera();
+  }
+
+  const activeFloating = hoveredAgent || (() => {
+    const meta = agentScreenPosRef.current[selectedAgentId];
+    if (!meta) return null;
+    return {
+      agentId: selectedAgentId,
+      roomId: HOME_ROOM[selectedAgentId],
+      state: meta.state,
+      detail: meta.detail,
+      screenX: 2,
+      screenY: 4,
+    };
+  })();
+
+  const activeLatency = activeFloating
+    ? agentLatencies[activeFloating.agentId] ?? lastLatencyMs
+    : null;
+  const activeRoomTitle = rooms.find(rm => rm.id === activeFloating?.roomId)?.title || activeFloating?.roomId || '';
+
   return <div className="office-pixel-scene">
+    <div className="office-camera-bar" role="toolbar" aria-label="Controles de visualização do escritório">
+      <button type="button" onClick={resetCamera} title="Enquadrar escritório completo">⛶ Enquadrar</button>
+      <button type="button" onClick={() => stepZoom(0.85)} title="Reduzir zoom">−</button>
+      <span className="office-camera-bar__zoom">{zoomLabel}</span>
+      <button type="button" onClick={() => stepZoom(1.18)} title="Aproximar zoom">+</button>
+      <button
+        type="button"
+        aria-pressed={followSelected}
+        className={followSelected ? 'office-camera-bar__btn--active' : undefined}
+        onClick={() => setFollowSelected(prev => !prev)}
+      >
+        {followSelected ? 'Seguindo' : 'Seguir'}
+      </button>
+      {onToggleRoster && (
+        <button type="button" aria-pressed={showRoster} onClick={onToggleRoster}>
+          {showRoster ? 'Ocultar Roster' : 'Roster'}
+        </button>
+      )}
+      {onToggleActivity && (
+        <button type="button" aria-pressed={showActivity} onClick={onToggleActivity}>
+          {showActivity ? 'Ocultar Atividade' : 'Atividade'}
+        </button>
+      )}
+      {onToggleHud && (
+        <button type="button" aria-pressed={showHud} onClick={onToggleHud}>
+          {showHud ? 'Ocultar Inspetor' : 'Inspetor & Chat'}
+        </button>
+      )}
+      {onToggleFocus && (
+        <button type="button" aria-pressed={focusMode} onClick={onToggleFocus}>
+          {focusMode ? 'Restaurar' : 'Tela Cheia'}
+        </button>
+      )}
+    </div>
+
     <canvas
       ref={canvasRef}
       className="office-pixel-scene__canvas"
-      width={WIDTH}
-      height={HEIGHT}
-      aria-label="Mapa 2D pixelado do Escritório Virtual Cortéx"
-      onClick={event => selectAtPoint(event.clientX, event.clientY)}
+      width={VIEW_W}
+      height={VIEW_H}
+      aria-label="Mapa 2D pixelado interativo do Escritório Virtual Cortéx"
+      onPointerDown={event => handlePointerDown(event.clientX, event.clientY)}
+      onPointerMove={event => handlePointerMove(event.clientX, event.clientY)}
+      onPointerUp={event => handlePointerUp(event.clientX, event.clientY)}
+      onPointerLeave={() => { dragRef.current.active = false; setHoveredAgent(null); }}
+      onWheel={event => {
+        event.preventDefault();
+        handleWheel(event.deltaY, event.clientX, event.clientY);
+      }}
     />
+
+    {activeFloating && (
+      <div
+        className="office-floating-card"
+        style={
+          hoveredAgent
+            ? { left: `${activeFloating.screenX}%`, top: `${activeFloating.screenY}%` }
+            : { left: '12px', top: '48px' }
+        }
+        aria-live="polite"
+      >
+        <img
+          src={`/office/agents/${activeFloating.agentId}-pixel.png`}
+          alt={agentLabels[activeFloating.agentId]}
+          className="office-floating-card__avatar"
+        />
+        <div className="office-floating-card__body">
+          <div className="office-floating-card__head">
+            <strong>{agentLabels[activeFloating.agentId]}</strong>
+            <span className={`office-floating-card__state office-floating-card__state--${activeFloating.state.toLowerCase()}`}>
+              {activeFloating.state}
+            </span>
+          </div>
+          <span className="office-floating-card__room">{activeRoomTitle}</span>
+          <span className="office-floating-card__detail">{activeFloating.detail}</span>
+          <span className="office-floating-card__latency">
+            Latência: {activeLatency != null ? `${Math.round(activeLatency)} ms` : 'aguardando turno'}
+          </span>
+        </div>
+      </div>
+    )}
+
     <div className="office-pixel-scene__agent-list" role="group" aria-label="Selecionar agente no escritório">
       {rooms.flatMap(room => room.agents.map(agentId => <button
         key={agentId}

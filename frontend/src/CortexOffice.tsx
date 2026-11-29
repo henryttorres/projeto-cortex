@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, api } from './api';
+import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 import OfficePixelCanvas from './OfficePixelCanvas';
 import {
   AvailableOfficeAssets,
@@ -32,7 +33,7 @@ type SeedRun = {
 };
 type OfficeState = { runs: SeedRun[] };
 type OfficeEvent = OfficeTrace & { type: string; runId: string; seedId?: string };
-type Subject = { id: string; name: string };
+type Subject = { id: string; name: string; notebookLmUrl?: string | null };
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
 type ChatMessage = { role: 'user' | 'assistant'; text: string; source?: AiSourceMetadata };
@@ -137,9 +138,11 @@ function RoomAvatar({ agentId, assets, active }: {
   </svg>;
 }
 
-export default function CortexOffice({ classId, className, onSessionExpired }: {
+export default function CortexOffice({ classId, className, focusMode = false, onToggleFocus, onSessionExpired }: {
   classId: string;
   className: string;
+  focusMode?: boolean;
+  onToggleFocus?: () => void;
   onSessionExpired: () => void;
 }) {
   const [selectedRoom, setSelectedRoom] = useState('reception');
@@ -163,6 +166,11 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [showRoster, setShowRoster] = useState(true);
+  const [showActivity, setShowActivity] = useState(true);
+  const [showHud, setShowHud] = useState(true);
+  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
+  const [agentLatencies, setAgentLatencies] = useState<Partial<Record<OfficeAgentId, number>>>({});
 
   const handleError = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 401) {
@@ -268,8 +276,10 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
     || '';
   const latestAssistantSource = [...chatMessages].reverse().find(msg => msg.role === 'assistant')?.source;
+  const currentSubject = subjects.find(item => item.id === selectedSubjectId);
 
   async function runSeed() {
+    const startedAt = performance.now();
     setRunningSeed(selectedSeed);
     setError('');
     setNotice('');
@@ -278,6 +288,9 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         method: 'POST',
         body: JSON.stringify({ classId, seedId: selectedSeed }),
       });
+      const elapsed = Math.round(performance.now() - startedAt);
+      setLastLatencyMs(elapsed);
+      setAgentLatencies(previous => ({ ...previous, personas: elapsed }));
       setSelectedRunId(result.id);
       setNotice(result.status === 'passed'
         ? `${selectedSeed} concluída: PASS.`
@@ -293,16 +306,31 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     event.preventDefault();
     const message = chatPrompt.trim();
     if (!selectedSubjectId || !message || chatPending || runningSeed) return;
+    const history = chatMessages.slice(-8).map(item => ({
+      role: item.role,
+      text: item.text.slice(0, 1500),
+    }));
     setChatMessages(previous => [...previous, { role: 'user', text: message }]);
     setChatPrompt('');
     setChatPending(true);
     setError('');
     setNotice('');
+    const startedAt = performance.now();
     try {
       const response = await api<{ answer: string } & AiSourceMetadata>('/ai/office/chat', {
         method: 'POST',
-        body: JSON.stringify({ classId, subjectId: selectedSubjectId, message }),
+        body: JSON.stringify({ classId, subjectId: selectedSubjectId, message, history }),
       });
+      const elapsed = Math.round(performance.now() - startedAt);
+      setLastLatencyMs(elapsed);
+      setAgentLatencies(previous => ({
+        ...previous,
+        coordinator: elapsed,
+        security: elapsed,
+        customer: elapsed,
+        professor: elapsed,
+        supervisor: elapsed,
+      }));
       setChatMessages(previous => [...previous, {
         role: 'assistant',
         text: response.answer,
@@ -323,6 +351,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     setSelectedAgentId(agentId);
     setSelectedRoom(roomId);
     setHudTab('inspector');
+    setShowHud(true);
   }
 
   return <section className="cortex-office" aria-labelledby="cortex-office-title">
@@ -358,15 +387,74 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         <span className={`office-verdict ${verdict === 'APPROVED' ? 'office-verdict--approved' : verdict === 'BLOCKED' ? 'office-verdict--blocked' : verdict === 'REVISION_REQUIRED' ? 'office-verdict--revision' : ''}`}>
           {verdict || 'SEM VEREDITO'}
         </span>
+
+        {onToggleFocus && (
+          <button type="button" className="office-focus-pill" onClick={onToggleFocus}>
+            {focusMode ? 'Restaurar Barra' : 'Expandir Palco'}
+          </button>
+        )}
       </div>
     </header>
+
+    <NotebookLmSpace
+      variant="compact"
+      subjectName={currentSubject?.name}
+      notebookUrl={currentSubject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
+    />
 
     {error && <p className="office-error" role="alert">{error}</p>}
     {notice && <p className="office-notice" role="status">{notice}</p>}
     {assetError && <p className="office-note" role="status">Usando avatares SVG de fallback. {assetError}</p>}
     {!subjectsLoading && !subjects.length && <p className="office-note" role="status">Cadastre uma disciplina nesta turma no Painel docente para iniciar uma conversa com o agente.</p>}
 
-    <div className="office-stage-layout">
+    <div className={`office-stage-layout office-shell-grid${!showRoster ? ' office-shell-grid--no-roster' : ''}${!showHud ? ' office-stage-layout--expanded office-shell-grid--no-hud' : ''}`}>
+      {showRoster && (
+        <aside className="office-roster" aria-label="Equipe de 7 agentes do Escritório Cortéx">
+          <div className="office-roster__head">
+            <div>
+              <span className="eyebrow">Equipe IA</span>
+              <h3>7 Agentes</h3>
+            </div>
+            <button type="button" className="office-roster__close" onClick={() => setShowRoster(false)} title="Recolher lista de agentes">
+              ×
+            </button>
+          </div>
+          <ul className="office-roster__list">
+            {officeAgents.map(agent => {
+              const room = rooms.find(item => item.agents.includes(agent.id)) || rooms[0];
+              const latestEvent = [...events].reverse().find(ev => ev.room === agent.id || ev.room === room.id);
+              const isLive = activeRoom === agent.id || activeRoom === room.id
+                || (chatPending && ['coordinator', 'security', 'customer', 'professor', 'supervisor'].includes(agent.id))
+                || (Boolean(runningSeed) && agent.id === 'personas');
+              const isAlert = latestEvent?.status === 'BLOCKED' || latestEvent?.status === 'FAILED' || latestEvent?.status === 'REVISION_REQUIRED';
+              const isSelected = selectedAgentId === agent.id;
+              const latency = agentLatencies[agent.id];
+              const pixelSrc = assets?.agents[agent.id]?.pixel || `/office/agents/${agent.id}-pixel.png`;
+              return (
+                <li key={agent.id}>
+                  <button
+                    type="button"
+                    className={`office-roster__item${isSelected ? ' office-roster__item--selected' : ''}${isLive ? ' office-roster__item--live' : ''}${isAlert ? ' office-roster__item--alert' : ''}`}
+                    onClick={() => selectAgent(agent.id, room.id)}
+                    aria-pressed={isSelected}
+                  >
+                    <img className="office-roster__avatar" src={pixelSrc} alt={agentLabels[agent.id]} width={32} height={32} />
+                    <span className="office-roster__meta">
+                      <strong>{agentLabels[agent.id]}</strong>
+                      <small>{room.title}</small>
+                      <span className="office-roster__status">
+                        {isLive ? '● Ativo agora' : isAlert ? `▲ ${latestEvent?.status}` : latestEvent ? `✓ ${latestEvent.status}` : '· Na Copa / Ocioso'}
+                        {typeof latency === 'number' ? ` · ${(latency / 1000).toFixed(1)}s` : ''}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </aside>
+      )}
+
       <section className="office-floor" aria-label="Planta 2D do escritório com seis salas e área de convivência">
         <OfficePixelCanvas
           rooms={rooms}
@@ -374,11 +462,51 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           events={events}
           selectedAgentId={selectedAgentId}
           busyMode={chatPending ? 'chat' : runningSeed ? 'seed' : 'idle'}
+          agentLatencies={agentLatencies}
+          lastLatencyMs={lastLatencyMs}
+          focusMode={focusMode}
+          showRoster={showRoster}
+          showActivity={showActivity}
+          showHud={showHud}
+          onToggleRoster={() => setShowRoster(v => !v)}
+          onToggleActivity={() => setShowActivity(v => !v)}
+          onToggleHud={() => setShowHud(v => !v)}
+          onToggleFocus={onToggleFocus}
           onAgentSelect={selectAgent}
         />
+
+        {showActivity && (
+          <section className="office-activity-drawer" aria-label="Atividades ao vivo do escritório">
+            <div className="office-activity-drawer__head">
+              <div>
+                <strong>Atividades ao vivo</strong>
+                <span>{events.length ? `${events.length} eventos recentes` : 'Aguardando fluxo'}</span>
+              </div>
+              <button type="button" className="office-activity-drawer__close" onClick={() => setShowActivity(false)} title="Recolher atividades">
+                Recolher
+              </button>
+            </div>
+            {events.length ? (
+              <ul className="office-activity-drawer__list">
+                {events.slice(-6).reverse().map((ev, index) => (
+                  <li key={`${ev.runId}-${ev.timestamp}-${index}`}>
+                    <time>{new Date(ev.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time>
+                    <span className="office-activity-drawer__room">{ev.room}</span>
+                    <span className={`office-activity-drawer__status office-activity-drawer__status--${ev.status === 'BLOCKED' || ev.status === 'FAILED' ? 'alert' : ev.status === 'APPROVED' || ev.status === 'PASS' || ev.status === 'LOADED' || ev.status === 'PASSED' ? 'ok' : 'info'}`}>
+                      {ev.status}
+                    </span>
+                    <span className="office-activity-drawer__details">{ev.details}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="office-activity-drawer__empty">Envie uma mensagem ou execute uma seed para acompanhar as transições das salas em tempo real.</p>
+            )}
+          </section>
+        )}
       </section>
 
-      <aside className="office-hud" aria-label="HUD operacional do Escritório Cortéx">
+      {showHud && <aside className="office-hud" aria-label="HUD operacional do Escritório Cortéx">
         <div className="office-hud__selected">
           <span className="office-inspector__portrait">
             <RoomAvatar agentId={selectedAgentId} assets={assets?.agents[selectedAgentId]} active={selectedRoomIsActive} />
@@ -523,7 +651,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
             </div>
           </section>
         )}
-      </aside>
+      </aside>}
     </div>
   </section>;
 }
