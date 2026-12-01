@@ -57,11 +57,24 @@ interface SeedEvaluationReport {
 }
 
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
+type ModelOverride = 'auto' | 'gemini' | 'gemini_lite' | 'ollama_local';
+interface TokenUsageSummary {
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokensPerSecond: number | null;
+}
 interface AiSourceMetadata {
   sourceMode: AiSourceMode;
   modelUsed: string;
   isAiGenerated: boolean;
+  selectionMode?: 'auto' | 'manual';
+  fallbackReason?: string;
+  usage?: TokenUsageSummary;
 }
+
+const SESSION_TOKEN_BUDGET = Math.max(1000, Number(process.env.CORTEX_SESSION_TOKEN_BUDGET ?? 32000) || 32000);
+const MODEL_OVERRIDES: readonly ModelOverride[] = ['auto', 'gemini', 'gemini_lite', 'ollama_local'];
 
 class AdkUnavailableError extends Error {}
 
@@ -92,6 +105,12 @@ export class OfficeChatDto {
   @IsUUID('4') subjectId!: string;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MinLength(1) @MaxLength(4000) message!: string;
+  @IsOptional()
+  @IsIn(['coordinator', 'professor', 'bugger', 'personas', 'ingest', 'security', 'supervisor', 'customer'])
+  targetAgent?: string;
+  @IsOptional()
+  @IsIn(MODEL_OVERRIDES)
+  modelOverride?: ModelOverride;
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(12)
@@ -204,6 +223,32 @@ function adkTurnComplete(event: Record<string, unknown>): boolean {
   return event.turnComplete === true || event.turn_complete === true;
 }
 
+function agentMetaFromAdkEvent(event: Record<string, unknown>): { respondingAgent: string; respondingRoom: string } | null {
+  const actions = isRecord(event.actions) ? event.actions : {};
+  const stateDelta = isRecord(actions.stateDelta)
+    ? actions.stateDelta
+    : isRecord(actions.state_delta)
+      ? actions.state_delta
+      : {};
+  const metadata = isRecord(event.customMetadata)
+    ? event.customMetadata
+    : isRecord(event.custom_metadata)
+      ? event.custom_metadata
+      : stateDelta;
+  if (typeof metadata.respondingAgent === 'string' && typeof metadata.respondingRoom === 'string') {
+    return { respondingAgent: metadata.respondingAgent, respondingRoom: metadata.respondingRoom };
+  }
+  return null;
+}
+
+function defaultAgentFromAuthor(author: string): { respondingAgent: string; respondingRoom: string } {
+  if (author === 'bugger_agent') return { respondingAgent: 'bugger', respondingRoom: 'bugger' };
+  if (author === 'personas_agent') return { respondingAgent: 'personas', respondingRoom: 'personas' };
+  if (author === 'ingest_agent') return { respondingAgent: 'ingest', respondingRoom: 'ingest' };
+  if (author === 'security_agent') return { respondingAgent: 'security', respondingRoom: 'security' };
+  return { respondingAgent: 'professor', respondingRoom: 'classroom' };
+}
+
 function aiSourceFromAdkEvent(event: Record<string, unknown>): AiSourceMetadata | null {
   const actions = isRecord(event.actions) ? event.actions : {};
   const stateDelta = isRecord(actions.stateDelta)
@@ -222,10 +267,31 @@ function aiSourceFromAdkEvent(event: Record<string, unknown>): AiSourceMetadata 
     || typeof metadata.modelUsed !== 'string'
     || typeof metadata.isAiGenerated !== 'boolean'
   ) return null;
+
+  let usage: TokenUsageSummary | undefined;
+  if (isRecord(metadata.usage)) {
+    const p = Number(metadata.usage.promptTokens ?? 0);
+    const o = Number(metadata.usage.outputTokens ?? 0);
+    const t = Number(metadata.usage.totalTokens ?? p + o);
+    const tpsRaw = metadata.usage.tokensPerSecond;
+    usage = {
+      promptTokens: Number.isFinite(p) ? p : 0,
+      outputTokens: Number.isFinite(o) ? o : 0,
+      totalTokens: Number.isFinite(t) ? t : 0,
+      tokensPerSecond: typeof tpsRaw === 'number' && Number.isFinite(tpsRaw) ? tpsRaw : null,
+    };
+  }
   return {
     sourceMode: metadata.sourceMode as AiSourceMode,
     modelUsed: metadata.modelUsed,
     isAiGenerated: metadata.isAiGenerated,
+    ...(metadata.selectionMode === 'manual' || metadata.selectionMode === 'auto'
+      ? { selectionMode: metadata.selectionMode }
+      : {}),
+    ...(typeof metadata.fallbackReason === 'string' && metadata.fallbackReason
+      ? { fallbackReason: metadata.fallbackReason }
+      : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -434,13 +500,16 @@ export class OfficeTelemetryController {
       .slice(-6)
       .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${item.text.slice(0, 320)}`)
       .join('\n');
+    const skipRag = dto.targetAgent === 'bugger' || dto.targetAgent === 'personas' || dto.targetAgent === 'ingest';
     const [chunks, learningGaps, availability] = await Promise.all([
-      searchRagChunks(this.db, {
-        classId: dto.classId,
-        subjectId: dto.subjectId,
-        query: dto.message,
-        limit: 4,
-      }),
+      skipRag
+        ? Promise.resolve([])
+        : searchRagChunks(this.db, {
+          classId: dto.classId,
+          subjectId: dto.subjectId,
+          query: dto.message,
+          limit: 4,
+        }),
       this.db.learningGap.findMany({
         where: { classId: dto.classId, subjectId: dto.subjectId },
         select: { kind: true, description: true, createdAt: true },
@@ -507,7 +576,10 @@ export class OfficeTelemetryController {
     let sessionCreated = false;
     let failure: unknown;
     let answer = '';
+    let finalAuthor = '';
     let provenance: AiSourceMetadata | null = null;
+    let agentMeta: { respondingAgent: string; respondingRoom: string } | null = null;
+    let fallbackErrorReason = '';
     try {
       const createResponse = await requestAdk(sessionUrl, {
         method: 'POST',
@@ -520,6 +592,8 @@ export class OfficeTelemetryController {
             cortex_subject_id: dto.subjectId,
             cortex_subject_name: subject.name,
             cortex_query: dto.message,
+            cortex_target_agent: dto.targetAgent ?? '',
+            cortex_model_override: dto.modelOverride ?? 'auto',
             cortex_rag_context: ragContext,
             cortex_rag_seeded: chunks.length > 0,
             cortex_learning_gaps: prefetchedGaps,
@@ -547,12 +621,23 @@ export class OfficeTelemetryController {
         }),
       });
       const publishedTrace = new Set<string>();
+      const finalAuthors = new Set([
+        'supervisor_agent',
+        'local_fallback_agent',
+        'local_ollama_agent',
+        'security_agent',
+        'bugger_agent',
+        'personas_agent',
+        'ingest_agent',
+      ]);
       let partialBuffer = '';
       for await (const event of readAdkEvents(runResponse)) {
         const errorCode = event.errorCode ?? event.error_code;
         if (typeof errorCode === 'string') {
+          if (typeof event.errorMessage === 'string') fallbackErrorReason = event.errorMessage;
+          else if (typeof event.error_message === 'string') fallbackErrorReason = event.error_message;
           if (isRetryableAdkErrorCode(errorCode)) {
-            throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
+            throw new AdkUnavailableError(fallbackErrorReason || `O ADK retornou ${errorCode}.`);
           }
           throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
         }
@@ -567,14 +652,18 @@ export class OfficeTelemetryController {
           });
         }
         provenance = aiSourceFromAdkEvent(event) || provenance;
+        agentMeta = agentMetaFromAdkEvent(event) || agentMeta;
         const text = adkEventText(event);
         const author = typeof event.author === 'string' ? event.author : '';
-        const isFinalAuthor = !author || author === 'supervisor_agent' || author === 'local_fallback_agent' || author === 'security_agent';
+        const isFinalAuthor = !author || finalAuthors.has(author);
         if (event.partial === true && isFinalAuthor && text) {
           partialBuffer += text;
         } else if (adkTurnComplete(event) && isFinalAuthor) {
           const candidate = text || partialBuffer;
-          if (candidate) answer = sanitizeStreamCloseText(candidate);
+          if (candidate) {
+            answer = sanitizeStreamCloseText(candidate);
+            finalAuthor = author;
+          }
           partialBuffer = '';
         }
       }
@@ -638,17 +727,128 @@ export class OfficeTelemetryController {
     }
 
     const latencyMs = Date.now() - startedAt;
-    if (deterministicFallback) return { answer, runId, latencyMs, notebookLmStatus: availability.state, ...provenance };
+    const defaultUsage: TokenUsageSummary = {
+      promptTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      tokensPerSecond: null,
+    };
+    if (deterministicFallback) {
+      return {
+        answer,
+        runId,
+        latencyMs,
+        notebookLmStatus: availability.state,
+        respondingAgent: 'coordinator',
+        respondingRoom: 'reception',
+        tokenBudget: SESSION_TOKEN_BUDGET,
+        selectionMode: dto.modelOverride && dto.modelOverride !== 'auto' ? 'manual' : 'auto',
+        fallbackReason: fallbackErrorReason || (failure instanceof Error ? failure.message : 'Modelos indisponiveis.'),
+        usage: defaultUsage,
+        ...provenance,
+      };
+    }
 
+    const resolvedAgent = agentMeta ?? defaultAgentFromAuthor(finalAuthor);
+    const completedRoom = resolvedAgent.respondingAgent === 'security'
+      ? 'security'
+      : resolvedAgent.respondingRoom === 'classroom'
+        ? 'supervisor'
+        : resolvedAgent.respondingRoom;
+    const completedStatus = resolvedAgent.respondingAgent === 'security' ? 'BLOCKED' : 'COMPLETED';
     this.telemetry.publish(dto.classId, {
       type: 'chat.completed',
       runId,
-      room: 'supervisor',
-      status: 'COMPLETED',
-      details: `Resposta gerada pelo fluxo do escritorio: ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`,
+      room: completedRoom,
+      status: completedStatus,
+      details: resolvedAgent.respondingAgent === 'security'
+        ? `Bloqueio deterministico na Sala 02 (Security) (${latencyMs} ms).`
+        : `Resposta gerada pelo escritorio (${resolvedAgent.respondingAgent}): ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`,
       timestamp: timestamp(),
     });
-    return { answer, runId, latencyMs, notebookLmStatus: availability.state, ...provenance };
+    return {
+      answer,
+      runId,
+      latencyMs,
+      notebookLmStatus: availability.state,
+      respondingAgent: resolvedAgent.respondingAgent,
+      respondingRoom: resolvedAgent.respondingRoom,
+      tokenBudget: SESSION_TOKEN_BUDGET,
+      usage: provenance?.usage ?? defaultUsage,
+      ...provenance,
+    };
+  }
+
+  @Get('models-health')
+  async modelsHealth(@Req() req: AuthRequest) {
+    if (!req.principal.roles.some(role => role === 'teacher' || role === 'admin')) {
+      throw new ForbiddenException('Este perfil nao pode consultar o status dos modelos de IA.');
+    }
+    const ollamaBase = (process.env.OLLAMA_API_BASE || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    const t0 = Date.now();
+    let online = false;
+    let latencyMs: number | null = null;
+    let availableModels: string[] = [];
+    let loadedModels: { name: string; sizeBytes: number; sizeVramBytes: number }[] = [];
+    let totalMemoryBytes = 0;
+    let totalVramBytes = 0;
+    let errorMessage = '';
+
+    try {
+      const [tagsResp, psResp] = await Promise.all([
+        fetch(`${ollamaBase}/api/tags`, { signal: AbortSignal.timeout(2000) }),
+        fetch(`${ollamaBase}/api/ps`, { signal: AbortSignal.timeout(2000) }).catch(() => null),
+      ]);
+      latencyMs = Math.max(1, Date.now() - t0);
+      if (!tagsResp.ok) {
+        errorMessage = `HTTP ${tagsResp.status}`;
+      } else {
+        online = true;
+        const tagsJson = await tagsResp.json().catch(() => null);
+        if (isRecord(tagsJson) && Array.isArray(tagsJson.models)) {
+          availableModels = tagsJson.models
+            .filter(isRecord)
+            .map(m => (typeof m.name === 'string' ? m.name : ''))
+            .filter(Boolean);
+        }
+        if (psResp && psResp.ok) {
+          const psJson = await psResp.json().catch(() => null);
+          if (isRecord(psJson) && Array.isArray(psJson.models)) {
+            loadedModels = psJson.models
+              .filter(isRecord)
+              .map(m => ({
+                name: typeof m.name === 'string' ? m.name : typeof m.model === 'string' ? m.model : 'desconhecido',
+                sizeBytes: typeof m.size === 'number' && Number.isFinite(m.size) ? m.size : 0,
+                sizeVramBytes: typeof m.size_vram === 'number' && Number.isFinite(m.size_vram) ? m.size_vram : 0,
+              }));
+            totalMemoryBytes = loadedModels.reduce((acc, m) => acc + m.sizeBytes, 0);
+            totalVramBytes = loadedModels.reduce((acc, m) => acc + m.sizeVramBytes, 0);
+          }
+        }
+      }
+    } catch (error) {
+      latencyMs = Math.max(1, Date.now() - t0);
+      errorMessage = error instanceof Error ? error.message : 'Ollama inacessivel.';
+    }
+
+    return {
+      ollama: {
+        online,
+        baseUrl: ollamaBase,
+        latencyMs,
+        availableModels,
+        loadedModels,
+        totalMemoryBytes,
+        totalVramBytes,
+        ...(errorMessage ? { error: errorMessage } : {}),
+      },
+      tokenBudget: SESSION_TOKEN_BUDGET,
+      configuredModels: {
+        primary: process.env.GEMINI_PRIMARY_MODEL || 'gemini-flash-latest',
+        lite: process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest',
+        local: (process.env.OLLAMA_FALLBACK_MODEL || process.env.OLLAMA_MODEL || 'ollama_chat/qwen2.5:3b').replace(/^ollama_chat\//, ''),
+      },
+    };
   }
 
   @Get('state')

@@ -750,6 +750,8 @@
 .office-chat__empty, .office-chat__pending { color: #94a3b8; font-size: .82rem; margin: 0; }
 .office-chat__form { display: grid; gap: .42rem; }
 .office-chat__composer-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.office-chat__target-pill { display: inline-flex; align-items: center; gap: .32rem; padding: .16rem .48rem; border-radius: 999px; border: 1px solid rgba(0, 240, 255, 0.45); background: rgba(0, 240, 255, 0.12); color: #00f0ff; font-size: .69rem; font-weight: 700; }
+.office-chat__target-pill button { border: 0; background: transparent; color: #eef6fc; font-weight: 800; cursor: pointer; padding: 0 .12rem; line-height: 1; }
 .office-chat__form label { color: #58cdd2; font-size: .76rem; font-weight: 700; }
 .office-chat__upload-btn { padding: .22rem .58rem; border-radius: 999px; border: 1px solid rgba(88, 205, 210, 0.48); background: rgba(22, 102, 107, 0.24); color: #eef6fc; font-size: .7rem; font-weight: 700; cursor: pointer; }
 .office-chat__upload-btn:hover:not(:disabled) { border-color: #00f0ff; background: rgba(0, 240, 255, 0.14); color: #ffffff; }
@@ -825,3 +827,20 @@
   .connected-dates { grid-template-columns: 1fr; }
   .connected-main { padding-top: .85rem; }
 }
+
+.office-telemetry-panel { display: grid; gap: .28rem; padding: .44rem .72rem; background: #09172b; border-bottom: 1px solid #17405b; font-size: .72rem; flex: 0 0 auto; }
+.office-telemetry-panel__row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.office-ollama-pill { display: inline-flex; align-items: center; gap: .36rem; font-weight: 800; font-size: .71rem; color: #f7f7f2; }
+.office-ollama-pill i { display: inline-block; width: .48rem; height: .48rem; border-radius: 50%; background: #94a3b8; }
+.office-ollama-pill--online { color: #58cdd2; }
+.office-ollama-pill--online i { background: #58cdd2; box-shadow: 0 0 8px rgba(88, 205, 210, .85); }
+.office-telemetry-refresh { padding: .12rem .42rem; border-radius: 6px; border: 1px solid #245e73; background: #0d2039; color: #58cdd2; font-size: .74rem; font-weight: 800; cursor: pointer; line-height: 1.1; }
+.office-telemetry-refresh:hover:not(:disabled) { border-color: #00f0ff; color: #ffffff; }
+.office-telemetry-panel__meta { color: #9fb3c7; font-size: .67rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.office-telemetry-panel__tokens { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; }
+.office-telemetry-panel__tokens > div { display: grid; gap: .06rem; min-width: 0; }
+.office-telemetry-panel__tokens small { color: #8ca5ba; font-size: .63rem; text-transform: uppercase; letter-spacing: .04em; }
+.office-telemetry-panel__tokens strong { color: #eef6fc; font-size: .72rem; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.office-telemetry__bar { height: 4px; width: 100%; border-radius: 999px; background: #102640; overflow: hidden; }
+.office-telemetry__bar > span { display: block; height: 100%; background: linear-gradient(90deg, #58cdd2, #00f0ff); border-radius: 999px; transition: width .25s ease; }
+.office-telemetry-panel__fallback { margin: 0; color: #f7f7f2 !important; font-size: .67rem; }

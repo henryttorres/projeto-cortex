@@ -69,18 +69,58 @@ class PersonasAgent(BaseAgent):
         actions = EventActions()
         context = Context(ctx, event_actions=actions, node=self)
         seed_id = context.state.get("persona_seed_id")
-        if not isinstance(seed_id, str):
+        if seed_id is not None and not isinstance(seed_id, str):
             raise TypeError("persona_seed_id deve ser textual.")
 
-        seed = get_persona_seed(seed_id)
-        context.state["persona_seed"] = seed.model_dump(mode="json")
-        record_office_trace(context.state, "personas", "LOADED", seed.id)
+        if isinstance(seed_id, str) and seed_id.strip():
+            seed = get_persona_seed(seed_id.strip())
+            context.state["persona_seed"] = seed.model_dump(mode="json")
+            context.state["responding_agent"] = "personas"
+            context.state["responding_room"] = "personas"
+            record_office_trace(context.state, "personas", "LOADED", seed.id)
+            yield Event(
+                author=self.name,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text=f"Seed {seed.id} carregada para {seed.persona}.")],
+                ),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
+
+        user_text = "\n".join(
+            part.text or ""
+            for part in (ctx.user_content.parts if ctx.user_content else [])
+        ).strip() or str(context.state.get("cortex_query", "") or "").strip()
+        matched_seed: PersonaSeed | None = None
+        for candidate_id in list(SEEDS_BY_ID.keys()) + list(CONVERSATIONAL_SEEDS_BY_ID.keys()):
+            if candidate_id in user_text:
+                matched_seed = get_persona_seed(candidate_id)
+                break
+
+        context.state["responding_agent"] = "personas"
+        context.state["responding_room"] = "personas"
+        if matched_seed is not None:
+            context.state["persona_seed"] = matched_seed.model_dump(mode="json")
+            record_office_trace(context.state, "personas", "LOADED", matched_seed.id)
+            reply = (
+                f"Aqui é o **Personas (Sala 05 · Lab de Personas)**. "
+                f"A seed **{matched_seed.id} ({matched_seed.persona})** simula o cenário `{matched_seed.scenario}` "
+                f"com a entrada: \"{matched_seed.query}\".\n\n"
+                "Você pode executá-la em **Simulação Offline** ou em **Auditoria ao Vivo (LLM Real)** na aba **Inspetor & Seeds**."
+            )
+        else:
+            summary = ", ".join(f"{sid} ({s.persona})" for sid, s in SEEDS_BY_ID.items())
+            record_office_trace(context.state, "personas", "COMPLETED", "interactive_personas_ready")
+            reply = (
+                "Olá! Aqui é o **Personas (Sala 05 · Lab de Personas)** do Escritório Cortéx. "
+                f"Gerencio os cenários canônicos de QA e guardrails: {summary}.\n\n"
+                "Diga qual cenário deseja inspecionar (ex.: `#teste1` ou `#teste3`) ou abra a aba **Inspetor & Seeds** para rodar a **Auditoria ao Vivo** contra o motor selecionado."
+            )
         yield Event(
             author=self.name,
-            content=types.Content(
-                role="model",
-                parts=[types.Part(text=f"Seed {seed.id} carregada para {seed.persona}.")],
-            ),
+            content=types.Content(role="model", parts=[types.Part(text=reply)]),
             actions=actions,
             turn_complete=True,
         )

@@ -55,7 +55,35 @@ type OfficeEvent = OfficeTrace & {
 };
 type Subject = { id: string; name: string; ragChunkCount?: number; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
-type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
+type ModelOverride = 'auto' | 'gemini' | 'gemini_lite' | 'ollama_local';
+type TokenUsage = {
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokensPerSecond: number | null;
+};
+type ModelsHealth = {
+  ollama: {
+    online: boolean;
+    baseUrl: string;
+    latencyMs: number | null;
+    availableModels: string[];
+    loadedModels: { name: string; sizeBytes: number; sizeVramBytes: number }[];
+    totalMemoryBytes: number;
+    totalVramBytes: number;
+    error?: string;
+  };
+  tokenBudget: number;
+  configuredModels: { primary: string; lite: string; local: string };
+};
+type AiSourceMetadata = {
+  sourceMode: AiSourceMode;
+  modelUsed: string;
+  isAiGenerated: boolean;
+  selectionMode?: 'auto' | 'manual';
+  fallbackReason?: string;
+  usage?: TokenUsage;
+};
 type ChatMessage = {
   role: 'user' | 'assistant';
   text: string;
@@ -77,11 +105,11 @@ type Room = {
 };
 
 const rooms: Room[] = [
-  { id: 'reception', title: '01 Recepção & Triagem', wing: 'ala1', agents: ['coordinator', 'ingest'], model: 'gemini-flash-latest + gemini-2.5-flash-lite (OCR)', purpose: 'Triagem de intenção, ingestão multimodal e roteamento.' },
+  { id: 'reception', title: '01 Recepção & Triagem', wing: 'ala1', agents: ['coordinator', 'ingest'], model: 'gemini-flash-latest + gemini-flash-lite-latest (OCR)', purpose: 'Triagem de intenção, ingestão multimodal e roteamento.' },
   { id: 'security', title: '02 Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras determinísticas (<50 ms)', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
   { id: 'customer', title: '03 Inteligência do aluno', wing: 'ala1', agents: ['customer'], model: 'NestJS + regras determinísticas', purpose: 'Carrega somente contexto pedagógico minimizado.' },
   { id: 'classroom', title: '04 Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Orientação pelo Método Cortéx com citações.' },
-  { id: 'personas', title: '05 Lab de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística local', purpose: 'Executa fixtures sintéticas e seeds auditáveis.' },
+  { id: 'personas', title: '05 Lab de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística e auditoria LLM ao vivo', purpose: 'Executa fixtures sintéticas e auditorias reais.' },
   { id: 'bugger', title: '06 Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
 ];
 
@@ -97,12 +125,24 @@ const agentLabels: Record<OfficeAgentId, string> = {
 };
 
 function aiSourceLabel(source?: AiSourceMetadata): string {
+  if (source?.modelUsed === 'guardrail') {
+    return 'Guardrail · Bloqueio Sala 02';
+  }
   if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
     return 'Sem IA · Consulta determinística do acervo';
   }
-  if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed || 'gemini-flash-latest'}`;
-  if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed || 'gemini-flash-lite-latest'}`;
-  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:3b'} (contingência)`;
+  const tps = source.usage?.tokensPerSecond ? ` · ${source.usage.tokensPerSecond} tok/s` : '';
+  if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed || 'gemini-flash-latest'}${tps}`;
+  if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed || 'gemini-flash-lite-latest'}${tps}`;
+  const cleanLocal = source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:3b';
+  const modeTag = source.selectionMode === 'manual' ? '' : ' (contingência)';
+  return `IA Local · ${cleanLocal}${modeTag}${tps}`;
+}
+
+function formatBytesGiB(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 function verdictLabel(verdict: string): string {
@@ -239,6 +279,13 @@ export default function CortexOffice({
   const [agentLatencies, setAgentLatencies] = useState<Partial<Record<OfficeAgentId, number>>>({});
   const [activeRoute, setActiveRoute] = useState<ActiveRoute | null>(null);
   const [pendingIntentHint, setPendingIntentHint] = useState<'lesson_plan' | null>(null);
+  const [chatTargetAgent, setChatTargetAgent] = useState<OfficeAgentId | null>(null);
+  const [modelOverride, setModelOverride] = useState<ModelOverride>('auto');
+  const [modelsHealth, setModelsHealth] = useState<ModelsHealth | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [lastTurnUsage, setLastTurnUsage] = useState<TokenUsage | null>(null);
+  const [sessionTokens, setSessionTokens] = useState(0);
+  const [lastFallbackReason, setLastFallbackReason] = useState('');
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const seenIngestRunsRef = useRef<Set<string>>(new Set());
@@ -270,12 +317,25 @@ export default function CortexOffice({
     }
   }, [classId, handleError]);
 
+  const refreshModelsHealth = useCallback(async () => {
+    setHealthLoading(true);
+    try {
+      const health = await api<ModelsHealth>('/ai/office/models-health');
+      setModelsHealth(health);
+    } catch {
+      // Silencioso para não bloquear o Escritório se /models-health falhar temporariamente.
+    } finally {
+      setHealthLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void refreshState();
+    void refreshModelsHealth();
     discoverOfficeAssets().then(setAssets).catch(err => {
       setAssetError(err instanceof Error ? err.message : 'Assets opcionais indisponíveis.');
     });
-  }, [refreshState]);
+  }, [refreshState, refreshModelsHealth]);
 
   useEffect(() => {
     if (sharedSubjects) {
@@ -468,31 +528,73 @@ export default function CortexOffice({
     setNotice('');
     setActiveRoute({
       fromRoomId: 'reception',
-      toRoomId: 'classroom',
+      toRoomId: chatTargetAgent ? (rooms.find(item => item.agents.includes(chatTargetAgent))?.id || 'classroom') : 'classroom',
       key: `chat-${Date.now()}`,
       startedAt: performance.now(),
     });
     const startedAt = performance.now();
     try {
-      const response = await api<{ answer: string; latencyMs?: number } & AiSourceMetadata>('/ai/office/chat', {
+      const response = await api<{
+        answer: string;
+        latencyMs?: number;
+        respondingAgent?: OfficeAgentId;
+        respondingRoom?: string;
+        tokenBudget?: number;
+        selectionMode?: 'auto' | 'manual';
+        fallbackReason?: string;
+        usage?: TokenUsage;
+      } & AiSourceMetadata>('/ai/office/chat', {
         method: 'POST',
-        body: JSON.stringify({ classId, subjectId: selectedSubjectId, message: outboundMessage, history }),
+        body: JSON.stringify({
+          classId,
+          subjectId: selectedSubjectId,
+          message: outboundMessage,
+          ...(chatTargetAgent && chatTargetAgent !== 'coordinator' ? { targetAgent: chatTargetAgent } : {}),
+          modelOverride,
+          history,
+        }),
       });
       const elapsed = response.latencyMs ?? Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
-      setAgentLatencies({ professor: elapsed });
+      if (response.usage) {
+        setLastTurnUsage(response.usage);
+        setSessionTokens(prev => prev + (response.usage?.totalTokens || 0));
+      }
+      setLastFallbackReason(response.fallbackReason || '');
+      if (response.sourceMode === 'ollama_local' || modelOverride === 'ollama_local') {
+        void refreshModelsHealth();
+      }
       const latestEvents = eventsRef.current;
       const latestRunId = latestEvents[latestEvents.length - 1]?.runId;
       const runEvents = latestRunId ? latestEvents.filter(ev => ev.runId === latestRunId) : [];
-      const wasBlocked = runEvents.some(ev => ev.room === 'security' && ev.status === 'BLOCKED');
-      const agentLabel = response.sourceMode === 'deterministic_no_ai'
+      const wasBlocked = response.respondingAgent === 'security'
+        || response.modelUsed === 'guardrail'
+        || runEvents.some(ev => ev.room === 'security' && ev.status === 'BLOCKED');
+      const responder: OfficeAgentId = wasBlocked ? 'security' : (response.respondingAgent || 'professor');
+      setAgentLatencies({ [responder]: elapsed });
+      const responderRoom = rooms.find(item => item.agents.includes(responder))?.id || response.respondingRoom || 'classroom';
+      setActiveRoute({
+        fromRoomId: 'reception',
+        toRoomId: responderRoom,
+        key: `chat-done-${Date.now()}`,
+        startedAt: performance.now(),
+      });
+      const badgeMap: Record<OfficeAgentId, string> = {
+        coordinator: 'Coordinator · 01 Recepção',
+        ingest: 'Receptor Data · 01 Recepção',
+        security: 'Security · 02 Segurança',
+        supervisor: 'Supervisor · 02 Supervisão',
+        customer: 'Customer · 03 Inteligência',
+        professor: 'Professor · 04 Sala de Aula',
+        personas: 'Personas · 05 Lab de Personas',
+        bugger: 'Bugger · 06 Oficina Bugger',
+      };
+      const agentLabel = response.sourceMode === 'deterministic_no_ai' && !wasBlocked
         ? 'Recepção · Consulta determinística'
-        : wasBlocked
-          ? 'Security · 02 Segurança'
-          : 'Professor · 04 Sala de Aula';
-      const agentNote = response.sourceMode !== 'deterministic_no_ai' && !wasBlocked
+        : badgeMap[responder];
+      const agentNote = responder === 'professor' && response.sourceMode !== 'deterministic_no_ai' && !wasBlocked
         ? `✓ Auditado por Supervisor · ${(elapsed / 1000).toFixed(1)}s`
-        : undefined;
+        : `${(elapsed / 1000).toFixed(1)}s`;
       setChatMessages(previous => [...previous, {
         role: 'assistant',
         text: response.answer,
@@ -502,6 +604,9 @@ export default function CortexOffice({
           sourceMode: response.sourceMode,
           modelUsed: response.modelUsed,
           isAiGenerated: response.isAiGenerated,
+          selectionMode: response.selectionMode,
+          fallbackReason: response.fallbackReason,
+          usage: response.usage,
         },
       }]);
     } catch (err) {
@@ -509,7 +614,7 @@ export default function CortexOffice({
     } finally {
       setChatPending(false);
     }
-  }, [selectedSubjectId, chatPending, runningSeed, pendingIntentHint, chatMessages, classId, handleError]);
+  }, [selectedSubjectId, chatPending, runningSeed, pendingIntentHint, chatMessages, classId, chatTargetAgent, modelOverride, refreshModelsHealth, handleError]);
 
   async function sendOfficeMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -590,6 +695,11 @@ export default function CortexOffice({
   function selectAgent(agentId: OfficeAgentId, roomId: string, openTab: HudTab = 'inspector') {
     setSelectedAgentId(agentId);
     setSelectedRoom(roomId);
+    if (agentId === 'coordinator') {
+      setChatTargetAgent(null);
+    } else if (agentId === 'bugger' || agentId === 'personas' || agentId === 'ingest' || agentId === 'professor') {
+      setChatTargetAgent(agentId);
+    }
     setHudTab(openTab);
     setShowHud(true);
   }
@@ -728,6 +838,22 @@ export default function CortexOffice({
       </div>
 
       <div className="office-command-bar__right">
+        <label className="office-topbar__subject" htmlFor="office-model-override">
+          <span>Motor</span>
+          <select
+            id="office-model-override"
+            value={modelOverride}
+            onChange={event => setModelOverride(event.target.value as ModelOverride)}
+            disabled={chatPending || Boolean(runningSeed)}
+            title="Selecionar motor de IA para o próximo turno"
+          >
+            <option value="auto">Auto (Cascata)</option>
+            <option value="gemini">Gemini Flash</option>
+            <option value="gemini_lite">Gemini Flash Lite</option>
+            <option value="ollama_local">Ollama Local (qwen2.5:3b)</option>
+          </select>
+        </label>
+
         <span className={`office-status office-status--${streamStatus}`} role="status">
           <span aria-hidden="true" />
           {streamStatus === 'connected' ? 'Ao vivo' : streamStatus === 'connecting' ? 'Conectando' : streamStatus === 'reconnecting' ? 'Reconectando' : 'Offline'}
@@ -857,6 +983,57 @@ export default function CortexOffice({
           </div>
         </div>
 
+        <section className="office-telemetry-panel" aria-label="Telemetria de tokens e status do Ollama">
+          <div className="office-telemetry-panel__row">
+            <span className={`office-ollama-pill${modelsHealth?.ollama.online ? ' office-ollama-pill--online' : ''}`}>
+              <i aria-hidden="true" />
+              {modelsHealth
+                ? modelsHealth.ollama.online
+                  ? `Ollama Online · ${modelsHealth.ollama.latencyMs ?? 0}ms`
+                  : 'Ollama Offline'
+                : 'Verificando Ollama…'}
+            </span>
+            <button
+              type="button"
+              className="office-telemetry-refresh"
+              onClick={() => void refreshModelsHealth()}
+              disabled={healthLoading}
+              title="Atualizar status do Ollama e memória VRAM"
+            >
+              {healthLoading ? '…' : '↻'}
+            </button>
+          </div>
+          <div className="office-telemetry-panel__meta">
+            <span>
+              {modelsHealth?.ollama.loadedModels.length
+                ? `VRAM/RAM: ${modelsHealth.ollama.loadedModels.map(m => `${m.name} (${formatBytesGiB(m.sizeVramBytes || m.sizeBytes)})`).join(', ')}`
+                : modelsHealth?.ollama.availableModels.length
+                  ? `Locais: ${modelsHealth.ollama.availableModels.slice(0, 3).join(', ')} (em espera)`
+                  : 'Nenhum modelo local carregado'}
+            </span>
+          </div>
+          <div className="office-telemetry-panel__tokens">
+            <div>
+              <small>Último turno</small>
+              <strong>
+                {lastTurnUsage
+                  ? `${lastTurnUsage.totalTokens} tok (${lastTurnUsage.promptTokens}↑/${lastTurnUsage.outputTokens}↓)${lastTurnUsage.tokensPerSecond ? ` · ${lastTurnUsage.tokensPerSecond} tok/s` : ''}`
+                  : '0 tok'}
+              </strong>
+            </div>
+            <div>
+              <small>Sessão / Cota</small>
+              <strong>{sessionTokens.toLocaleString('pt-BR')} / {(modelsHealth?.tokenBudget || 32000).toLocaleString('pt-BR')}</strong>
+            </div>
+          </div>
+          <div className="office-telemetry__bar" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, Math.round((sessionTokens / (modelsHealth?.tokenBudget || 32000)) * 100))}%` }} />
+          </div>
+          {lastFallbackReason && (
+            <p className="office-telemetry-panel__fallback">Contingência: {lastFallbackReason}</p>
+          )}
+        </section>
+
         <div className="office-hud__tabs" role="tablist" aria-label="Modos do HUD">
           <button
             type="button"
@@ -955,6 +1132,12 @@ export default function CortexOffice({
             <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
               <div className="office-chat__composer-top">
                 <label htmlFor="office-chat-prompt">Sua mensagem</label>
+                {chatTargetAgent && chatTargetAgent !== 'coordinator' && (
+                  <span className="office-chat__target-pill">
+                    Direto: {agentLabels[chatTargetAgent]}
+                    <button type="button" onClick={() => setChatTargetAgent(null)} title="Voltar para triagem automática">×</button>
+                  </span>
+                )}
                 <input
                   ref={uploadInputRef}
                   type="file"

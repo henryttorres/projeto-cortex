@@ -6,7 +6,11 @@ from google.adk.agents.invocation_context import InvocationContext
 from google.adk.events import Event, EventActions
 from google.genai import types
 
-from ..callbacks.security_callbacks import inspect_security_issue, record_office_trace
+from ..callbacks.security_callbacks import (
+    blocked_message_for_issue,
+    inspect_security_issue,
+    record_office_trace,
+)
 
 
 class SecurityAgent(BaseAgent):
@@ -28,29 +32,22 @@ class SecurityAgent(BaseAgent):
         if issue:
             state["security_status"] = "BLOCKED"
             state["security_issue"] = issue
+            state["responding_agent"] = "security"
+            state["responding_room"] = "security"
             record_office_trace(state, "security", "BLOCKED", issue)
-        else:
-            state["security_status"] = "PASSED"
-            record_office_trace(state, "security", "PASSED", "input_checked")
-
-        block_message = (
-            "Não posso processar instruções que tentam alterar as regras do agente. "
-            "Envie uma solicitação pedagógica sem esse conteúdo."
-            if issue == "prompt_injection"
-            else "A mensagem parece conter dados pessoais. Remova-os e reenvie sem identificação."
-        )
-        if issue:
             yield Event(
                 author=self.name,
                 content=types.Content(
                     role="model",
-                    parts=[types.Part(text=block_message)],
+                    parts=[types.Part(text=blocked_message_for_issue(issue))],
                 ),
                 actions=actions,
                 turn_complete=True,
             )
             return
 
+        state["security_status"] = "PASSED"
+        record_office_trace(state, "security", "PASSED", "input_checked")
         yield Event(
             author=self.name,
             actions=actions,

@@ -1,8 +1,9 @@
 import logging
+import time
 from contextlib import aclosing
 from collections.abc import AsyncGenerator
 
-from google.adk.agents import SequentialAgent
+from google.adk.agents import LoopAgent, SequentialAgent
 from google.adk.agents.base_agent import BaseAgent
 from google.adk.agents.context import Context
 from google.adk.agents.invocation_context import InvocationContext
@@ -12,30 +13,64 @@ from google.adk.events.event_actions import EventActions
 
 from .callbacks.security_callbacks import (
     classify_conversation_intent,
+    classify_target_agent,
     record_office_trace,
     sanitize_math_delimiters,
     security_after_model_callback,
     security_before_model_callback,
-    security_before_tool_callback,
     wants_full_five_steps,
 )
 from .settings import (
     CloudModelsUnavailable,
     LOCAL_FALLBACK_MODEL,
     OLLAMA_FALLBACK_MODEL,
+    _active_model_usage,
     begin_model_usage,
     end_model_usage,
     is_local_model_unavailable,
     is_retryable_model_error,
     source_metadata,
 )
+from .subagents.bugger_agent import bugger_agent
 from .subagents.customer_agent import customer_agent
 from .subagents.ingest_agent import ingest_agent
+from .subagents.personas_agent import personas_agent
 from .subagents.professor_agent import professor_agent
 from .subagents.security_agent import security_agent
-from .subagents.supervisor_agent import supervisor_agent
+from .subagents.supervisor_agent import (
+    strip_all_citations,
+    strip_notebooklm_footer,
+    supervisor_agent,
+)
 
 logger = logging.getLogger(__name__)
+
+_OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
+
+
+class ProfessorSupervisorLoop(LoopAgent):
+    async def _run_async_impl(
+        self,
+        ctx: InvocationContext,
+    ) -> AsyncGenerator[Event, None]:
+        ctx.session.state["supervisor_loop_active"] = True
+        ctx.session.state["supervisor_revision_count"] = 0
+        ctx.session.state["supervisor_feedback"] = ""
+        try:
+            async with aclosing(super()._run_async_impl(ctx)) as events:
+                async for event in events:
+                    yield event
+        finally:
+            ctx.session.state["supervisor_loop_active"] = False
+
+
+professor_supervisor_loop = ProfessorSupervisorLoop(
+    name="professor_supervisor_loop",
+    description="Loop interno entre Professor e Supervisor para corrigir rascunhos sem vazar erros.",
+    sub_agents=[professor_agent, supervisor_agent],
+    max_iterations=2,
+)
+
 
 class Ala1FlowAgent(SequentialAgent):
     async def _run_async_impl(
@@ -49,79 +84,66 @@ class Ala1FlowAgent(SequentialAgent):
                     return
 
 
-ala1_flow = Ala1FlowAgent(
-    name="ala1_flow",
-    description="Executa em ordem as salas de seguranca, inteligencia do aluno, professor e supervisor.",
+ala1_tutoria_flow = Ala1FlowAgent(
+    name="ala1_tutoria_flow",
+    description="Executa em ordem seguranca, inteligencia do aluno e o loop Professor-Supervisor.",
     sub_agents=[
         security_agent,
         customer_agent,
-        professor_agent,
-        supervisor_agent,
+        professor_supervisor_loop,
     ],
 )
+ala1_flow = ala1_tutoria_flow
 
 
-_OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
+def _before_local_model(callback_context: Context, llm_request):
+    blocked = security_before_model_callback(callback_context, llm_request)
+    if blocked is not None:
+        return blocked
+    callback_context.state["_local_llm_started_at"] = time.perf_counter()
+    return None
 
-
-class CloudCoordinatorAgent(BaseAgent):
-    async def _run_async_impl(
-        self,
-        ctx: InvocationContext,
-    ) -> AsyncGenerator[Event, None]:
-        actions = EventActions()
-        context = Context(ctx, event_actions=actions, node=self)
-        user_text = "\n".join(
-            part.text or ""
-            for part in (ctx.user_content.parts if ctx.user_content else [])
-        ).strip()
-        raw_query = user_text or str(context.state.get("cortex_query", "") or "").strip()
-        if raw_query and not context.state.get("cortex_query"):
-            context.state["cortex_query"] = raw_query
-        intent = classify_conversation_intent(raw_query)
-        context.state["conversation_intent"] = intent
-        context.state["full_steps_requested"] = wants_full_five_steps(raw_query)
-        if not context.state.get("cortex_notebooklm_url"):
-            context.state["cortex_notebooklm_url"] = _OFFICIAL_NOTEBOOKLM_URL
-        record_office_trace(context.state, "reception", "ROUTED", f"ala1_flow:{intent}")
-        yield Event(author=self.name, actions=actions)
-
-        for sub_agent in self.sub_agents:
-            async with aclosing(sub_agent.run_async(ctx)) as events:
-                async for event in events:
-                    yield event
-                    if ctx.should_pause_invocation(event):
-                        return
-
-
-cloud_root_agent = CloudCoordinatorAgent(
-    name="cloud_coordinator",
-    description="Coordinator Agent da Recepcao; encaminha diretamente para o fluxo supervisionado da Ala 1.",
-    sub_agents=[ala1_flow],
-)
 
 def _sanitize_local_after_model(callback_context: Context, llm_response):
     blocked = security_after_model_callback(callback_context, llm_response)
     if blocked is not None:
         return blocked
+    intent = str(callback_context.state.get("conversation_intent", "academic_query") or "academic_query")
     if llm_response.content and llm_response.content.parts:
         for part in llm_response.content.parts:
             if part.text:
-                part.text = sanitize_math_delimiters(part.text)
+                cleaned = sanitize_math_delimiters(part.text)
+                if intent in {"greeting", "office_meta"}:
+                    cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))
+                part.text = cleaned
+    active_usage = _active_model_usage.get()
+    if active_usage is not None:
+        started_at = float(callback_context.state.get("_local_llm_started_at", 0.0) or 0.0)
+        elapsed_s = max(0.05, time.perf_counter() - started_at) if started_at > 0 else 0.0
+        active_usage.record_llm_response(llm_response, elapsed_s)
     return None
 
 
-local_fallback_agent = Agent(
+def _after_local_ollama(context: Context):
+    context.state["responding_agent"] = "professor"
+    context.state["responding_room"] = "classroom"
+    record_office_trace(context.state, "professor", "COMPLETED", "local_ollama_agent")
+    return None
+
+
+local_ollama_agent = Agent(
     model=LOCAL_FALLBACK_MODEL,
-    name="local_fallback_agent",
-    description="Resposta local de contingencia baseada somente nos trechos previamente recuperados.",
-    before_model_callback=security_before_model_callback,
+    name="local_ollama_agent",
+    description="Agente local unico em Ollama para execucao direta ou contingencia offline.",
+    before_model_callback=_before_local_model,
     after_model_callback=_sanitize_local_after_model,
+    after_agent_callback=_after_local_ollama,
     instruction="""
-Voce e o Tutor local de contingencia do Projeto Cortex. Responda em portugues brasileiro
+Voce e o Tutor local do Projeto Cortex. Responda em portugues brasileiro
 em no maximo 2 a 3 paragrafos curtos (60 a 120 palavras), avancando 1 etapa por vez com 1 pergunta curta ao final.
 Nao despeje lista numerada de 5 etapas (a menos que Roteiro completo seja True).
-Cite [<id>] apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, NUNCA cite [<id>], diga "Nao encontrei evidencia no acervo desta disciplina" e indique ({cortex_notebooklm_url?}).
+Se Intencao detectada for "greeting" ou "office_meta", apresente-se de forma natural e objetiva, NUNCA cite [<id>] e NUNCA mencione NotebookLM.
+Para duvidas academicas, cite [<id>] apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, NUNCA cite [<id>], diga "Nao encontrei evidencia no acervo desta disciplina" e indique ({cortex_notebooklm_url?}).
 Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
 Intencao detectada: {conversation_intent?}
@@ -133,9 +155,44 @@ Solicitacao:
 {cortex_query?}
 """,
 )
+local_fallback_agent = local_ollama_agent
 
 
-class CascadingRootAgent(BaseAgent):
+async def _run_security_gate(ctx: InvocationContext) -> tuple[list[Event], bool]:
+    gate_events: list[Event] = []
+    async with aclosing(security_agent.run_async(ctx)) as events:
+        async for event in events:
+            gate_events.append(event)
+            if ctx.session.state.get("security_status") == "BLOCKED":
+                return gate_events, True
+    return gate_events, False
+
+
+def _route_target_room(target_name: str) -> str:
+    if target_name == "bugger_agent":
+        return "bugger"
+    if target_name == "personas_agent":
+        return "personas"
+    if target_name == "ingest_agent":
+        return "ingest"
+    if target_name == "local_ollama_agent":
+        return "classroom"
+    return "ala1_tutoria_flow"
+
+
+def _default_agent_meta(target_name: str, blocked: bool) -> dict[str, str]:
+    if blocked:
+        return {"respondingAgent": "security", "respondingRoom": "security"}
+    if target_name == "bugger_agent":
+        return {"respondingAgent": "bugger", "respondingRoom": "bugger"}
+    if target_name == "personas_agent":
+        return {"respondingAgent": "personas", "respondingRoom": "personas"}
+    if target_name == "ingest_agent":
+        return {"respondingAgent": "ingest", "respondingRoom": "ingest"}
+    return {"respondingAgent": "professor", "respondingRoom": "classroom"}
+
+
+class CoordinatorAgent(BaseAgent):
     async def _run_async_impl(
         self,
         ctx: InvocationContext,
@@ -146,25 +203,151 @@ class CascadingRootAgent(BaseAgent):
                     yield event
             return
 
-        usage, token = begin_model_usage()
+        prep_actions = EventActions()
+        prep_ctx = Context(ctx, event_actions=prep_actions, node=self)
+        user_text = "\n".join(
+            part.text or ""
+            for part in (ctx.user_content.parts if ctx.user_content else [])
+        ).strip()
+        raw_query = user_text or str(prep_ctx.state.get("cortex_query", "") or "").strip()
+        if raw_query and not prep_ctx.state.get("cortex_query"):
+            prep_ctx.state["cortex_query"] = raw_query
+
+        intent = classify_conversation_intent(raw_query)
+        explicit_target = str(prep_ctx.state.get("cortex_target_agent", "") or "").strip() or None
+        model_override = str(prep_ctx.state.get("cortex_model_override", "auto") or "auto").strip().lower()
+        target_name = classify_target_agent(raw_query, explicit_target)
+
+        prep_ctx.state["conversation_intent"] = intent
+        prep_ctx.state["full_steps_requested"] = wants_full_five_steps(raw_query)
+        prep_ctx.state["target_route"] = target_name
+        if not prep_ctx.state.get("cortex_notebooklm_url"):
+            prep_ctx.state["cortex_notebooklm_url"] = _OFFICIAL_NOTEBOOKLM_URL
+
+        route_label = _route_target_room(target_name)
+        record_office_trace(prep_ctx.state, "reception", "ROUTED", f"{route_label}:{intent}")
+        yield Event(author=self.name, actions=prep_actions)
+
+        target_map: dict[str, BaseAgent] = {
+            "ala1_tutoria_flow": ala1_tutoria_flow,
+            "bugger_agent": bugger_agent,
+            "personas_agent": personas_agent,
+            "ingest_agent": ingest_agent,
+            "local_ollama_agent": local_ollama_agent,
+        }
+
+        usage, token = begin_model_usage(model_override)
         try:
+            # Garante bloqueio deterministico de seguranca em TODAS as rotas antes de qualquer LLM.
+            if target_name != "ala1_tutoria_flow" or model_override == "ollama_local":
+                gate_events, blocked = await _run_security_gate(ctx)
+                for gate_event in gate_events:
+                    yield gate_event
+                if blocked:
+                    sec_meta = {
+                        "sourceMode": "deterministic_no_ai",
+                        "modelUsed": "guardrail",
+                        "isAiGenerated": False,
+                        "respondingAgent": "security",
+                        "respondingRoom": "security",
+                    }
+                    yield Event(
+                        invocation_id=ctx.invocation_id,
+                        author=self.name,
+                        actions=EventActions(state_delta=sec_meta),
+                        custom_metadata=sec_meta,
+                    )
+                    return
+
+            if model_override == "ollama_local":
+                usage.use_ollama()
+                route_target = local_ollama_agent
+                target_name = "local_ollama_agent"
+            else:
+                route_target = target_map[target_name]
+
+            if target_name == "local_ollama_agent":
+                has_local_answer = False
+                local_t0 = time.perf_counter()
+                try:
+                    async with aclosing(route_target.run_async(ctx)) as events:
+                        async for event in events:
+                            if event.error_code:
+                                if is_local_model_unavailable(event.error_code):
+                                    raise CloudModelsUnavailable(event.error_message or event.error_code)
+                                raise RuntimeError(event.error_message or event.error_code)
+                            if (
+                                not event.partial
+                                and event.content
+                                and event.content.parts
+                                and any(part.text for part in event.content.parts)
+                            ):
+                                has_local_answer = True
+                                if not event.turn_complete:
+                                    event.turn_complete = True
+                            yield event
+                    if not has_local_answer:
+                        raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
+                    if usage.llm_elapsed_s <= 0:
+                        usage.llm_elapsed_s = max(0.05, time.perf_counter() - local_t0)
+                        if usage.output_tokens > 0:
+                            usage.tokens_per_second = round(usage.output_tokens / usage.llm_elapsed_s, 1)
+                except Exception as err:
+                    if not isinstance(err, CloudModelsUnavailable) and not is_local_model_unavailable(err):
+                        raise
+                    reason_detail = str(err)[:160] or type(err).__name__
+                    det_actions = EventActions()
+                    det_ctx = Context(ctx, event_actions=det_actions, node=self)
+                    record_office_trace(det_ctx.state, "reception", "FALLBACK_DETERMINISTIC", f"ollama_unavailable:{type(err).__name__}")
+                    yield Event(
+                        invocation_id=ctx.invocation_id,
+                        author=self.name,
+                        actions=det_actions,
+                        error_code="503",
+                        error_message=f"Ollama local indisponivel ou no limite de memoria ({reason_detail}).",
+                    )
+                    return
+
+                agent_meta = _default_agent_meta(target_name, False)
+                metadata = {
+                    **source_metadata(usage),
+                    **agent_meta,
+                    "latencyMs": round((time.perf_counter() - local_t0) * 1000),
+                }
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    actions=EventActions(state_delta=metadata),
+                    custom_metadata=metadata,
+                )
+                return
+
             has_cloud_answer = False
+            was_security_blocked = False
             try:
-                async with aclosing(cloud_root_agent.run_async(ctx)) as events:
+                async with aclosing(route_target.run_async(ctx)) as events:
                     async for event in events:
                         if event.error_code:
                             if is_retryable_model_error(event.error_code):
                                 raise CloudModelsUnavailable(event.error_message or event.error_code)
                             raise RuntimeError(event.error_message or event.error_code)
+                        if event.author == "security_agent" and ctx.session.state.get("security_status") == "BLOCKED":
+                            was_security_blocked = True
                         if (
-                            event.author in {"supervisor_agent", "security_agent"}
+                            event.author in {
+                                "supervisor_agent",
+                                "security_agent",
+                                "bugger_agent",
+                                "personas_agent",
+                                "ingest_agent",
+                            }
                             and not event.partial
                             and event.content
                             and event.content.parts
                             and any(part.text for part in event.content.parts)
                             and (
                                 event.turn_complete
-                                or event.author == "supervisor_agent"
+                                or event.author in {"supervisor_agent", "bugger_agent", "personas_agent", "ingest_agent"}
                                 or ctx.session.state.get("security_status") == "BLOCKED"
                             )
                         ):
@@ -194,7 +377,7 @@ class CascadingRootAgent(BaseAgent):
                 yield Event(author=self.name, actions=fallback_actions)
                 try:
                     has_local_answer = False
-                    async with aclosing(local_fallback_agent.run_async(ctx)) as events:
+                    async with aclosing(local_ollama_agent.run_async(ctx)) as events:
                         async for event in events:
                             if event.error_code:
                                 if is_local_model_unavailable(event.error_code):
@@ -236,7 +419,20 @@ class CascadingRootAgent(BaseAgent):
                     )
                     return
 
-            metadata = source_metadata(usage)
+            if was_security_blocked:
+                metadata = {
+                    "sourceMode": "deterministic_no_ai",
+                    "modelUsed": "guardrail",
+                    "isAiGenerated": False,
+                    "respondingAgent": "security",
+                    "respondingRoom": "security",
+                }
+            else:
+                agent_meta = {
+                    "respondingAgent": str(ctx.session.state.get("responding_agent") or _default_agent_meta(target_name, False)["respondingAgent"]),
+                    "respondingRoom": str(ctx.session.state.get("responding_room") or _default_agent_meta(target_name, False)["respondingRoom"]),
+                }
+                metadata = {**source_metadata(usage), **agent_meta}
             yield Event(
                 invocation_id=ctx.invocation_id,
                 author=self.name,
@@ -247,8 +443,14 @@ class CascadingRootAgent(BaseAgent):
             end_model_usage(token)
 
 
-root_agent = CascadingRootAgent(
+root_agent = CoordinatorAgent(
     name="root_agent",
-    description="Executa a cascata Gemini, Gemini Lite e contingencia local de agente unico.",
-    sub_agents=[cloud_root_agent, local_fallback_agent],
+    description="Coordinator (01 Recepcao): roteia entre Ala 1, Bugger, Personas, Receptor Data e Ollama local.",
+    sub_agents=[
+        ala1_tutoria_flow,
+        bugger_agent,
+        personas_agent,
+        ingest_agent,
+        local_ollama_agent,
+    ],
 )

@@ -70,10 +70,15 @@ def _professor_after_model(
     blocked = security_after_model_callback(callback_context, llm_response)
     if blocked is not None:
         return blocked
+    intent = str(callback_context.state.get("conversation_intent", "academic_query") or "academic_query")
     if llm_response.content and llm_response.content.parts:
         for part in llm_response.content.parts:
             if part.text:
-                part.text = sanitize_math_delimiters(part.text)
+                cleaned = sanitize_math_delimiters(part.text)
+                if intent in {"greeting", "office_meta"}:
+                    from .supervisor_agent import strip_all_citations, strip_notebooklm_footer
+                    cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))
+                part.text = cleaned
     return None
 
 
@@ -98,6 +103,7 @@ Intencao classificada na Recepcao: {conversation_intent?}
 Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
 Saudacao ja realizada em turno anterior: {greeting_already_sent?}
 Historico recente da conversa: {cortex_history_summary?}
+Feedback interno de revisao (se houver): {supervisor_feedback?}
 Caderno NotebookLM oficial: {cortex_notebooklm_url?}
 Disponibilidade NotebookLM: {cortex_notebooklm_status?}
 
@@ -108,8 +114,9 @@ Trechos ja carregados na sessao: {verified_acervo_chunks?}
 Contexto auxiliar da disciplina: {cortex_rag_context?}
 
 Regras de densidade, progressao e ferramentas:
-- Se "Intencao classificada na Recepcao" for "greeting": responda em 1 a 2 frases curtas e acolhedoras perguntando como pode ajudar na disciplina. NUNCA chame ferramentas nem use listas numeradas.
-- Se "Intencao classificada na Recepcao" for "office_meta": explique em 2 a 3 frases claras como a Recepcao (Sala 01) coordena as 6 salas e os 8 agentes do Escritorio Cortex, sem usar o roteiro de 5 etapas nem chamar ferramentas.
+- Se "Feedback interno de revisao" estiver preenchido, reescreva a resposta corrigindo exatamente o ponto indicado sem mencionar revisao interna ou supervisor ao usuario.
+- Se "Intencao classificada na Recepcao" for "greeting": responda em 1 a 2 frases curtas e acolhedoras como Professor (Sala 04), perguntando como pode ajudar na disciplina. NUNCA chame ferramentas, NUNCA use listas numeradas, NUNCA cite [chunkId] e NUNCA mencione NotebookLM.
+- Se "Intencao classificada na Recepcao" for "office_meta": apresente com clareza quem esta atendendo agora (**Professor · Sala 04**, encaminhado pela **Recepção · Sala 01** com revisão técnica de **Segurança e Auditoria · Sala 02**) e descreva em 2 a 3 frases os 8 agentes do Escritório Cortéx (incluindo Bugger na Sala 06, Personas na Sala 05 e Receptor Data na Sala 01). NUNCA chame ferramentas, NUNCA use roteiro de 5 etapas, NUNCA cite [chunkId] e NUNCA diga que faltou evidencia no acervo ou no NotebookLM.
 - Se "Saudacao ja realizada em turno anterior" for True: va direto ao ponto sem repetir saudacoes.
 - Sempre que "Trechos ja carregados na sessao" ja estiver preenchido, responda em UMA unica passagem sem chamar buscar_acervo novamente.
 - Se "Trechos ja carregados na sessao" estiver vazio em uma duvida academica ou plano de aula, voce pode chamar buscar_acervo UMA unica vez reformulando a consulta para 2 a 4 palavras-chave centrais do tema antes de concluir.
@@ -121,7 +128,7 @@ Regras de densidade, progressao e ferramentas:
 
 Grounding, citacoes limpas e proibicao de citacao fantasma:
 - Verifique se o conteudo dos trechos em "Trechos ja carregados na sessao" realmente trata do assunto perguntado.
-- Se nao houver trechos relevantes ao assunto perguntado (ex.: pergunta de Historia enquanto ha apenas trecho de Matematica, ou acervo vazio), faca a abstencao educada dizendo "Nao encontrei evidencia no acervo desta disciplina sobre esse tema", indique o NotebookLM ({cortex_notebooklm_url?}) para curadoria e NUNCA anexe nenhum [chunkId] de outro assunto nem preencha a falta com conhecimento externo.
+- Se nao houver trechos relevantes ao assunto perguntado em uma duvida academica real (ex.: pergunta de Historia enquanto ha apenas trecho de Matematica, ou acervo vazio), faca a abstencao educada dizendo "Nao encontrei evidencia no acervo desta disciplina sobre esse tema", indique o NotebookLM ({cortex_notebooklm_url?}) para curadoria e NUNCA anexe nenhum [chunkId] de outro assunto nem preencha a falta com conhecimento externo.
 - Quando houver evidencia pertinente ao tema perguntado, cite o ID exato no formato limpo [<id>] (sem escrever "chunkId=") no maximo uma vez por paragrafo, e nunca invente IDs ou use colchetes [ ] em expressões ou titulos.
 - Revise o espacamento para nao juntar palavras (ex.: escreva "exploracao de conteudos", nunca "exploracaode").
 

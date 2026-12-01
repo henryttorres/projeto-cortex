@@ -123,6 +123,25 @@ class IngestAgent(BaseAgent):
         extracted_text = str(state.get("ingest_extracted_text", "") or "").strip()
         prefer_local = bool(state.get("ingest_prefer_local", False))
 
+        if state.get("cortex_mode") != "ingest" and not raw_b64 and not extracted_text:
+            state["responding_agent"] = "ingest"
+            state["responding_room"] = "ingest"
+            record_office_trace(state, "ingest", "COMPLETED", "ingest_chat_guidance")
+            guidance = (
+                "Olá! Sou o **Receptor Data (Sala 01 · Bancada de Digitalização)**. "
+                "Processamos arquivos `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp` (até **20 MB**), "
+                "usando extração determinística de 0 tokens para documentos textuais densos e OCR/visão multimodal quando há diagramas ou baixa densidade.\n\n"
+                "Use o botão **+ Enviar fonte (20 MB)** acima do campo de mensagem para enviar o material desta disciplina."
+            )
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=guidance)]),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
+
         record_office_trace(state, "ingest", "WORKING", f"transcribing:{file_name}")
 
         markdown_result = ""

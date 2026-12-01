@@ -70,19 +70,69 @@ class CloudModelsUnavailable(RuntimeError):
     code = 503
 
 
+VALID_MODEL_OVERRIDES = {"auto", "gemini", "gemini_lite", "ollama_local"}
+
+
 @dataclass
 class ModelUsage:
     source_mode: str = "gemini"
     model_used: str = GEMINI_PRIMARY_MODEL
+    model_override: str = "auto"
+    selection_mode: str = "auto"
+    fallback_reason: str = ""
+    prompt_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    llm_elapsed_s: float = 0.0
+    tokens_per_second: float | None = None
 
-    def use_gemini_lite(self) -> None:
+    def use_gemini_lite(self, reason: str = "") -> None:
         if self.source_mode == "gemini":
             self.source_mode = "gemini_lite"
             self.model_used = GEMINI_FALLBACK_MODEL
+        if reason and not self.fallback_reason:
+            self.fallback_reason = reason
 
-    def use_ollama(self) -> None:
+    def use_ollama(self, reason: str = "") -> None:
         self.source_mode = "ollama_local"
         self.model_used = OLLAMA_FALLBACK_MODEL
+        if reason and not self.fallback_reason:
+            self.fallback_reason = reason
+
+    def record_llm_response(self, response: LlmResponse, elapsed_s: float) -> None:
+        if elapsed_s > 0:
+            self.llm_elapsed_s += elapsed_s
+        meta = getattr(response, "usage_metadata", None)
+        p_tok = 0
+        o_tok = 0
+        t_tok = 0
+        if meta is not None:
+            p_tok = int(
+                getattr(meta, "prompt_token_count", None)
+                or (meta.get("prompt_token_count") if isinstance(meta, dict) else 0)
+                or 0
+            )
+            o_tok = int(
+                getattr(meta, "candidates_token_count", None)
+                or (meta.get("candidates_token_count") if isinstance(meta, dict) else 0)
+                or 0
+            )
+            t_tok = int(
+                getattr(meta, "total_token_count", None)
+                or (meta.get("total_token_count") if isinstance(meta, dict) else 0)
+                or (p_tok + o_tok)
+            )
+        if o_tok == 0 and response.content and response.content.parts:
+            text_chunks = " ".join(p.text or "" for p in response.content.parts).strip()
+            if text_chunks:
+                o_tok = max(1, round(len(text_chunks.split()) * 1.35))
+                if t_tok == 0:
+                    t_tok = p_tok + o_tok
+        self.prompt_tokens += max(0, p_tok)
+        self.output_tokens += max(0, o_tok)
+        self.total_tokens += max(0, t_tok or (p_tok + o_tok))
+        if self.output_tokens > 0 and self.llm_elapsed_s > 0.05:
+            self.tokens_per_second = round(self.output_tokens / self.llm_elapsed_s, 1)
 
 
 _active_model_usage: contextvars.ContextVar[ModelUsage | None] = contextvars.ContextVar(
@@ -91,8 +141,33 @@ _active_model_usage: contextvars.ContextVar[ModelUsage | None] = contextvars.Con
 )
 
 
-def begin_model_usage() -> tuple[ModelUsage, contextvars.Token[ModelUsage | None]]:
-    usage = ModelUsage()
+def begin_model_usage(model_override: str = "auto") -> tuple[ModelUsage, contextvars.Token[ModelUsage | None]]:
+    normalized = (model_override or "auto").strip().lower()
+    if normalized not in VALID_MODEL_OVERRIDES:
+        normalized = "auto"
+    if normalized == "gemini":
+        usage = ModelUsage(
+            source_mode="gemini",
+            model_used=GEMINI_PRIMARY_MODEL,
+            model_override="gemini",
+            selection_mode="manual",
+        )
+    elif normalized == "gemini_lite":
+        usage = ModelUsage(
+            source_mode="gemini_lite",
+            model_used=GEMINI_FALLBACK_MODEL,
+            model_override="gemini_lite",
+            selection_mode="manual",
+        )
+    elif normalized == "ollama_local":
+        usage = ModelUsage(
+            source_mode="ollama_local",
+            model_used=OLLAMA_FALLBACK_MODEL,
+            model_override="ollama_local",
+            selection_mode="manual",
+        )
+    else:
+        usage = ModelUsage()
     return usage, _active_model_usage.set(usage)
 
 
@@ -329,28 +404,39 @@ class CascadingGemini(BaseLlm):
     ) -> AsyncGenerator[LlmResponse, None]:
         primary_model, primary_vertex, fallback_model, fallback_vertex, use_vertex = self._models()
         usage = _active_model_usage.get()
+        force_primary = bool(usage and usage.model_override == "gemini")
         start_with_lite = bool(
-            (usage and usage.source_mode == "gemini_lite")
-            or _is_model_in_cooldown(primary_model.model)
+            usage
+            and (
+                usage.model_override == "gemini_lite"
+                or usage.source_mode == "gemini_lite"
+                or (not force_primary and _is_model_in_cooldown(primary_model.model))
+            )
         )
 
         if not start_with_lite:
             try:
+                t0 = time.perf_counter()
                 responses = await self._collect_tier(
                     primary_model,
                     primary_vertex,
                     use_vertex,
                     llm_request,
                     stream,
-                    timeout_s=6.0,
+                    timeout_s=8.0 if force_primary else 6.0,
                 )
-                for response in responses:
+                elapsed_s = time.perf_counter() - t0
+                for idx, response in enumerate(responses):
+                    if usage and (idx == len(responses) - 1 or getattr(response, "usage_metadata", None) is not None):
+                        usage.record_llm_response(response, elapsed_s if idx == len(responses) - 1 else 0.0)
                     yield response
                 return
             except Exception as primary_error:
                 if not is_retryable_model_error(primary_error):
                     raise
                 _mark_model_cooldown(primary_model.model)
+                if usage:
+                    usage.use_gemini_lite("gemini_primary_rate_limited")
                 logger.warning(
                     "Modelo primario %s indisponivel (%s code=%s msg=%s); alternando para %s.",
                     GEMINI_PRIMARY_MODEL,
@@ -364,14 +450,16 @@ class CascadingGemini(BaseLlm):
             logger.info("Modelo backup %s em cooldown recente; tentando verificacao rapida.", fallback_model.model)
 
         try:
+            t1 = time.perf_counter()
             responses = await self._collect_tier(
                 fallback_model,
                 fallback_vertex,
                 use_vertex,
                 llm_request,
                 stream,
-                timeout_s=11.0,
+                timeout_s=12.0,
             )
+            elapsed_lite = time.perf_counter() - t1
         except Exception as fallback_error:
             if not is_retryable_model_error(fallback_error):
                 raise
@@ -388,6 +476,9 @@ class CascadingGemini(BaseLlm):
 
         if usage:
             usage.use_gemini_lite()
+            for idx, response in enumerate(responses):
+                if idx == len(responses) - 1 or getattr(response, "usage_metadata", None) is not None:
+                    usage.record_llm_response(response, elapsed_lite if idx == len(responses) - 1 else 0.0)
         for response in responses:
             yield response
 
@@ -396,7 +487,7 @@ CLOUD_MODEL = CascadingGemini()
 LOCAL_FALLBACK_MODEL = LiteLlm(
     model=OLLAMA_FALLBACK_MODEL,
     api_base=OLLAMA_API_BASE,
-    timeout=18,
+    timeout=40,
     num_ctx=2048,
     max_tokens=512,
     keep_alive="5m",
@@ -428,8 +519,18 @@ def get_generate_config(model: str | BaseLlm) -> types.GenerateContentConfig | N
 
 
 def source_metadata(usage: ModelUsage) -> dict[str, Any]:
-    return {
+    meta: dict[str, Any] = {
         "sourceMode": usage.source_mode,
         "modelUsed": usage.model_used,
         "isAiGenerated": True,
+        "selectionMode": usage.selection_mode,
+        "usage": {
+            "promptTokens": usage.prompt_tokens,
+            "outputTokens": usage.output_tokens,
+            "totalTokens": usage.total_tokens,
+            "tokensPerSecond": usage.tokens_per_second,
+        },
     }
+    if usage.fallback_reason:
+        meta["fallbackReason"] = usage.fallback_reason
+    return meta

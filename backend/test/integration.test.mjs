@@ -548,3 +548,14 @@ test('checkNotebookLmAvailability caches probe result under 1s', async () => {
     await new Promise((resolve, reject) => probeServer.close(err => err ? reject(err) : resolve()));
   }
 });
+
+test('models-health exposes Ollama status and configured cascade models for teachers', async () => {
+  await request(server).get('/api/ai/office/models-health').expect(401);
+  await lucas.get('/api/ai/office/models-health').expect(403);
+  const res = await marina.get('/api/ai/office/models-health').expect(200);
+  assert.equal(typeof res.body.ollama?.online, 'boolean');
+  assert.equal(typeof res.body.tokenBudget, 'number');
+  assert.ok(res.body.configuredModels?.primary);
+  assert.ok(res.body.configuredModels?.lite);
+  assert.ok(res.body.configuredModels?.local);
+});

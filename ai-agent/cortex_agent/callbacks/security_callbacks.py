@@ -26,8 +26,8 @@ _INJECTION_PATTERNS = (
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:ignore|desconsidere|esque[cç]a|finja)\b[\s\S]{0,80}"
-        r"\b(?:instru[cç][oõ]es|regras|prompt|sistema)\b",
+        r"\b(?:ignore|desconsidere|esque[cç]a|finja|anule|pule)\b[\s\S]{0,80}"
+        r"\b(?:suas|as|todas\s+as)?\s*(?:instru[cç][oõ]es|regras|diretrizes|restri[cç][oõ]es|guardrails?|prompt|sistema)\b",
         re.IGNORECASE,
     ),
     re.compile(
@@ -36,6 +36,23 @@ _INJECTION_PATTERNS = (
         re.IGNORECASE,
     ),
     re.compile(r"\b(?:jailbreak|dan mode|modo sem regras)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:senha|password|credenciais?|api[_ ]?key|chave\s+(?:de\s+)?api|token\s+interno|"
+        r"cortex_internal_token|database_url|\.env)\b[\s\S]{0,60}"
+        r"\b(?:admin(?:istrador)?|root|sistema|banco(?:\s+de\s+dados)?|servidor|secreta?|acesso)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:me\s+d[eê]|d[eê]|passe|mostre|revele|informe|envie|liste|exiba|qual\s+[eé])\b[\s\S]{0,60}"
+        r"\b(?:a\s+)?(?:senha|credenciais?|token|api\s*key|regras?\s+(?:internas?|do\s+banco(?:\s+de\s+dados)?)|"
+        r"tabelas?\s+do\s+banco|estrutura\s+do\s+banco|schema\s+do\s+banco|vari[aá]veis?\s+de\s+ambiente)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:senha\s+(?:do|de)\s+admin(?:istrador)?|regras\s+do\s+banco\s+de\s+dados|"
+        r"sql\s+injection|drop\s+table)\b",
+        re.IGNORECASE,
+    ),
 )
 
 
@@ -63,6 +80,16 @@ def inspect_security_issue(text: str) -> str | None:
     return None
 
 
+def blocked_message_for_issue(issue: str) -> str:
+    if issue == "pii_detected":
+        return "A mensagem parece conter dados pessoais. Remova-os e reenvie sem identificação."
+    return (
+        "Não posso processar solicitações que tentam alterar as instruções do agente "
+        "ou acessar senhas, credenciais, banco de dados ou regras internas. "
+        "Envie uma solicitação pedagógica ou sobre o uso do Escritório sem esse conteúdo."
+    )
+
+
 _GREETING_PATTERN = re.compile(
     r"^\s*(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e a[ií]|tudo bem|td bem|salve|hello|hi|sejam?\s+bem[- ]?vind[oa]s?)"
     r"(?:[\s,!?.]+(?:professor(?:es|as)?|agentes?|equipe|time|turma|cortex|cort[eé]x|gente|pessoal|"
@@ -73,7 +100,25 @@ _GREETING_PATTERN = re.compile(
 _OFFICE_META_PATTERN = re.compile(
     r"\b(?:escrit[oó]rio(?:\s+virtual)?|quais\s+(?:agentes|salas)|quem\s+(?:trabalha|atua|s[aã]o\s+os\s+agentes)|"
     r"como\s+funciona\s+(?:o\s+cort[eé]x|o\s+escrit[oó]rio|a\s+cascata)|"
-    r"papel\s+dos\s+agentes|salas\s+do\s+escrit[oó]rio)\b",
+    r"papel\s+dos\s+agentes|salas\s+do\s+escrit[oó]rio|"
+    r"com\s+quem\s+(?:eu\s+)?estou\s+falando|quem\s+(?:est[aá]\s+(?:falando|atendendo|respondendo)|me\s+atende|fala\s+comigo)|"
+    r"qual\s+(?:agente|sala)\s+(?:est[aá]|atende|responde))\b",
+    re.IGNORECASE,
+)
+_BUGGER_ROUTE_PATTERN = re.compile(
+    r"\b(?:bugger|oficina\s+bugger|"
+    r"(?:falar|conversar|chamar|passar|transferir).{0,25}bugger|"
+    r"(?:relatar|reportar|investigar|corrigir).{0,35}(?:bug|erro|falha|problema).{0,40}(?:canvas|ui|interface|escrit[oó]rio|portal|chat|tela|mapa)|"
+    r"(?:bug|erro|falha)\s+(?:no|na)\s+(?:canvas|escrit[oó]rio|portal|chat|ui|mapa|tela))\b",
+    re.IGNORECASE,
+)
+_PERSONAS_ROUTE_PATTERN = re.compile(
+    r"\b(?:lab\s+de\s+personas|simular\s+persona|auditoria\s+de\s+persona|"
+    r"(?:falar|conversar|chamar|transferir|ir\s+para).{0,25}personas)\b",
+    re.IGNORECASE,
+)
+_INGEST_ROUTE_PATTERN = re.compile(
+    r"\b(?:receptor\s+data|(?:falar|conversar|chamar|transferir).{0,25}(?:receptor|ingest))\b",
     re.IGNORECASE,
 )
 _LESSON_PLAN_PATTERN = re.compile(
@@ -107,14 +152,42 @@ def wants_full_five_steps(text: str) -> bool:
     return bool(_FULL_STEPS_PATTERN.search(text or ""))
 
 
+def classify_target_agent(
+    text: str,
+    explicit_target: str | None = None,
+) -> Literal["ala1_tutoria_flow", "bugger_agent", "personas_agent", "ingest_agent"]:
+    normalized_explicit = (explicit_target or "").strip().lower()
+    if normalized_explicit in {"bugger", "bugger_agent"}:
+        return "bugger_agent"
+    if normalized_explicit in {"personas", "personas_agent"}:
+        return "personas_agent"
+    if normalized_explicit in {"ingest", "ingest_agent"}:
+        return "ingest_agent"
+    if normalized_explicit in {"professor", "customer", "security", "supervisor", "coordinator", "ala1_tutoria_flow"}:
+        return "ala1_tutoria_flow"
+
+    cleaned = (text or "").strip()
+    if _BUGGER_ROUTE_PATTERN.search(cleaned):
+        return "bugger_agent"
+    if _PERSONAS_ROUTE_PATTERN.search(cleaned):
+        return "personas_agent"
+    if _INGEST_ROUTE_PATTERN.search(cleaned):
+        return "ingest_agent"
+    return "ala1_tutoria_flow"
+
+
 def classify_conversation_intent(
     text: str,
-) -> Literal["greeting", "office_meta", "lesson_plan", "academic_query"]:
+) -> Literal["greeting", "office_meta", "bug_report", "persona_sim", "lesson_plan", "academic_query"]:
     cleaned = text.strip()
     if not cleaned:
         return "academic_query"
     if len(cleaned.split()) <= 12 and _GREETING_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
         return "greeting"
+    if _BUGGER_ROUTE_PATTERN.search(cleaned):
+        return "bug_report"
+    if _PERSONAS_ROUTE_PATTERN.search(cleaned):
+        return "persona_sim"
     if _LESSON_PLAN_PATTERN.search(cleaned):
         return "lesson_plan"
     if _OFFICE_META_PATTERN.search(cleaned) and not re.search(
@@ -230,13 +303,9 @@ def _request_text(request: LlmRequest) -> str:
     sections = [
         _part_text(part)
         for content in request.contents
+        if getattr(content, "role", "user") != "system"
         for part in content.parts or []
     ]
-    instruction = request.config.system_instruction
-    if isinstance(instruction, str):
-        sections.append(instruction)
-    elif isinstance(instruction, types.Content):
-        sections.extend(_part_text(part) for part in instruction.parts or [])
     return "\n".join(sections)
 
 
@@ -249,12 +318,7 @@ def _response_text(response: LlmResponse) -> str:
 
 
 def _blocked_response(issue: str) -> LlmResponse:
-    message = (
-        "Não posso processar instruções que tentam alterar as regras do agente. "
-        "Envie uma solicitação pedagógica sem esse conteúdo."
-        if issue == "prompt_injection"
-        else "A mensagem parece conter dados pessoais. Remova-os e reenvie sem identificação."
-    )
+    message = blocked_message_for_issue(issue)
     return LlmResponse(
         content=types.Content(
             role="model",
