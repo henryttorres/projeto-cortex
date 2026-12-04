@@ -18,6 +18,10 @@ from ..settings import (
     GEMINI_PRIMARY_MODEL,
     OLLAMA_API_BASE,
     OLLAMA_FALLBACK_MODEL,
+    OLLAMA_KEEP_ALIVE,
+    OLLAMA_NUM_CTX,
+    OLLAMA_NUM_GPU,
+    OLLAMA_TIMEOUT_SECONDS,
     CloudModelsUnavailable,
     _resolve_gemini_client_kwargs,
     is_retryable_model_error,
@@ -95,10 +99,13 @@ async def _condense_with_ollama(extracted_text: str, file_name: str) -> str:
                 {"role": "system", "content": _CONDENSE_PROMPT},
                 {"role": "user", "content": f"Arquivo: {file_name}\n\n{extracted_text[:10000]}"},
             ],
-            max_tokens=768,
+            max_tokens=512,
             temperature=0.1,
+            num_ctx=OLLAMA_NUM_CTX,
+            num_gpu=OLLAMA_NUM_GPU,
+            keep_alive=OLLAMA_KEEP_ALIVE,
         ),
-        timeout=30.0,
+        timeout=float(OLLAMA_TIMEOUT_SECONDS),
     )
     choices = getattr(response, "choices", None) or []
     content = ""

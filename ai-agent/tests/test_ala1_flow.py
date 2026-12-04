@@ -651,6 +651,43 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         self.assertEqual(meta["usage"]["outputTokens"], 18)
         self.assertEqual(meta["usage"]["totalTokens"], 60)
 
+    def test_local_ollama_model_carries_gpu_vram_tuning(self) -> None:
+        import os
+        import litellm
+        from litellm.utils import get_optional_params
+        from cortex_agent.settings import LOCAL_FALLBACK_MODEL
+
+        self.assertEqual(os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP"), "True")
+        self.assertIn("127.0.0.1", os.environ.get("NO_PROXY", ""))
+        args = LOCAL_FALLBACK_MODEL._additional_args
+        self.assertEqual(args.get("num_ctx"), 2048)
+        self.assertEqual(args.get("num_gpu"), 99)
+        self.assertEqual(args.get("max_tokens"), 384)
+        self.assertEqual(args.get("keep_alive"), "30m")
+        self.assertEqual(args.get("timeout"), 65)
+        self.assertEqual(args.get("temperature"), 0.2)
+
+        opts = get_optional_params(
+            model="qwen2.5:3b",
+            custom_llm_provider="ollama_chat",
+            max_tokens=args["max_tokens"],
+            temperature=args["temperature"],
+            keep_alive=args["keep_alive"],
+            num_ctx=args["num_ctx"],
+            num_gpu=args["num_gpu"],
+        )
+        req = litellm.OllamaChatConfig().transform_request(
+            model="qwen2.5:3b",
+            messages=[{"role": "user", "content": "oi"}],
+            optional_params=opts,
+            litellm_params={},
+            headers={},
+        )
+        self.assertEqual(req["keep_alive"], "30m")
+        self.assertEqual(req["options"]["num_gpu"], 99)
+        self.assertEqual(req["options"]["num_ctx"], 2048)
+        self.assertEqual(req["options"]["num_predict"], 384)
+
 
 if __name__ == "__main__":
     import unittest

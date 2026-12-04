@@ -21,6 +21,19 @@ from pydantic import PrivateAttr
 
 load_dotenv(Path(__file__).with_name(".env"), override=False)
 os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "0")
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
+
+def _ensure_local_no_proxy() -> None:
+    for env_key in ("NO_PROXY", "no_proxy"):
+        existing = [item.strip() for item in os.getenv(env_key, "").split(",") if item.strip()]
+        for host in ("127.0.0.1", "localhost"):
+            if host not in existing:
+                existing.append(host)
+        os.environ[env_key] = ",".join(existing)
+
+
+_ensure_local_no_proxy()
 logger = logging.getLogger(__name__)
 
 CORTEX_MODEL_PROVIDER = os.getenv("CORTEX_MODEL_PROVIDER", "hybrid").strip().lower()
@@ -29,12 +42,17 @@ if CORTEX_MODEL_PROVIDER != "hybrid":
 
 GEMINI_PRIMARY_MODEL = os.getenv("GEMINI_PRIMARY_MODEL", "gemini-flash-latest").strip()
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-lite-latest").strip()
-OLLAMA_API_BASE = os.getenv("OLLAMA_API_BASE", "http://localhost:11434").rstrip("/")
+OLLAMA_API_BASE = os.getenv("OLLAMA_API_BASE", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_FALLBACK_MODEL = (
     os.getenv("OLLAMA_FALLBACK_MODEL")
     or os.getenv("OLLAMA_MODEL")
     or "ollama_chat/qwen2.5:3b"
 ).strip()
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "2048"))
+OLLAMA_MAX_TOKENS = int(os.getenv("OLLAMA_MAX_TOKENS", "384"))
+OLLAMA_NUM_GPU = int(os.getenv("OLLAMA_NUM_GPU", "99"))
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m").strip() or "30m"
+OLLAMA_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "65"))
 if not GEMINI_PRIMARY_MODEL or not GEMINI_FALLBACK_MODEL or not OLLAMA_API_BASE or not OLLAMA_FALLBACK_MODEL:
     raise ValueError("Configure os modelos Gemini e Ollama usados na cascata.")
 
@@ -59,7 +77,7 @@ def _mark_model_cooldown(model_name: str) -> None:
 
 async def is_ollama_reachable(timeout_s: float = 1.5) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
+        async with httpx.AsyncClient(timeout=timeout_s, trust_env=False) as client:
             response = await client.get(f"{OLLAMA_API_BASE}/api/tags")
             return response.status_code == 200
     except Exception:
@@ -487,10 +505,12 @@ CLOUD_MODEL = CascadingGemini()
 LOCAL_FALLBACK_MODEL = LiteLlm(
     model=OLLAMA_FALLBACK_MODEL,
     api_base=OLLAMA_API_BASE,
-    timeout=40,
-    num_ctx=2048,
-    max_tokens=512,
-    keep_alive="5m",
+    timeout=OLLAMA_TIMEOUT_SECONDS,
+    temperature=0.2,
+    max_tokens=OLLAMA_MAX_TOKENS,
+    num_ctx=OLLAMA_NUM_CTX,
+    num_gpu=OLLAMA_NUM_GPU,
+    keep_alive=OLLAMA_KEEP_ALIVE,
 )
 MODEL_FAST = CLOUD_MODEL
 MODEL_SMART = CLOUD_MODEL
