@@ -32,6 +32,7 @@ from .settings import (
     source_metadata,
 )
 from .subagents.bugger_agent import bugger_agent
+from .subagents.direct_agent import direct_specialist_agent
 from .subagents.customer_agent import customer_agent
 from .subagents.ingest_agent import ingest_agent
 from .subagents.personas_agent import personas_agent
@@ -176,6 +177,8 @@ def _route_target_room(target_name: str) -> str:
         return "personas"
     if target_name == "ingest_agent":
         return "ingest"
+    if target_name == "direct_specialist_agent":
+        return "direct"
     if target_name == "local_ollama_agent":
         return "classroom"
     return "ala1_tutoria_flow"
@@ -234,6 +237,7 @@ class CoordinatorAgent(BaseAgent):
             "bugger_agent": bugger_agent,
             "personas_agent": personas_agent,
             "ingest_agent": ingest_agent,
+            "direct_specialist_agent": direct_specialist_agent,
             "local_ollama_agent": local_ollama_agent,
         }
 
@@ -341,6 +345,7 @@ class CoordinatorAgent(BaseAgent):
                                 "bugger_agent",
                                 "personas_agent",
                                 "ingest_agent",
+                                "direct_specialist_agent",
                             }
                             and not event.partial
                             and event.content
@@ -348,7 +353,7 @@ class CoordinatorAgent(BaseAgent):
                             and any(part.text for part in event.content.parts)
                             and (
                                 event.turn_complete
-                                or event.author in {"supervisor_agent", "bugger_agent", "personas_agent", "ingest_agent"}
+                                or event.author in {"supervisor_agent", "bugger_agent", "personas_agent", "ingest_agent", "direct_specialist_agent"}
                                 or ctx.session.state.get("security_status") == "BLOCKED"
                             )
                         ):
@@ -434,6 +439,12 @@ class CoordinatorAgent(BaseAgent):
                     "respondingRoom": str(ctx.session.state.get("responding_room") or _default_agent_meta(target_name, False)["respondingRoom"]),
                 }
                 metadata = {**source_metadata(usage), **agent_meta}
+                if target_name in {"direct_specialist_agent", "personas_agent"}:
+                    metadata.update({
+                        "sourceMode": "deterministic_no_ai",
+                        "modelUsed": "role_card",
+                        "isAiGenerated": False,
+                    })
             yield Event(
                 invocation_id=ctx.invocation_id,
                 author=self.name,
@@ -452,6 +463,7 @@ root_agent = CoordinatorAgent(
         bugger_agent,
         personas_agent,
         ingest_agent,
+        direct_specialist_agent,
         local_ollama_agent,
     ],
 )

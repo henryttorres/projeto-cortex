@@ -130,6 +130,7 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
                 "bugger_agent",
                 "personas_agent",
                 "ingest_agent",
+                "direct_specialist_agent",
                 local_fallback_agent.name,
             ],
         )
@@ -687,6 +688,20 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         self.assertEqual(req["options"]["num_gpu"], 99)
         self.assertEqual(req["options"]["num_ctx"], 2048)
         self.assertEqual(req["options"]["num_predict"], 384)
+
+    def test_direct_specialist_targets_answer_as_selected_agent(self) -> None:
+        from cortex_agent.callbacks.security_callbacks import classify_target_agent
+        from cortex_agent.subagents.direct_agent import build_role_card
+
+        for role in ("security", "supervisor", "customer"):
+            self.assertEqual(classify_target_agent("Como você funciona?", role), "direct_specialist_agent")
+        self.assertEqual(classify_target_agent("oi", "professor"), "ala1_tutoria_flow")
+        self.assertEqual(classify_target_agent("oi", "bugger"), "bugger_agent")
+        self.assertIn("Security (Sala 02", build_role_card("security", {}))
+        self.assertIn("Supervisor", build_role_card("supervisor", {}))
+        customer_card = build_role_card("customer", {"cortex_learning_gaps": [{"kind": "erro_conceitual"}]})
+        self.assertIn("1 lacuna", customer_card)
+        self.assertNotIn("Receptor Data", customer_card)
 
 
 if __name__ == "__main__":

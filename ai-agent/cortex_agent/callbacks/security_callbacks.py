@@ -155,7 +155,7 @@ def wants_full_five_steps(text: str) -> bool:
 def classify_target_agent(
     text: str,
     explicit_target: str | None = None,
-) -> Literal["ala1_tutoria_flow", "bugger_agent", "personas_agent", "ingest_agent"]:
+) -> Literal["ala1_tutoria_flow", "bugger_agent", "personas_agent", "ingest_agent", "direct_specialist_agent"]:
     normalized_explicit = (explicit_target or "").strip().lower()
     if normalized_explicit in {"bugger", "bugger_agent"}:
         return "bugger_agent"
@@ -163,7 +163,9 @@ def classify_target_agent(
         return "personas_agent"
     if normalized_explicit in {"ingest", "ingest_agent"}:
         return "ingest_agent"
-    if normalized_explicit in {"professor", "customer", "security", "supervisor", "coordinator", "ala1_tutoria_flow"}:
+    if normalized_explicit in {"customer", "security", "supervisor"}:
+        return "direct_specialist_agent"
+    if normalized_explicit in {"professor", "coordinator", "ala1_tutoria_flow"}:
         return "ala1_tutoria_flow"
 
     cleaned = (text or "").strip()
