@@ -661,6 +661,7 @@ export class OfficeTelemetryController {
       'bugger_agent',
       'personas_agent',
       'ingest_agent',
+      'direct_specialist_agent',
     ]);
 
     let sessionCreated = false;
