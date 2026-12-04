@@ -814,17 +814,24 @@ function drawBookcaseFallback(ctx: CanvasRenderingContext2D, x: number, y: numbe
   }
 }
 
-function drawHourglassIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, time: number): void {
-  const phase = Math.floor(time * 2.8) % 2;
-  const x = Math.round(cx - 5);
-  const y = Math.round(cy - 6);
-  r(ctx, '#071324', x - 1, y - 1, 12, 14, 0.88);
-  r(ctx, WHITE, x, y, 10, 2);
-  r(ctx, WHITE, x, y + 10, 10, 2);
-  r(ctx, CYAN, x + 1, y + 2, 8, 2);
-  r(ctx, CYAN, x + 3, y + 4, 4, 2);
-  r(ctx, phase === 0 ? WHITE : CYAN, x + 4, y + 6, 2, 2);
-  r(ctx, phase === 1 ? WHITE : CYAN, x + 2, y + 8, 6, 2);
+function drawMicroStatusBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  symbol: '...' | '⚡' | '✓' | '!',
+  alert: boolean,
+  simTime: number,
+): void {
+  const bw = 18;
+  const bh = 13;
+  const bx = Math.round(cx - bw / 2);
+  const by = Math.round(topY - bh);
+  const label = symbol === '...'
+    ? '.'.repeat((Math.floor(simTime * 3) % 3) + 1)
+    : symbol;
+  r(ctx, alert ? WHITE : '#071324', bx, by, bw, bh, 0.94);
+  sr(ctx, alert ? WHITE : (symbol === '✓' ? '#58CDD2' : CYAN), bx, by, bw, bh, 1.4, 0.92);
+  txt(ctx, label, bx + bw / 2, by + bh / 2, alert ? NAVY : (symbol === '✓' ? '#8FE3E8' : WHITE), 9, 'center');
 }
 
 function buildStaticWorldCanvas(tiles: TileCache): HTMLCanvasElement {
@@ -1138,23 +1145,47 @@ function steppedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath();
 }
 
-function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, viewW: number, rawText: string, alert: boolean): void {
-  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-  const maxWidth = 236;
+function drawBubble(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  viewW: number,
+  viewH: number,
+  rawText: string,
+  alert: boolean,
+  obstacles: readonly RectBox[] = [],
+): void {
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+  const maxWidth = 196;
   let text = rawText;
   while (text.length > 8 && ctx.measureText(text).width > maxWidth - 18) {
     text = `${text.slice(0, -2)}…`;
   }
-  const w = Math.min(maxWidth, Math.max(88, Math.ceil(ctx.measureText(text).width) + 20));
-  const h = 23;
-  const bx = Math.max(12, Math.min(viewW - w - 12, Math.round(x - w / 2)));
-  const by = Math.max(54, Math.round(y - h - 10));
+  const w = Math.min(maxWidth, Math.max(84, Math.ceil(ctx.measureText(text).width) + 18));
+  const h = 22;
+  const bx = Math.max(10, Math.min(viewW - w - 10, Math.round(x - w / 2)));
+  let by = Math.max(52, Math.min(viewH - h - 10, Math.round(y - h - 8)));
+
+  for (let pass = 0; pass < 2; pass++) {
+    const bubbleRect: RectBox = { x: bx, y: by, w, h };
+    const hit = obstacles.find(obs => rectsOverlap(bubbleRect, obs, 4, 3));
+    if (!hit) break;
+    const aboveY = hit.y - h - 5;
+    const belowY = hit.y + hit.h + 5;
+    if (aboveY >= 52) {
+      by = aboveY;
+    } else if (belowY + h <= viewH - 10) {
+      by = belowY;
+    } else {
+      break;
+    }
+  }
 
   ctx.save();
   steppedRectPath(ctx, bx, by, w, h, 3);
   ctx.fillStyle = alert ? WHITE : '#0b182c';
   ctx.fill();
-  ctx.lineWidth = 1.8;
+  ctx.lineWidth = 1.6;
   ctx.strokeStyle = alert ? WHITE : CYAN;
   ctx.stroke();
 
@@ -1641,7 +1672,7 @@ export default function OfficePixelCanvas({
           targetZone = roomId;
           targetPos = WORK_SPOTS[agentId];
           isPingPong = false;
-          hasSseBubble = true;
+          hasSseBubble = false;
         }
 
         const sim = simRef.current[agentId];
@@ -1934,12 +1965,17 @@ export default function OfficePixelCanvas({
           r(ctx, WHITE, item.x + 12, item.feetY - 21 - sip * 3, 5, 5);
         }
 
+        const pipelineStage = CHAT_PIPELINE.indexOf(item.agentId);
         if (item.mode === 'WAITING') {
-          drawHourglassIcon(ctx, item.x, dy - 10 + Math.sin(simTime * 4) * 2, simTime);
+          drawMicroStatusBadge(ctx, item.x, dy - 4 + Math.sin(simTime * 4) * 1.5, '...', false, simTime);
         } else if (item.mode === 'ALERT') {
-          r(ctx, WHITE, item.x - 8, dy - 18, 16, 15);
-          sr(ctx, CYAN, item.x - 8, dy - 18, 16, 15, 1.5);
-          txt(ctx, '!', item.x, dy - 10, NAVY, 11, 'center');
+          drawMicroStatusBadge(ctx, item.x, dy - 4, '!', true, simTime);
+        } else if (isStreamRunning && !item.isCurrent) {
+          if (pipelineStage >= 0 && pipelineIndex > pipelineStage) {
+            drawMicroStatusBadge(ctx, item.x, dy - 4, '✓', false, simTime);
+          } else if (item.mode === 'WORKING') {
+            drawMicroStatusBadge(ctx, item.x, dy - 4, '⚡', false, simTime);
+          }
         }
 
         const screenX = item.x * cam.zoom + offsetX;
@@ -2040,21 +2076,32 @@ export default function OfficePixelCanvas({
         txt(ctx, lb.label, lb.x + lb.w / 2 + 4, lb.y + lb.h / 2, WHITE, 8.5, 'center');
       }
 
-      const shownX: number[] = [];
-      const sortedForBubbles = [...renderQueue].sort((a, b) => {
-        const prio = (m: AgentVisualState) => (m === 'ALERT' ? 3 : m === 'WORKING' ? 2 : m === 'WAITING' ? 1 : 0);
-        return prio(b.mode) - prio(a.mode);
-      });
-      for (const item of sortedForBubbles) {
-        if (!item.hasSseBubble) continue;
-        if (item.mode !== 'WORKING' && item.mode !== 'ALERT' && item.mode !== 'WAITING') continue;
-        const sx = item.x * cam.zoom + offsetX;
-        const sy = (item.feetY - item.drawH + 2) * cam.zoom + offsetY;
-        if (sx < 0 || sx > viewW || sy < 46 || sy > viewH) continue;
-        if (shownX.some(pxPos => Math.abs(pxPos - sx) < 135)) continue;
-        shownX.push(sx);
-        drawBubble(ctx, sx, sy, viewW, `${st.agentLabels[item.agentId]} · ${item.bubbleText}`, item.mode === 'ALERT');
+      let activeBubbleCount = 0;
+      const bubbleItem = renderQueue.find(
+        item => item.isCurrent && item.hasSseBubble && (item.mode === 'WORKING' || item.mode === 'ALERT'),
+      );
+      if (bubbleItem) {
+        const sx = bubbleItem.x * cam.zoom + offsetX;
+        const sy = (bubbleItem.feetY - bubbleItem.drawH + 2) * cam.zoom + offsetY;
+        if (sx >= 0 && sx <= viewW && sy >= 46 && sy <= viewH) {
+          const obstacles: RectBox[] = [
+            ...roomHeaderRects,
+            ...visibleLabelBoxes.map(lb => ({ x: lb.x, y: lb.y, w: lb.w, h: lb.h })),
+          ];
+          drawBubble(
+            ctx,
+            sx,
+            sy,
+            viewW,
+            viewH,
+            `${st.agentLabels[bubbleItem.agentId]} · ${bubbleItem.bubbleText}`,
+            bubbleItem.mode === 'ALERT',
+            obstacles,
+          );
+          activeBubbleCount = 1;
+        }
       }
+      canvas.dataset.activeBubbles = String(activeBubbleCount);
 
       hitBoxesRef.current = worldBoxes;
 

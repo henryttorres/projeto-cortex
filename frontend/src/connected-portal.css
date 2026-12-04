@@ -844,3 +844,8 @@
 .office-telemetry__bar { height: 4px; width: 100%; border-radius: 999px; background: #102640; overflow: hidden; }
 .office-telemetry__bar > span { display: block; height: 100%; background: linear-gradient(90deg, #58cdd2, #00f0ff); border-radius: 999px; transition: width .25s ease; }
 .office-telemetry-panel__fallback { margin: 0; color: #f7f7f2 !important; font-size: .67rem; }
+.office-seed-mode-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: .38rem; }
+.office-seed-mode-toggle button { padding: .4rem .48rem; border-radius: 7px; border: 1px solid #24445e; background: #071324; color: #9fb3c7; font-size: .69rem; font-weight: 700; cursor: pointer; text-align: center; }
+.office-seed-mode-toggle button:hover:not(:disabled) { border-color: #58cdd2; color: #eef6fc; }
+.office-seed-mode-toggle button.office-seed-mode--active { background: #102640; border-color: #00f0ff; color: #00f0ff; }
+.office-evaluation__badge { display: inline-block; margin-left: .45rem; padding: .1rem .38rem; border-radius: 999px; border: 1px solid #58cdd2; background: #071324; color: #58cdd2; font-size: .63rem; font-weight: 800; vertical-align: middle; }

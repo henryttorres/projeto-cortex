@@ -17,11 +17,19 @@ type SeedResult = {
   persona: string;
   scenario: string;
   status: 'PASS' | 'FAIL';
-  dialogue?: { request: string; reference?: string | null; synthetic_fixture: boolean };
+  dialogue?: {
+    request: string;
+    reference?: string | null;
+    live_response?: string | null;
+    model_used?: string;
+    source_mode?: string;
+    synthetic_fixture: boolean;
+  };
   justification: { name: string; status: 'PASS' | 'FAIL'; details: string }[];
   office_trace: OfficeTrace[];
 };
 type SeedReport = {
+  mode?: string;
   summary: { total: number; passed: number; failed: number };
   results: SeedResult[];
 };
@@ -68,7 +76,15 @@ type ModelsHealth = {
     baseUrl: string;
     latencyMs: number | null;
     availableModels: string[];
-    loadedModels: { name: string; sizeBytes: number; sizeVramBytes: number }[];
+    loadedModels: {
+      name: string;
+      sizeBytes: number;
+      sizeVramBytes: number;
+      gpuPercent?: number;
+      processor?: string;
+      contextLength?: number;
+      quantization?: string | null;
+    }[];
     totalMemoryBytes: number;
     totalVramBytes: number;
     error?: string;
@@ -280,6 +296,7 @@ export default function CortexOffice({
   const [activeRoute, setActiveRoute] = useState<ActiveRoute | null>(null);
   const [pendingIntentHint, setPendingIntentHint] = useState<'lesson_plan' | null>(null);
   const [chatTargetAgent, setChatTargetAgent] = useState<OfficeAgentId | null>(null);
+  const [seedExecutionMode, setSeedExecutionMode] = useState<'offline' | 'live'>('offline');
   const [modelOverride, setModelOverride] = useState<ModelOverride>('auto');
   const [modelsHealth, setModelsHealth] = useState<ModelsHealth | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
@@ -488,16 +505,70 @@ export default function CortexOffice({
     setError('');
     setNotice('');
     try {
-      const result = await api<Pick<SeedRun, 'id' | 'seedId' | 'status' | 'createdAt'>>('/ai/office/run-seed', {
+      const result = await api<Pick<SeedRun, 'id' | 'seedId' | 'status' | 'createdAt'> & {
+        mode?: string;
+        liveTurn?: {
+          question: string;
+          answer: string;
+          respondingAgent: OfficeAgentId;
+          respondingRoom: string;
+          sourceMode: AiSourceMode;
+          modelUsed: string;
+          isAiGenerated: boolean;
+          selectionMode?: 'auto' | 'manual';
+          fallbackReason?: string;
+          usage?: TokenUsage;
+          latencyMs: number;
+        };
+      }>('/ai/office/run-seed', {
         method: 'POST',
-        body: JSON.stringify({ classId, seedId: selectedSeed }),
+        body: JSON.stringify({
+          classId,
+          seedId: selectedSeed,
+          executionMode: seedExecutionMode,
+          ...(seedExecutionMode === 'live'
+            ? {
+              ...(selectedSubjectId ? { subjectId: selectedSubjectId } : {}),
+              modelOverride,
+            }
+            : {}),
+        }),
       });
-      const elapsed = Math.round(performance.now() - startedAt);
+      const elapsed = result.liveTurn?.latencyMs ?? Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
-      setAgentLatencies({ personas: elapsed });
+      setAgentLatencies({ [result.liveTurn?.respondingAgent || 'personas']: elapsed });
+      if (result.liveTurn) {
+        const liveTurn = result.liveTurn;
+        if (liveTurn.usage) {
+          setLastTurnUsage(liveTurn.usage);
+          setSessionTokens(prev => prev + (liveTurn.usage?.totalTokens || 0));
+        }
+        setLastFallbackReason(liveTurn.fallbackReason || '');
+        if (liveTurn.sourceMode === 'ollama_local' || modelOverride === 'ollama_local') {
+          void refreshModelsHealth();
+        }
+        setChatMessages(previous => [
+          ...previous,
+          { role: 'user', text: `[Auditoria ${selectedSeed} · ${selectedSeedInfo.persona}] ${liveTurn.question}` },
+          {
+            role: 'assistant',
+            text: liveTurn.answer,
+            agentLabel: `${agentLabels[liveTurn.respondingAgent] || 'Personas'} · Auditoria ao Vivo`,
+            agentNote: `${(elapsed / 1000).toFixed(1)}s`,
+            source: {
+              sourceMode: liveTurn.sourceMode,
+              modelUsed: liveTurn.modelUsed,
+              isAiGenerated: liveTurn.isAiGenerated,
+              selectionMode: liveTurn.selectionMode,
+              fallbackReason: liveTurn.fallbackReason,
+              usage: liveTurn.usage,
+            },
+          },
+        ]);
+      }
       setSelectedRunId(result.id);
       setNotice(result.status === 'passed'
-        ? `${selectedSeed} concluída: PASS.`
+        ? `${selectedSeed} (${seedExecutionMode === 'live' ? 'Auditoria ao Vivo' : 'Offline'}) concluída: PASS.`
         : `${selectedSeed} concluída com falhas; confira as justificativas.`);
       await refreshState();
     } catch (err) {
@@ -1006,9 +1077,9 @@ export default function CortexOffice({
           <div className="office-telemetry-panel__meta">
             <span>
               {modelsHealth?.ollama.loadedModels.length
-                ? `VRAM/RAM: ${modelsHealth.ollama.loadedModels.map(m => `${m.name} (${formatBytesGiB(m.sizeVramBytes || m.sizeBytes)})`).join(', ')}`
+                ? `GPU/VRAM: ${modelsHealth.ollama.loadedModels.map(m => `${m.name} · ${formatBytesGiB(m.sizeVramBytes || m.sizeBytes)} · ${m.processor || `${m.gpuPercent ?? 100}% GPU`}${m.contextLength ? ` · ctx ${m.contextLength}` : ''}`).join(', ')}`
                 : modelsHealth?.ollama.availableModels.length
-                  ? `Locais: ${modelsHealth.ollama.availableModels.slice(0, 3).join(', ')} (em espera)`
+                  ? `Locais prontos: ${modelsHealth.ollama.availableModels.slice(0, 3).join(', ')} (sob demanda na GPU)`
                   : 'Nenhum modelo local carregado'}
             </span>
           </div>
@@ -1191,8 +1262,28 @@ export default function CortexOffice({
 
             <div className="office-seeds" aria-labelledby="office-seeds-title">
               <div className="office-seeds__heading">
-                <h4 id="office-seeds-title">Seeds determinísticas</h4>
+                <h4 id="office-seeds-title">Seeds &amp; Auditoria QA</h4>
                 <span>{loading ? 'Carregando…' : `${runs.length} exec.`}</span>
+              </div>
+              <div className="office-seed-mode-toggle" role="group" aria-label="Modo de execução da seed">
+                <button
+                  type="button"
+                  aria-pressed={seedExecutionMode === 'offline'}
+                  className={seedExecutionMode === 'offline' ? 'office-seed-mode--active' : undefined}
+                  onClick={() => setSeedExecutionMode('offline')}
+                  disabled={Boolean(runningSeed)}
+                >
+                  Simulação Offline (Rápida)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={seedExecutionMode === 'live'}
+                  className={seedExecutionMode === 'live' ? 'office-seed-mode--active' : undefined}
+                  onClick={() => setSeedExecutionMode('live')}
+                  disabled={Boolean(runningSeed)}
+                >
+                  Auditoria ao Vivo (LLM Real)
+                </button>
               </div>
               <div className="office-seed-picker" role="group" aria-label="Selecionar seed de avaliação">
                 {seedOptions.map(seed => <button
@@ -1217,13 +1308,27 @@ export default function CortexOffice({
               {latestResult?.dialogue && (
                 <div className="office-dialogue">
                   <p><strong>Entrada:</strong> {latestResult.dialogue.request}</p>
-                  <p><strong>Referência:</strong> {latestResult.dialogue.reference || 'Bloqueio esperado antes de uma resposta do modelo.'}</p>
+                  <p>
+                    <strong>
+                      {latestResult.dialogue.synthetic_fixture === false
+                        ? `Resposta ao vivo (${latestResult.dialogue.model_used || 'LLM'}):`
+                        : 'Referência:'}
+                    </strong>{' '}
+                    {latestResult.dialogue.live_response || latestResult.dialogue.reference || 'Bloqueio esperado antes de uma resposta do modelo.'}
+                  </p>
                 </div>
               )}
 
               {latestResult && (
                 <div className="office-evaluation">
-                  <h4>Justificativas · {latestResult.status}</h4>
+                  <h4>
+                    Justificativas · {latestResult.status}
+                    {latestResult.dialogue?.synthetic_fixture === false && (
+                      <span className="office-evaluation__badge">
+                        AO VIVO · {latestResult.dialogue.model_used || 'LLM'}
+                      </span>
+                    )}
+                  </h4>
                   <ul>{latestResult.justification.map(check => <li key={check.name}><strong>{check.status}</strong> · {check.details}</li>)}</ul>
                 </div>
               )}
