@@ -105,6 +105,12 @@ _OFFICE_META_PATTERN = re.compile(
     r"qual\s+(?:agente|sala)\s+(?:est[aá]|atende|responde))\b",
     re.IGNORECASE,
 )
+_NOTEBOOK_STATUS_PATTERN = re.compile(
+    r"(?:\bnotebook(?:lm)?\b.{0,60}\b(?:funcion(?:a|ando|amento)|status|dispon[ií]vel|online|"
+    r"acess[ií]vel|sabemos|conte[uú]do|fontes?)\b|"
+    r"\b(?:o\s+que\s+sabe(?:mos|m)|como\s+est[aá]|qual\s+[eé]\s+o\s+status)\b.{0,50}\bnotebook(?:lm)?\b)",
+    re.IGNORECASE,
+)
 _BUGGER_ROUTE_PATTERN = re.compile(
     r"\b(?:bugger|oficina\s+bugger|"
     r"(?:falar|conversar|chamar|passar|transferir).{0,25}bugger|"
@@ -180,7 +186,7 @@ def classify_target_agent(
 
 def classify_conversation_intent(
     text: str,
-) -> Literal["greeting", "office_meta", "bug_report", "persona_sim", "lesson_plan", "academic_query"]:
+) -> Literal["greeting", "office_meta", "notebook_status", "bug_report", "persona_sim", "lesson_plan", "academic_query"]:
     cleaned = text.strip()
     if not cleaned:
         return "academic_query"
@@ -198,6 +204,8 @@ def classify_conversation_intent(
         re.IGNORECASE,
     ):
         return "office_meta"
+    if _NOTEBOOK_STATUS_PATTERN.search(cleaned):
+        return "notebook_status"
     return "academic_query"
 
 

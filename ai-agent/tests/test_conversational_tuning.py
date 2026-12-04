@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 
+from cortex_agent.agent import _strip_echoed_query
 from cortex_agent.callbacks.security_callbacks import (
     classify_conversation_intent,
     classify_target_agent,
@@ -20,6 +21,8 @@ class ConversationalTuningTests(IsolatedAsyncioTestCase):
         self.assertEqual(classify_conversation_intent("Oi!"), "greeting")
         self.assertEqual(classify_conversation_intent("Bom dia, professor!"), "greeting")
         self.assertEqual(classify_conversation_intent("ola agentes! sejam bem vindos"), "greeting")
+        self.assertEqual(classify_conversation_intent("O NotebookLM está funcionando?"), "notebook_status")
+        self.assertEqual(classify_conversation_intent("O que sabemos do notebook?"), "notebook_status")
         self.assertEqual(
             classify_conversation_intent("Quem são os agentes do Escritório Virtual Cortéx?"),
             "office_meta",
@@ -49,6 +52,16 @@ class ConversationalTuningTests(IsolatedAsyncioTestCase):
             "academic_query",
         )
 
+    def test_local_agent_removes_leading_question_echo(self) -> None:
+        self.assertEqual(
+            _strip_echoed_query("Me dê um exemplo: a colônia produzia açúcar.", "Me dê um exemplo"),
+            "a colônia produzia açúcar.",
+        )
+        self.assertEqual(
+            _strip_echoed_query("A colônia produzia açúcar.", "Me dê um exemplo"),
+            "A colônia produzia açúcar.",
+        )
+
     def test_math_sanitizer_removes_raw_latex_and_preserves_citations(self) -> None:
         raw = r"Temos \( f(x) = ax + b \), $\Delta = b^2 - 4ac$ e raiz \frac{-b}{a} [chunk-1]."
         self.assertTrue(has_raw_latex_delimiters(raw))
@@ -69,6 +82,16 @@ class ConversationalTuningTests(IsolatedAsyncioTestCase):
             }
         )
         self.assertEqual((verdict, reason), ("REVISION_REQUIRED", "verbose_greeting"))
+
+        notebook_verdict = review_professor_draft(
+            {
+                "cortex_query": "O NotebookLM está funcionando?",
+                "conversation_intent": "notebook_status",
+                "professor_draft": "O caderno está online; há 4 trechos indexados.",
+                "verified_chunk_ids": [],
+            }
+        )
+        self.assertEqual(notebook_verdict, ("APPROVED", "checks_passed"))
 
         verdict2, reason2 = review_professor_draft(
             {

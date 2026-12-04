@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from contextlib import aclosing
 from collections.abc import AsyncGenerator
@@ -47,6 +48,13 @@ from .subagents.supervisor_agent import (
 logger = logging.getLogger(__name__)
 
 _OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
+
+
+def _strip_echoed_query(answer: str, query: str) -> str:
+    if not answer.strip() or not query.strip():
+        return answer
+    pattern = rf"^\s*{re.escape(query.strip())}(?:[\s.!?,:;—-]+|$)"
+    return re.sub(pattern, "", answer, count=1, flags=re.IGNORECASE).lstrip(" \t\r\n.!?,:;—-")
 
 
 class ProfessorSupervisorLoop(LoopAgent):
@@ -113,8 +121,11 @@ def _sanitize_local_after_model(callback_context: Context, llm_response):
     if llm_response.content and llm_response.content.parts:
         for part in llm_response.content.parts:
             if part.text:
-                cleaned = sanitize_math_delimiters(part.text)
-                if intent in {"greeting", "office_meta"}:
+                cleaned = _strip_echoed_query(
+                    sanitize_math_delimiters(part.text),
+                    str(callback_context.state.get("cortex_query", "") or ""),
+                )
+                if intent in {"greeting", "office_meta", "notebook_status"}:
                     cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))
                 part.text = cleaned
     active_usage = _active_model_usage.get()
@@ -150,8 +161,16 @@ Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nun
 
 Intencao detectada: {conversation_intent?}
 Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
+Disciplina ativa: {cortex_subject_name?}
+Historico recente da conversa (ate 6 turnos): {cortex_history_summary?}
+Caderno NotebookLM: {cortex_notebooklm_url?}
+Disponibilidade NotebookLM: {cortex_notebooklm_status?}
+Trechos indexados nesta disciplina: {cortex_rag_chunk_count?}
 Trechos autorizados:
 {cortex_rag_context?}
+
+Nunca ecoe a pergunta nem comece repetindo-a. Responda dentro da disciplina ativa e do ultimo topico do historico; pedidos abertos como "Me dê um exemplo" devem continuar o ultimo assunto e usar os trechos RAG pertinentes, nunca trocar para Python ou outro assunto sem pedido explicito.
+Se a intencao for "notebook_status", informe diretamente a disponibilidade recebida, a URL do caderno e a contagem de trechos indexados; nao anexe nota de falta de evidencia.
 
 Solicitacao:
 {cortex_query?}

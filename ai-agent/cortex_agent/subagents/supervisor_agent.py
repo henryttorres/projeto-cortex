@@ -148,7 +148,7 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
             return ("REVISION_REQUIRED", "citation_on_abstention")
         return ("APPROVED", "checks_passed")
 
-    if intent == "office_meta":
+    if intent in {"office_meta", "notebook_status"}:
         if citations:
             return ("REVISION_REQUIRED", "citation_on_abstention")
         return ("APPROVED", "checks_passed")
@@ -290,7 +290,7 @@ class DeterministicSupervisorAgent(BaseAgent):
         intent = str(state.get("conversation_intent", "academic_query") or "academic_query")
         raw_draft = state.get("professor_draft")
         draft = sanitize_math_delimiters(raw_draft.strip()) if isinstance(raw_draft, str) else ""
-        if intent in {"greeting", "office_meta"}:
+        if intent in {"greeting", "office_meta", "notebook_status"}:
             draft = strip_notebooklm_footer(strip_all_citations(draft))
         elif draft and _NO_EVIDENCE_PATTERN.search(draft):
             draft = strip_all_citations(draft)
@@ -339,7 +339,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             state["professor_draft"] = draft
             verdict, reason = "APPROVED", "stripped_invalid_citation"
         elif verdict == "REVISION_REQUIRED" and reason == "missing_evidence_disclosure" and draft:
-            if intent in {"greeting", "office_meta"}:
+            if intent in {"greeting", "office_meta", "notebook_status"}:
                 verdict, reason = "APPROVED", "meta_no_evidence_needed"
             else:
                 notebook_url = str(
@@ -361,7 +361,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             and reason == "missing_citation"
             and draft
             and not _NO_EVIDENCE_PATTERN.search(draft)
-            and intent not in {"greeting", "office_meta"}
+            and intent not in {"greeting", "office_meta", "notebook_status"}
         ):
             if evidence_ids:
                 draft = f"{draft} [{evidence_ids[0]}]"
