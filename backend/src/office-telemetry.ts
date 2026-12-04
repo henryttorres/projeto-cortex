@@ -647,6 +647,7 @@ export class OfficeTelemetryController {
     agentMeta: { respondingAgent: string; respondingRoom: string } | null;
     fallbackErrorReason: string;
     collectedTraces: SeedTraceEntry[];
+    supervisorAudited: boolean;
   }> {
     const baseUrl = (process.env.CORTEX_ADK_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
     const sessionId = randomUUID();
@@ -772,6 +773,9 @@ export class OfficeTelemetryController {
       agentMeta,
       fallbackErrorReason,
       collectedTraces,
+      supervisorAudited: collectedTraces.some(
+        trace => trace.room === 'supervisor' && trace.status === 'APPROVED',
+      ),
     };
   }
 
@@ -1021,18 +1025,22 @@ export class OfficeTelemetryController {
     const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
     const historyItems = dto.history ?? [];
     const turnCount = historyItems.filter(item => item.role === 'user').length;
-    const historySummary = historyItems
-      .slice(-6)
+    const recentHistoryItems = historyItems.slice(-12);
+    const historySummary = recentHistoryItems
       .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${item.text.slice(0, 320)}`)
       .join('\n');
     const skipRag = dto.targetAgent === 'bugger' || dto.targetAgent === 'personas' || dto.targetAgent === 'ingest';
-    const [chunks, learningGaps, availability] = await Promise.all([
+    const ragSearchQuery = [
+      ...recentHistoryItems.slice(-6).map(item => item.text.slice(0, 320)),
+      dto.message,
+    ].join('\n');
+    const [chunks, learningGaps, availability, ragChunkCount] = await Promise.all([
       skipRag
         ? Promise.resolve([])
         : searchRagChunks(this.db, {
           classId: dto.classId,
           subjectId: dto.subjectId,
-          query: dto.message,
+          query: ragSearchQuery,
           limit: 4,
         }),
       this.db.learningGap.findMany({
@@ -1042,6 +1050,9 @@ export class OfficeTelemetryController {
         take: 8,
       }),
       checkNotebookLmAvailability(notebookLmUrl),
+      this.db.ragDocumentChunk.count({
+        where: { classId: dto.classId, subjectId: dto.subjectId },
+      }),
     ]);
     const ragContext = chunks.length
       ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
@@ -1078,6 +1089,7 @@ export class OfficeTelemetryController {
     let provenance: AiSourceMetadata | null = null;
     let agentMeta: { respondingAgent: string; respondingRoom: string } | null = null;
     let fallbackErrorReason = '';
+    let supervisorAudited = false;
     try {
       const turn = await this.executeAdkTurn({
         classId: dto.classId,
@@ -1097,6 +1109,7 @@ export class OfficeTelemetryController {
           cortex_learning_gaps: prefetchedGaps,
           cortex_notebooklm_url: notebookLmUrl,
           cortex_notebooklm_status: `${availability.state}:${availability.reachable ? 'reachable' : 'unreachable'}`,
+          cortex_rag_chunk_count: ragChunkCount,
           cortex_history_summary: historySummary,
           turn_count: turnCount,
           greeting_already_sent: turnCount > 0,
@@ -1109,6 +1122,7 @@ export class OfficeTelemetryController {
       provenance = turn.provenance;
       agentMeta = turn.agentMeta;
       fallbackErrorReason = turn.fallbackErrorReason;
+      supervisorAudited = turn.supervisorAudited;
     } catch (error) {
       failure = error;
       if (error instanceof AdkUnavailableError) {
@@ -1177,12 +1191,20 @@ export class OfficeTelemetryController {
     }
 
     const resolvedAgent = agentMeta ?? defaultAgentFromAuthor(finalAuthor);
+    const localDirectProfessor = resolvedAgent.respondingAgent === 'professor'
+      && provenance?.sourceMode === 'ollama_local';
     const completedRoom = resolvedAgent.respondingAgent === 'security'
       ? 'security'
+      : localDirectProfessor
+        ? 'classroom'
       : resolvedAgent.respondingRoom === 'classroom'
         ? 'supervisor'
         : resolvedAgent.respondingRoom;
-    const completedStatus = resolvedAgent.respondingAgent === 'security' ? 'BLOCKED' : 'COMPLETED';
+    const completedStatus = resolvedAgent.respondingAgent === 'security'
+      ? 'BLOCKED'
+      : localDirectProfessor
+        ? 'DIRECT_LOCAL'
+        : 'COMPLETED';
     this.telemetry.publish(dto.classId, {
       type: 'chat.completed',
       runId,
@@ -1190,7 +1212,9 @@ export class OfficeTelemetryController {
       status: completedStatus,
       details: resolvedAgent.respondingAgent === 'security'
         ? `Bloqueio deterministico na Sala 02 (Security) (${latencyMs} ms).`
-        : `Resposta gerada pelo escritorio (${resolvedAgent.respondingAgent}): ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`,
+        : localDirectProfessor
+          ? `Resposta direta do agente local sem revisao do Supervisor: ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`
+          : `Resposta gerada pelo escritorio (${resolvedAgent.respondingAgent}): ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`,
       timestamp: timestamp(),
     });
     return {
@@ -1202,6 +1226,7 @@ export class OfficeTelemetryController {
       respondingRoom: resolvedAgent.respondingRoom,
       tokenBudget: SESSION_TOKEN_BUDGET,
       usage: provenance?.usage ?? defaultUsage,
+      supervisorAudited,
       ...provenance,
     };
   }

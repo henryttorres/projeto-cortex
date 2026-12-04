@@ -266,6 +266,25 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       const send = event => res.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (adkMode === 'local-direct') {
+        send({
+          author: 'local_ollama_agent',
+          turnComplete: true,
+          content: { parts: [{ text: 'No período colonial, a produção de açúcar organizava a economia.' }] },
+        });
+        send({
+          author: 'root_agent',
+          customMetadata: {
+            sourceMode: 'ollama_local',
+            modelUsed: 'qwen2.5:3b',
+            isAiGenerated: true,
+            respondingAgent: 'professor',
+            respondingRoom: 'classroom',
+          },
+        });
+        res.end();
+        return;
+      }
       if (adkMode === 'empty') {
         send({ turnComplete: true, content: { parts: [] } });
         res.end();
@@ -348,27 +367,31 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       .send({
         classId: classA.id,
         subjectId: subject.id,
-        message: 'Explique a ideia principal.',
-        history: [
-          { role: 'user', text: 'Oi' },
-          { role: 'assistant', text: 'Olá! Como posso apoiar?' },
-        ],
+        message: 'Me dê um exemplo.',
+        history: Array.from({ length: 6 }, (_, index) => [
+          { role: 'user', text: index === 5 ? 'Explique função afim.' : `Pergunta anterior ${index + 1}.` },
+          { role: 'assistant', text: index === 5 ? 'Uma função afim tem a forma f(x)=ax+b.' : `Resposta anterior ${index + 1}.` },
+        ]).flat(),
       })
       .expect(201);
     assert.equal(response.body.answer, 'Resposta simulada do ADK.');
     assert.equal(response.body.sourceMode, 'gemini');
     assert.equal(response.body.modelUsed, 'gemini-flash-latest');
     assert.equal(response.body.isAiGenerated, true);
+    assert.equal(response.body.supervisorAudited, true);
     assert.equal(typeof response.body.latencyMs, 'number');
     assert.ok(typeof response.body.notebookLmStatus === 'string');
     assert.ok(deletedSession);
     assert.equal(createdSession.state.cortex_user_id, (await marina.get('/api/auth/me').expect(200)).body.user.id);
     assert.equal(createdSession.state.cortex_class_id, classA.id);
     assert.equal(createdSession.state.cortex_subject_id, subject.id);
+    assert.equal(createdSession.state.cortex_subject_name, subject.name);
     assert.equal(createdSession.state.cortex_notebooklm_url, 'https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774');
-    assert.equal(createdSession.state.turn_count, 1);
+    assert.equal(createdSession.state.cortex_rag_chunk_count, 1);
+    assert.equal(createdSession.state.turn_count, 6);
     assert.equal(createdSession.state.greeting_already_sent, true);
-    assert.match(createdSession.state.cortex_history_summary, /Usuario: Oi/);
+    assert.match(createdSession.state.cortex_history_summary, /Usuario: Explique função afim/);
+    assert.match(createdSession.state.cortex_rag_context, /Uma função afim tem a forma/);
 
     for (const mode of ['empty', 'rate-limit']) {
       adkMode = mode;
@@ -385,6 +408,19 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       assert.match(fallback.body.answer, /f\(x\)=ax\+b/);
       assert.ok(deletedSession);
     }
+
+    adkMode = 'local-direct';
+    const localDirect = await marina.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfMarina)
+      .send({ classId: classA.id, subjectId: subject.id, message: 'Me dê um exemplo.', modelOverride: 'ollama_local' })
+      .expect(201);
+    assert.equal(localDirect.body.sourceMode, 'ollama_local');
+    assert.equal(localDirect.body.supervisorAudited, false);
+    const localCompletion = received.filter(event => event.type === 'chat.completed').at(-1)?.data;
+    assert.equal(localCompletion?.room, 'classroom');
+    assert.equal(localCompletion?.status, 'DIRECT_LOCAL');
+    assert.match(localCompletion?.details || '', /sem revisao do Supervisor/);
 
     const transitions = received.filter(event => event.type === 'room.transition').map(event => event.data);
     assert.deepEqual(transitions.map(event => event.room), trace.map(event => event.room));
