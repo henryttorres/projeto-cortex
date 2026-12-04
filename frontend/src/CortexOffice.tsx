@@ -96,6 +96,7 @@ type AiSourceMetadata = {
   sourceMode: AiSourceMode;
   modelUsed: string;
   isAiGenerated: boolean;
+  supervisorAudited?: boolean;
   selectionMode?: 'auto' | 'manual';
   fallbackReason?: string;
   usage?: TokenUsage;
@@ -166,6 +167,7 @@ function formatBytesGiB(bytes: number): string {
 
 function verdictLabel(verdict: string): string {
   if (verdict === 'APPROVED') return 'Auditado ✓';
+  if (verdict === 'DIRECT_LOCAL') return 'Modo Local Direto ⚡';
   if (verdict === 'BLOCKED') return 'Bloqueado ■';
   if (verdict === 'REVISION_REQUIRED') return 'Revisar ◇';
   if (verdict === 'CONTINGÊNCIA SEM IA') return 'Sem IA ■';
@@ -176,6 +178,28 @@ function aiSourceTone(source?: AiSourceMetadata): 'cloud' | 'local' | 'no-ai' {
   if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') return 'no-ai';
   if (source.sourceMode === 'ollama_local') return 'local';
   return 'cloud';
+}
+
+function isPedagogicalExplanation(message?: ChatMessage): boolean {
+  if (
+    !message
+    || message.role !== 'assistant'
+    || message.local
+    || !message.agentLabel?.startsWith('Professor')
+    || !message.source?.isAiGenerated
+    || message.source.sourceMode === 'deterministic_no_ai'
+    || message.source.modelUsed === 'role_card'
+    || message.source.modelUsed === 'guardrail'
+  ) return false;
+
+  const text = message.text.trim();
+  if (
+    text.length < 80
+    || /^(?:oi|ol[aá]|opa|bom dia|boa tarde|boa noite|ol[aá],?\s+sou)\b/i.test(text)
+    || /(?:solicita[cç][aã]o foi bloqueada|n[aã]o posso processar|n[aã]o encontrei evid[eê]ncia|nota:.*acervo|notebooklm.*(?:online|indispon[ií]vel))/i.test(text)
+  ) return false;
+
+  return /(?:por exemplo|porque|isso significa|em outras palavras|na prática|portanto|assim|representa|consiste|caracteriza|durante|acontece|quando|é a forma|são aqueles)/i.test(text);
 }
 
 const seedOptions = [
@@ -483,13 +507,18 @@ export default function CortexOffice({
     const last = [...events].reverse().find(ev => stageByRoom[ev.room]);
     return last ? stageByRoom[last.room] : 'Os agentes estão processando sua solicitação…';
   }, [events]);
-  const supervisorEvent = [...events].reverse().find(event => event.room === 'supervisor' && event.type === 'room.transition');
+  const supervisorEvent = latestEventItem
+    ? [...events].reverse().find(event => event.runId === latestEventItem.runId
+      && event.room === 'supervisor' && event.type === 'room.transition')
+    : undefined;
   const latestAssistantSource = [...chatMessages].reverse().find(msg => msg.role === 'assistant')?.source;
-  const verdict = latestEventItem?.type === 'chat.deterministic' || latestAssistantSource?.sourceMode === 'deterministic_no_ai'
-    ? 'CONTINGÊNCIA SEM IA'
-    : supervisorEvent?.status
-      || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
-      || '';
+  const verdict = latestEventItem?.type === 'chat.completed' && latestEventItem.status === 'DIRECT_LOCAL'
+    ? 'DIRECT_LOCAL'
+    : latestEventItem?.type === 'chat.deterministic' || latestAssistantSource?.sourceMode === 'deterministic_no_ai'
+      ? 'CONTINGÊNCIA SEM IA'
+      : supervisorEvent?.status
+        || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
+        || '';
   const currentSubject = subjects.find(item => item.id === selectedSubjectId);
 
   const effectiveAgentLatencies = useMemo(() => {
@@ -605,7 +634,7 @@ export default function CortexOffice({
       : message;
     const history = chatMessages
       .filter(item => !item.local)
-      .slice(-8)
+      .slice(-12)
       .map(item => ({
         role: item.role,
         text: item.text.slice(0, 1500),
@@ -633,6 +662,7 @@ export default function CortexOffice({
         tokenBudget?: number;
         selectionMode?: 'auto' | 'manual';
         fallbackReason?: string;
+        supervisorAudited?: boolean;
         usage?: TokenUsage;
       } & AiSourceMetadata>('/ai/office/chat', {
         method: 'POST',
@@ -684,9 +714,11 @@ export default function CortexOffice({
       const agentLabel = response.sourceMode === 'deterministic_no_ai' && !wasBlocked && !isRoleCard
         ? 'Recepção · Consulta determinística'
         : badgeMap[responder];
-      const agentNote = responder === 'professor' && response.sourceMode !== 'deterministic_no_ai' && !wasBlocked
-        ? `✓ Auditado por Supervisor · ${(elapsed / 1000).toFixed(1)}s`
-        : `${(elapsed / 1000).toFixed(1)}s`;
+      const agentNote = responder === 'professor' && response.sourceMode === 'ollama_local' && !wasBlocked
+        ? `⚡ Modo Local Direto · ${(elapsed / 1000).toFixed(1)}s`
+        : responder === 'professor' && response.supervisorAudited === true && !wasBlocked
+          ? `✓ Auditado por Supervisor · ${(elapsed / 1000).toFixed(1)}s`
+          : `${(elapsed / 1000).toFixed(1)}s`;
       setChatMessages(previous => [...previous, {
         role: 'assistant',
         text: response.answer,
@@ -696,6 +728,7 @@ export default function CortexOffice({
           sourceMode: response.sourceMode,
           modelUsed: response.modelUsed,
           isAiGenerated: response.isAiGenerated,
+          supervisorAudited: response.supervisorAudited,
           selectionMode: response.selectionMode,
           fallbackReason: response.fallbackReason,
           usage: response.usage,
@@ -789,7 +822,7 @@ export default function CortexOffice({
     setSelectedRoom(roomId);
     // Bug V-01: a pílula 'Direto' sempre acompanha o agente clicado (Roster ou Canvas).
     setChatTargetAgent(agentId === 'coordinator' ? null : agentId);
-    setHudTab(openTab);
+    setHudTab(openTab === 'inspector' && hudTab === 'chat' ? 'chat' : openTab);
     setShowHud(true);
   }
 
@@ -1248,9 +1281,7 @@ export default function CortexOffice({
               )}
               {(() => {
                 const lastMessage = chatMessages[chatMessages.length - 1];
-                const showChips = !chatPending && !uploadingFile && lastMessage?.role === 'assistant'
-                  && !lastMessage.local && Boolean(lastMessage.agentLabel?.startsWith('Professor'))
-                  && lastMessage.source?.isAiGenerated === true;
+                const showChips = !chatPending && !uploadingFile && isPedagogicalExplanation(lastMessage);
                 if (!showChips) return null;
                 return (
                   <div className="office-chat__chips" role="group" aria-label="Sugestões rápidas">
