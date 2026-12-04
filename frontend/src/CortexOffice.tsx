@@ -60,6 +60,7 @@ type OfficeEvent = OfficeTrace & {
   seedId?: string;
   subjectId?: string;
   ingestMeta?: IngestMeta;
+  historical?: boolean;
 };
 type Subject = { id: string; name: string; ragChunkCount?: number; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
@@ -223,7 +224,7 @@ function isOfficeEvent(value: unknown): value is OfficeEvent {
 }
 
 function eventTrace(trace: OfficeTrace, runId: string, seedId: string): OfficeEvent {
-  return { ...trace, type: 'room.transition', runId, seedId };
+  return { ...trace, type: 'room.transition', runId, seedId, historical: true };
 }
 
 function eventsForRun(run: SeedRun): OfficeEvent[] {
@@ -238,6 +239,7 @@ function eventsForRun(run: SeedRun): OfficeEvent[] {
       status: run.status.toUpperCase(),
       details: 'Resultado recuperado do histórico da turma.',
       timestamp: run.createdAt,
+      historical: true,
     },
   ];
 }
@@ -309,6 +311,7 @@ export default function CortexOffice({
   const [selectedRunId, setSelectedRunId] = useState('');
   const [runs, setRuns] = useState<SeedRun[]>([]);
   const [events, setEvents] = useState<OfficeEvent[]>([]);
+  const currentSessionEvents = events.filter(event => !event.historical);
   const [assets, setAssets] = useState<AvailableOfficeAssets | null>(null);
   const [assetError, setAssetError] = useState('');
   const [streamStatus, setStreamStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting');
@@ -337,8 +340,10 @@ export default function CortexOffice({
   const seenIngestRunsRef = useRef<Set<string>>(new Set());
   const selectedSubjectRef = useRef(selectedSubjectId);
   selectedSubjectRef.current = selectedSubjectId;
+  const classIdRef = useRef(classId);
+  classIdRef.current = classId;
   const eventsRef = useRef<OfficeEvent[]>([]);
-  eventsRef.current = events;
+  eventsRef.current = currentSessionEvents;
 
   const handleError = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 401) {
@@ -349,17 +354,23 @@ export default function CortexOffice({
   }, [onSessionExpired]);
 
   const refreshState = useCallback(async () => {
+    const requestedClassId = classId;
     try {
-      const state = await api<OfficeState>(`/ai/office/state?classId=${encodeURIComponent(classId)}`);
+      const state = await api<OfficeState>(`/ai/office/state?classId=${encodeURIComponent(requestedClassId)}`);
+      if (classIdRef.current !== requestedClassId) return;
       setRuns(state.runs);
       if (state.runs[0]) {
         setSelectedRunId(current => current || state.runs[0].id);
-        setEvents(eventsForRun(state.runs[0]));
+        const historicalEvents = eventsForRun(state.runs[0]);
+        setEvents(previous => [
+          ...historicalEvents,
+          ...previous.filter(event => !event.historical),
+        ].slice(-60));
       }
     } catch (err) {
-      handleError(err);
+      if (classIdRef.current === requestedClassId) handleError(err);
     } finally {
-      setLoading(false);
+      if (classIdRef.current === requestedClassId) setLoading(false);
     }
   }, [classId, handleError]);
 
@@ -374,6 +385,28 @@ export default function CortexOffice({
       setHealthLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    setEvents([]);
+    setActiveRoom('');
+    setActiveRoute(null);
+    setSelectedAgentId('coordinator');
+    setSelectedRoom('reception');
+    setHudTab('chat');
+    setChatTargetAgent(null);
+    setRuns([]);
+    setSelectedRunId('');
+    setSelectedSeed(seedOptions[0].id);
+    setChatMessages([]);
+    setChatPrompt('');
+    setAgentLatencies({});
+    setLastLatencyMs(null);
+    setLastTurnUsage(null);
+    setSessionTokens(0);
+    setLastFallbackReason('');
+    setRunningSeed('');
+    setLoading(true);
+  }, [classId]);
 
   useEffect(() => {
     void refreshState();
@@ -407,9 +440,21 @@ export default function CortexOffice({
   }, [classId, handleError, sharedSubjects]);
 
   useEffect(() => {
+    setEvents(previous => previous.map(event => ({ ...event, historical: true })));
+    setActiveRoom('');
+    setActiveRoute(null);
+    setSelectedAgentId('coordinator');
+    setSelectedRoom('reception');
+    setHudTab('chat');
+    setChatTargetAgent(null);
     setChatMessages([]);
     setChatPrompt('');
     setPendingIntentHint(null);
+    setAgentLatencies({});
+    setLastLatencyMs(null);
+    setLastTurnUsage(null);
+    setSessionTokens(0);
+    setLastFallbackReason('');
   }, [selectedSubjectId]);
 
   const appendIngestCard = useCallback((runId: string, meta: IngestMeta) => {
@@ -491,7 +536,7 @@ export default function CortexOffice({
     : runs.find(run => run.seedId === selectedSeed);
   const selectedSeedInfo = seedOptions.find(seed => seed.id === selectedSeed) || seedOptions[0];
   const latestResult = selectedSeedRun?.report.results[0];
-  const latestEventItem = events[events.length - 1];
+  const latestEventItem = currentSessionEvents[currentSessionEvents.length - 1];
   const pendingStageLabel = useMemo(() => {
     const stageByRoom: Record<string, string> = {
       reception: 'Coordinator roteando sua solicitação…',
@@ -504,28 +549,31 @@ export default function CortexOffice({
       personas: 'Personas preparando o cenário…',
       ingest: 'Receptor Data lendo a fonte…',
     };
-    const last = [...events].reverse().find(ev => stageByRoom[ev.room]);
+    const last = [...currentSessionEvents].reverse().find(ev => stageByRoom[ev.room]);
     return last ? stageByRoom[last.room] : 'Os agentes estão processando sua solicitação…';
-  }, [events]);
+  }, [currentSessionEvents]);
   const supervisorEvent = latestEventItem
-    ? [...events].reverse().find(event => event.runId === latestEventItem.runId
+    ? [...currentSessionEvents].reverse().find(event => event.runId === latestEventItem.runId
       && event.room === 'supervisor' && event.type === 'room.transition')
     : undefined;
   const latestAssistantSource = [...chatMessages].reverse().find(msg => msg.role === 'assistant')?.source;
   const verdict = latestEventItem?.type === 'chat.completed' && latestEventItem.status === 'DIRECT_LOCAL'
     ? 'DIRECT_LOCAL'
-    : latestEventItem?.type === 'chat.deterministic' || latestAssistantSource?.sourceMode === 'deterministic_no_ai'
+    : latestEventItem?.type === 'chat.deterministic'
       ? 'CONTINGÊNCIA SEM IA'
       : supervisorEvent?.status
-        || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
         || '';
   const currentSubject = subjects.find(item => item.id === selectedSubjectId);
 
   const effectiveAgentLatencies = useMemo(() => {
-    const merged: Partial<Record<OfficeAgentId, number>> = { ...agentLatencies };
-    const lastRunId = events[events.length - 1]?.runId;
+    const merged: Partial<Record<OfficeAgentId, number>> = {};
+    for (const agent of officeAgents) {
+      const latency = agentLatencies[agent.id];
+      if (typeof latency === 'number' && latency >= 100) merged[agent.id] = latency;
+    }
+    const lastRunId = currentSessionEvents[currentSessionEvents.length - 1]?.runId;
     if (!lastRunId) return merged;
-    const runEvents = events.filter(ev => ev.runId === lastRunId);
+    const runEvents = currentSessionEvents.filter(ev => ev.runId === lastRunId);
     const roomToAgent: Record<string, OfficeAgentId> = {
       reception: 'coordinator',
       ingest: 'ingest',
@@ -541,12 +589,13 @@ export default function CortexOffice({
       const prevMs = Date.parse(runEvents[i - 1].timestamp);
       const currMs = Date.parse(runEvents[i].timestamp);
       const agentId = roomToAgent[runEvents[i].room];
-      if (agentId && Number.isFinite(prevMs) && Number.isFinite(currMs) && currMs >= prevMs) {
-        merged[agentId] = Math.max(1, currMs - prevMs);
+      const duration = currMs - prevMs;
+      if (agentId && Number.isFinite(prevMs) && Number.isFinite(currMs) && duration >= 100) {
+        merged[agentId] = duration;
       }
     }
     return merged;
-  }, [agentLatencies, events]);
+  }, [agentLatencies, currentSessionEvents]);
 
   async function runSeed() {
     const startedAt = performance.now();
@@ -842,9 +891,17 @@ export default function CortexOffice({
   }
 
   function resetGuidedReception() {
-    setChatMessages([]);
-    setPendingIntentHint(null);
+    setEvents(previous => previous.map(event => ({ ...event, historical: true })));
+    setActiveRoom('');
     setActiveRoute(null);
+    setAgentLatencies({});
+    setLastLatencyMs(null);
+    setLastTurnUsage(null);
+    setSessionTokens(0);
+    setLastFallbackReason('');
+    setChatMessages([]);
+    setChatPrompt('');
+    setPendingIntentHint(null);
     setNotice('');
     setError('');
     selectAgent('coordinator', 'reception', 'chat');
@@ -932,7 +989,7 @@ export default function CortexOffice({
           type="button"
           className="office-focus-pill"
           onClick={resetGuidedReception}
-          disabled={chatPending || uploadingFile}
+          disabled={chatPending || uploadingFile || Boolean(runningSeed)}
         >
           Recepção Guiada
         </button>
@@ -1012,7 +1069,7 @@ export default function CortexOffice({
           <ul className="office-roster__list">
             {officeAgents.map(agent => {
               const room = rooms.find(item => item.agents.includes(agent.id)) || rooms[0];
-              const latestEvent = [...events].reverse().find(ev => ev.room === agent.id || ev.room === room.id);
+              const latestEvent = [...currentSessionEvents].reverse().find(ev => ev.room === agent.id || ev.room === room.id);
               const isLive = activeRoom === agent.id || activeRoom === room.id
                 || (chatPending && ['coordinator', 'security', 'customer', 'professor', 'supervisor'].includes(agent.id))
                 || (Boolean(runningSeed) && agent.id === 'personas');
@@ -1034,7 +1091,7 @@ export default function CortexOffice({
                       <small>{room.title}</small>
                       <span className="office-roster__status">
                         {isLive ? '● Ativo agora' : isAlert ? `▲ ${latestEvent?.status}` : latestEvent ? `✓ ${latestEvent.status}` : '· Na Copa / Ocioso'}
-                        {typeof latency === 'number' ? ` · ${(latency / 1000).toFixed(1)}s` : ''}
+                        {typeof latency === 'number' && latency >= 100 ? ` · ${(latency / 1000).toFixed(1)}s` : ''}
                       </span>
                     </span>
                   </button>
@@ -1049,7 +1106,7 @@ export default function CortexOffice({
         <OfficePixelCanvas
           rooms={rooms}
           agentLabels={agentLabels}
-          events={events}
+          events={currentSessionEvents}
           selectedAgentId={selectedAgentId}
           busyMode={chatPending ? 'chat' : runningSeed ? 'seed' : 'idle'}
           activeRoute={activeRoute}
@@ -1082,9 +1139,9 @@ export default function CortexOffice({
                     <time>{new Date(ev.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time>
                     <span className="office-activity-drawer__room">{ev.room}</span>
                     <span className={`office-activity-drawer__status office-activity-drawer__status--${ev.status === 'BLOCKED' || ev.status === 'FAILED' ? 'alert' : ev.status === 'APPROVED' || ev.status === 'PASS' || ev.status === 'LOADED' || ev.status === 'PASSED' ? 'ok' : 'info'}`}>
-                      {ev.status}
+                      {ev.historical ? 'Histórico · ' : ''}{ev.status}
                     </span>
-                    <span className="office-activity-drawer__details">{ev.details}</span>
+                    <span className="office-activity-drawer__details">{ev.historical ? `Histórico · ${ev.details}` : ev.details}</span>
                   </li>
                 ))}
               </ul>
@@ -1351,7 +1408,7 @@ export default function CortexOffice({
             <div className="office-inspector__logs">
               <h4>Trace ao vivo (office_trace)</h4>
               {events.length
-                ? <ul>{events.slice(-6).reverse().map((event, index) => <li key={`${event.runId}-${event.timestamp}-${index}`}><strong>{event.room}</strong><span>{event.status} · {event.details}</span></li>)}</ul>
+                ? <ul>{events.slice(-6).reverse().map((event, index) => <li key={`${event.runId}-${event.timestamp}-${index}`}><strong>{event.room}</strong><span>{event.historical ? 'Histórico · ' : ''}{event.status} · {event.details}</span></li>)}</ul>
                 : <p>Nenhuma transição recebida para esta sessão.</p>}
             </div>
 
@@ -1437,6 +1494,8 @@ export default function CortexOffice({
                       setSelectedSeed(run.seedId);
                       setEvents(eventsForRun(run));
                       setActiveRoom('');
+                      setAgentLatencies({});
+                      setLastLatencyMs(null);
                     }}>
                       <strong>{run.seedId}</strong>
                       <span className={`office-history__status office-history__status--${run.status}`}>{run.status.toUpperCase()}</span>
