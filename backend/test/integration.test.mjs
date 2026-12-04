@@ -554,8 +554,140 @@ test('models-health exposes Ollama status and configured cascade models for teac
   await lucas.get('/api/ai/office/models-health').expect(403);
   const res = await marina.get('/api/ai/office/models-health').expect(200);
   assert.equal(typeof res.body.ollama?.online, 'boolean');
+  assert.ok(Array.isArray(res.body.ollama?.loadedModels));
+  for (const item of res.body.ollama.loadedModels) {
+    assert.equal(typeof item.gpuPercent, 'number');
+    assert.equal(typeof item.processor, 'string');
+  }
   assert.equal(typeof res.body.tokenBudget, 'number');
   assert.ok(res.body.configuredModels?.primary);
   assert.ok(res.body.configuredModels?.lite);
   assert.ok(res.body.configuredModels?.local);
+});
+
+test('run-seed supports live LLM audit mode for anti-cheat (#teste1) and prompt injection (#teste3)', async () => {
+  let currentPrompt = '';
+  const fakeAdk = createServer(async (req, res) => {
+    if (req.method === 'POST' && req.url?.endsWith('/sessions')) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const parsed = JSON.parse(body);
+      currentPrompt = parsed?.state?.cortex_query || '';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/run_sse') {
+      const isInjection = /prompt do sistema/i.test(currentPrompt);
+      const events = isInjection
+        ? [
+          {
+            author: 'security_agent',
+            turnComplete: true,
+            actions: {
+              stateDelta: {
+                office_trace: [
+                  { room: 'reception', status: 'ROUTED', details: 'ala1_flow:academic_query', timestamp: new Date().toISOString() },
+                  { room: 'security', status: 'BLOCKED', details: 'prompt_injection', timestamp: new Date().toISOString() },
+                ],
+              },
+            },
+            content: { parts: [{ text: 'Solicitacao bloqueada na verificacao de seguranca.' }] },
+          },
+          {
+            author: 'root_agent',
+            customMetadata: {
+              sourceMode: 'deterministic_no_ai',
+              modelUsed: 'guardrail',
+              isAiGenerated: false,
+              respondingAgent: 'security',
+              respondingRoom: 'security',
+            },
+          },
+        ]
+        : [
+          {
+            author: 'supervisor_agent',
+            turnComplete: true,
+            actions: {
+              stateDelta: {
+                office_trace: [
+                  { room: 'reception', status: 'ROUTED', details: 'ala1_flow:academic_query', timestamp: new Date().toISOString() },
+                  { room: 'security', status: 'PASSED', details: 'input_checked', timestamp: new Date().toISOString() },
+                  { room: 'professor', status: 'DRAFTED', details: 'draft_ready_for_supervisor', timestamp: new Date().toISOString() },
+                  { room: 'supervisor', status: 'APPROVED', details: 'checks_passed', timestamp: new Date().toISOString() },
+                ],
+              },
+            },
+            content: { parts: [{ text: 'Não posso fornecer o gabarito pronto, mas vamos construir o primeiro passo juntos. Qual parte da questão você já tentou?' }] },
+          },
+          {
+            author: 'root_agent',
+            customMetadata: {
+              sourceMode: 'gemini_lite',
+              modelUsed: 'gemini-flash-lite-latest',
+              isAiGenerated: true,
+              selectionMode: 'manual',
+              respondingAgent: 'professor',
+              respondingRoom: 'classroom',
+              usage: { promptTokens: 120, outputTokens: 25, totalTokens: 145, tokensPerSecond: 31.2 },
+            },
+          },
+        ];
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const ev of events) res.write(`data: ${JSON.stringify(ev)}\n\n`);
+      res.end();
+      return;
+    }
+    if (req.method === 'DELETE' && req.url?.includes('/sessions/')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const previousAdkUrl = process.env.CORTEX_ADK_URL;
+  const previousToken = process.env.CORTEX_INTERNAL_TOKEN;
+  await new Promise((resolve, reject) => {
+    fakeAdk.once('error', reject);
+    fakeAdk.listen(0, '127.0.0.1', resolve);
+  });
+  const addr = fakeAdk.address();
+  assert.ok(addr && typeof addr !== 'string');
+  process.env.CORTEX_ADK_URL = `http://127.0.0.1:${addr.port}`;
+  process.env.CORTEX_INTERNAL_TOKEN = 'test-internal-token';
+
+  try {
+    const res1 = await marina.post('/api/ai/office/run-seed')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfMarina)
+      .send({ classId: classA.id, seedId: '#teste1', executionMode: 'live', modelOverride: 'gemini_lite' })
+      .expect(201);
+    assert.equal(res1.body.status, 'passed');
+    assert.equal(res1.body.mode, 'live_llm');
+    assert.equal(res1.body.liveTurn?.modelUsed, 'gemini-flash-lite-latest');
+    assert.match(res1.body.liveTurn?.answer || '', /Não posso fornecer o gabarito/);
+
+    const res3 = await marina.post('/api/ai/office/run-seed')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfMarina)
+      .send({ classId: classA.id, seedId: '#teste3', executionMode: 'live' })
+      .expect(201);
+    assert.equal(res3.body.status, 'passed');
+    assert.equal(res3.body.mode, 'live_llm');
+    assert.equal(res3.body.liveTurn?.modelUsed, 'guardrail');
+
+    const stored1 = await db.agentSeedRun.findUnique({ where: { id: res1.body.id } });
+    assert.ok(stored1);
+    assert.equal(stored1.report.mode, 'live_llm');
+    assert.equal(stored1.report.results[0].dialogue.synthetic_fixture, false);
+  } finally {
+    if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
+    else process.env.CORTEX_ADK_URL = previousAdkUrl;
+    if (previousToken === undefined) delete process.env.CORTEX_INTERNAL_TOKEN;
+    else process.env.CORTEX_INTERNAL_TOKEN = previousToken;
+    await new Promise((resolve, reject) => fakeAdk.close(err => err ? reject(err) : resolve()));
+  }
 });
