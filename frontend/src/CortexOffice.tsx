@@ -144,6 +144,9 @@ function aiSourceLabel(source?: AiSourceMetadata): string {
   if (source?.modelUsed === 'guardrail') {
     return 'Guardrail · Bloqueio Sala 02';
   }
+  if (source?.modelUsed === 'role_card') {
+    return 'Sem IA · Ficha do agente (determinística)';
+  }
   if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
     return 'Sem IA · Consulta determinística do acervo';
   }
@@ -297,6 +300,8 @@ export default function CortexOffice({
   const [pendingIntentHint, setPendingIntentHint] = useState<'lesson_plan' | null>(null);
   const [chatTargetAgent, setChatTargetAgent] = useState<OfficeAgentId | null>(null);
   const [seedExecutionMode, setSeedExecutionMode] = useState<'offline' | 'live'>('offline');
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [chatExpanded, setChatExpanded] = useState(false);
   const [modelOverride, setModelOverride] = useState<ModelOverride>('auto');
   const [modelsHealth, setModelsHealth] = useState<ModelsHealth | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
@@ -463,6 +468,21 @@ export default function CortexOffice({
   const selectedSeedInfo = seedOptions.find(seed => seed.id === selectedSeed) || seedOptions[0];
   const latestResult = selectedSeedRun?.report.results[0];
   const latestEventItem = events[events.length - 1];
+  const pendingStageLabel = useMemo(() => {
+    const stageByRoom: Record<string, string> = {
+      reception: 'Coordinator roteando sua solicitação…',
+      security: 'Security validando segurança…',
+      customer: 'Customer lendo lacunas e contexto…',
+      professor: 'Professor consultando o acervo…',
+      classroom: 'Professor consultando o acervo…',
+      supervisor: 'Supervisor auditando a resposta…',
+      bugger: 'Bugger investigando o relato…',
+      personas: 'Personas preparando o cenário…',
+      ingest: 'Receptor Data lendo a fonte…',
+    };
+    const last = [...events].reverse().find(ev => stageByRoom[ev.room]);
+    return last ? stageByRoom[last.room] : 'Os agentes estão processando sua solicitação…';
+  }, [events]);
   const supervisorEvent = [...events].reverse().find(event => event.room === 'supervisor' && event.type === 'room.transition');
   const latestAssistantSource = [...chatMessages].reverse().find(msg => msg.role === 'assistant')?.source;
   const verdict = latestEventItem?.type === 'chat.deterministic' || latestAssistantSource?.sourceMode === 'deterministic_no_ai'
@@ -638,8 +658,9 @@ export default function CortexOffice({
       const latestEvents = eventsRef.current;
       const latestRunId = latestEvents[latestEvents.length - 1]?.runId;
       const runEvents = latestRunId ? latestEvents.filter(ev => ev.runId === latestRunId) : [];
-      const wasBlocked = response.respondingAgent === 'security'
-        || response.modelUsed === 'guardrail'
+      const isRoleCard = response.modelUsed === 'role_card';
+      const wasBlocked = response.modelUsed === 'guardrail'
+        || (!isRoleCard && response.respondingAgent === 'security')
         || runEvents.some(ev => ev.room === 'security' && ev.status === 'BLOCKED');
       const responder: OfficeAgentId = wasBlocked ? 'security' : (response.respondingAgent || 'professor');
       setAgentLatencies({ [responder]: elapsed });
@@ -660,7 +681,7 @@ export default function CortexOffice({
         personas: 'Personas · 05 Lab de Personas',
         bugger: 'Bugger · 06 Oficina Bugger',
       };
-      const agentLabel = response.sourceMode === 'deterministic_no_ai' && !wasBlocked
+      const agentLabel = response.sourceMode === 'deterministic_no_ai' && !wasBlocked && !isRoleCard
         ? 'Recepção · Consulta determinística'
         : badgeMap[responder];
       const agentNote = responder === 'professor' && response.sourceMode !== 'deterministic_no_ai' && !wasBlocked
@@ -766,11 +787,8 @@ export default function CortexOffice({
   function selectAgent(agentId: OfficeAgentId, roomId: string, openTab: HudTab = 'inspector') {
     setSelectedAgentId(agentId);
     setSelectedRoom(roomId);
-    if (agentId === 'coordinator') {
-      setChatTargetAgent(null);
-    } else if (agentId === 'bugger' || agentId === 'personas' || agentId === 'ingest' || agentId === 'professor') {
-      setChatTargetAgent(agentId);
-    }
+    // Bug V-01: a pílula 'Direto' sempre acompanha o agente clicado (Roster ou Canvas).
+    setChatTargetAgent(agentId === 'coordinator' ? null : agentId);
     setHudTab(openTab);
     setShowHud(true);
   }
@@ -784,6 +802,7 @@ export default function CortexOffice({
       startedAt: performance.now(),
     });
     selectAgent(agentId, toRoomId, openTab);
+    if (agentId === 'customer') setChatTargetAgent(null);
     window.setTimeout(() => {
       setActiveRoute(current => (current?.key === key ? null : current));
     }, 4000);
@@ -945,7 +964,7 @@ export default function CortexOffice({
     {assetError && <p className="office-note" role="status">Usando avatares SVG de fallback. {assetError}</p>}
     {!subjectsLoading && !subjects.length && <p className="office-note" role="status">Cadastre uma disciplina nesta turma no Painel docente para iniciar uma conversa com o agente.</p>}
 
-    <div className={`office-stage-layout office-shell-grid${!showRoster ? ' office-shell-grid--no-roster' : ''}${!showHud ? ' office-stage-layout--expanded office-shell-grid--no-hud' : ''}`}>
+    <div className={`office-stage-layout office-shell-grid${!showRoster ? ' office-shell-grid--no-roster' : ''}${!showHud ? ' office-stage-layout--expanded office-shell-grid--no-hud' : ''}${chatExpanded && showHud ? ' office-stage-layout--chat-wide' : ''}`}>
       {showRoster && (
         <aside className="office-roster" aria-label="Equipe de 8 agentes do Escritório Cortéx">
           <div className="office-roster__head">
@@ -1055,6 +1074,24 @@ export default function CortexOffice({
         </div>
 
         <section className="office-telemetry-panel" aria-label="Telemetria de tokens e status do Ollama">
+          <button
+            type="button"
+            className="office-telemetry-strip"
+            aria-expanded={telemetryOpen}
+            onClick={() => setTelemetryOpen(open => !open)}
+            title="Mostrar ou ocultar detalhes de GPU, VRAM e tokens"
+          >
+            <span className={`office-ollama-pill${modelsHealth?.ollama.online ? ' office-ollama-pill--online' : ''}`}>
+              <i aria-hidden="true" />
+              {modelsHealth?.ollama.online
+                ? `Ollama ${modelsHealth.ollama.loadedModels[0]?.processor?.replace(' (VRAM)', '') || 'online'}`
+                : modelsHealth ? 'Ollama Offline' : 'Verificando Ollama…'}
+            </span>
+            <span className="office-telemetry-strip__tokens">
+              {sessionTokens.toLocaleString('pt-BR')}/{Math.round((modelsHealth?.tokenBudget || 32000) / 1000)}k tok {telemetryOpen ? '▴' : '▾'}
+            </span>
+          </button>
+          {telemetryOpen && (<>
           <div className="office-telemetry-panel__row">
             <span className={`office-ollama-pill${modelsHealth?.ollama.online ? ' office-ollama-pill--online' : ''}`}>
               <i aria-hidden="true" />
@@ -1103,6 +1140,7 @@ export default function CortexOffice({
           {lastFallbackReason && (
             <p className="office-telemetry-panel__fallback">Contingência: {lastFallbackReason}</p>
           )}
+          </>)}
         </section>
 
         <div className="office-hud__tabs" role="tablist" aria-label="Modos do HUD">
@@ -1129,6 +1167,15 @@ export default function CortexOffice({
         {hudTab === 'chat' ? (
           <section className="office-hud__panel office-chat" aria-labelledby="office-chat-title">
             <h3 id="office-chat-title" className="office-hud__sr-heading">Conversar com o Escritório</h3>
+            <button
+              type="button"
+              className="office-chat__expand"
+              aria-pressed={chatExpanded}
+              onClick={() => setChatExpanded(prev => !prev)}
+              title="Ampliar o painel de conversa para leitura confortável"
+            >
+              {chatExpanded ? '⤢ Reduzir Chat' : '⤢ Expandir Chat'}
+            </button>
             <div className="office-chat__messages" aria-live="polite">
               {chatMessages.length
                 ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''}`} key={`${message.role}-${index}`}>
@@ -1194,10 +1241,27 @@ export default function CortexOffice({
                   </div>
                 </section>}
               {(chatPending || uploadingFile) && (
-                <p className="office-chat__pending" role="status">
-                  {uploadingFile ? 'Receptor Data analisando e indexando a fonte…' : 'Os agentes estão processando sua solicitação…'}
+                <p className="office-chat__pending office-chat__pending--live" role="status">
+                  <i aria-hidden="true" />
+                  {uploadingFile ? 'Receptor Data analisando e indexando a fonte…' : pendingStageLabel}
                 </p>
               )}
+              {(() => {
+                const lastMessage = chatMessages[chatMessages.length - 1];
+                const showChips = !chatPending && !uploadingFile && lastMessage?.role === 'assistant'
+                  && !lastMessage.local && Boolean(lastMessage.agentLabel?.startsWith('Professor'))
+                  && lastMessage.source?.isAiGenerated === true;
+                if (!showChips) return null;
+                return (
+                  <div className="office-chat__chips" role="group" aria-label="Sugestões rápidas">
+                    {['Me dê um exemplo', 'Entendi, próximo passo', 'Quero praticar com uma questão'].map(chip => (
+                      <button key={chip} type="button" className="office-chat__chip" onClick={() => void dispatchOfficeMessage(chip)}>
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
