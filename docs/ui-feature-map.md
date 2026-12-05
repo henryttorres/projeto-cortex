@@ -28,6 +28,7 @@ academicos escolhem um estudante.
 | `teacher-dashboard` | Painel docente | Professor ou administrador |
 | `ai-panel` | Acervo e IA | Professor ou administrador |
 | `cortex-office` | Escritório IA | Professor ou administrador |
+| `guardian-progress` | Acompanhamento Pedagógico | Responsável com vínculo ativo; somente registros liberados |
 | `support` | Atendimento | Disponivel no menu do portal |
 | `metrics` | Indicadores | Suporte, supervisor, coordenador, diretor ou administrador |
 | `service` | Secretaria e equipes | Disponivel no menu do portal |
@@ -53,6 +54,18 @@ rascunhos da turma.
 
 Erros de sessao expirada encerram a sessao; demais erros sao apresentados no
 painel. As operacoes de gravacao mostram estado ocupado e aviso de sucesso.
+
+### Acompanhamento Pedagógico do Responsável
+
+[`GuardianProgressView.tsx`](../frontend/src/GuardianProgressView.tsx) é exibida
+para o perfil responsável e usa o seletor `#real-context` para alternar entre
+dependentes. A tela consulta `GET /guardian/students/:studentId/feedback` e
+renderiza cartões agrupados por disciplina com tema, data, evolução/ponto de
+atenção, resumo estruturado e orientação aprovada. O backend valida o vínculo
+verificado e a matrícula ativa e retorna somente registros
+`liberado_responsavel`; perguntas e respostas brutas de auditoria nunca chegam
+ao portal da família. Sem registros liberados, a tela apresenta um estado vazio
+informativo.
 
 ## Acervo e IA
 

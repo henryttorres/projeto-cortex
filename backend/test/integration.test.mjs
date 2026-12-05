@@ -233,6 +233,86 @@ test('resumo docente respeita turma; auditoria bruta e aprovação ficam restrit
   const persisted = await db.studentStudyRecord.findUniqueOrThrow({ where: { id: recordA.id } });
   assert.equal(persisted.status, 'liberado_responsavel');
   assert.equal(persisted.approvedBy, adminUser.id);
+  await db.studentStudyRecord.delete({ where: { id: recordA.id } });
+});
+test('responsável vê somente registros liberados do dependente vinculado e nunca a transcrição', async () => {
+  const [guardian] = await signIn('ana');
+  const [subjectA, subjectB] = await Promise.all([
+    db.subject.create({ data: { classId: classA.id, name: `Acompanhamento A ${randomUUID()}` } }),
+    db.subject.create({ data: { classId: classB.id, name: `Acompanhamento B ${randomUUID()}` } }),
+  ]);
+  createdStudySubjectIds.push(subjectA.id, subjectB.id);
+  const adminUserId = (await admin.get('/api/auth/me').expect(200)).body.user.id;
+  const released = await db.studentStudyRecord.create({
+    data: {
+      studentId: lucasId,
+      classId: classA.id,
+      subjectId: subjectA.id,
+      topic: 'Proporções',
+      signalType: 'progresso',
+      structuredSummary: 'Recebeu orientação sobre proporções; a compreensão será verificada em aula.',
+      rawQuestion: 'Pergunta confidencial que não deve ser compartilhada.',
+      rawAnswer: 'Resposta confidencial que não deve ser compartilhada.',
+      status: 'liberado_responsavel',
+      approvedBy: adminUserId,
+      approvedAt: new Date(),
+    },
+  });
+  await db.studentStudyRecord.create({
+    data: {
+      studentId: lucasId,
+      classId: classA.id,
+      subjectId: subjectA.id,
+      topic: 'Razões',
+      signalType: 'erro_conceitual',
+      structuredSummary: 'Registro ainda não liberado.',
+      rawQuestion: 'Pergunta ainda não liberada.',
+      rawAnswer: 'Resposta ainda não liberada.',
+    },
+  });
+  await db.studentStudyRecord.create({
+    data: {
+      studentId: biaId,
+      classId: classB.id,
+      subjectId: subjectB.id,
+      topic: 'Fontes históricas',
+      signalType: 'progresso',
+      structuredSummary: 'Registro de outro dependente.',
+      rawQuestion: 'Outra pergunta confidencial.',
+      rawAnswer: 'Outra resposta confidencial.',
+      status: 'liberado_responsavel',
+      approvedBy: adminUserId,
+      approvedAt: new Date(),
+    },
+  });
+  const outsider = await db.student.create({
+    data: { name: `Estudante sem vínculo ${randomUUID()}`, enrollments: { create: { classId: classA.id } } },
+  });
+  const anaId = (await guardian.get('/api/auth/me').expect(200)).body.user.id;
+  const inactiveLinkedStudent = await db.student.create({
+    data: {
+      name: `Estudante com matrícula inativa ${randomUUID()}`,
+      guardians: { create: { accountId: anaId, verified: true } },
+      enrollments: { create: { classId: classA.id, active: false } },
+    },
+  });
+  try {
+    const feedback = await guardian.get(`/api/guardian/students/${lucasId}/feedback`).expect(200);
+    assert.equal(feedback.body.length, 1);
+    assert.equal(feedback.body[0].id, released.id);
+    assert.equal(feedback.body[0].subjectName, subjectA.name);
+    assert.equal(feedback.body[0].topic, 'Proporções');
+    assert.equal(feedback.body[0].progressStatus, 'evolucao');
+    assert.equal(feedback.body[0].guidance.length > 0, true);
+    assert.equal(feedback.body[0].rawQuestion, undefined);
+    assert.equal(feedback.body[0].rawAnswer, undefined);
+    assert.equal(JSON.stringify(feedback.body).includes('confidencial'), false);
+    await guardian.get(`/api/guardian/students/${outsider.id}/feedback`).expect(403);
+    await guardian.get(`/api/guardian/students/${inactiveLinkedStudent.id}/feedback`).expect(403);
+    await lucas.get(`/api/guardian/students/${lucasId}/feedback`).expect(403);
+  } finally {
+    await db.student.deleteMany({ where: { id: { in: [outsider.id, inactiveLinkedStudent.id] } } });
+  }
 });
 test('execucao de seed exige docente, persiste o relatorio e lista o estado autorizado', async () => {
   await marina.post('/api/ai/office/run-seed')

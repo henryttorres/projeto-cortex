@@ -192,4 +192,50 @@ export class StudentInsightsController {
       nextLessonFocus,
     };
   }
+
+  @Get('guardian/students/:studentId/feedback')
+  async guardianFeedback(
+    @Param('studentId', ParseUUIDPipe) studentId: string,
+    @Req() req: AuthRequest,
+  ) {
+    if (!req.principal.roles.includes('guardian')) {
+      throw new ForbiddenException('Este perfil não pode consultar o acompanhamento de responsáveis.');
+    }
+    const activeClassIds = await this.access.guardianStudentClasses(studentId, req.principal);
+    if (!activeClassIds.length) {
+      throw new ForbiddenException('Este estudante não possui vínculo ativo com este responsável.');
+    }
+
+    const records = await this.db.studentStudyRecord.findMany({
+      where: {
+        studentId,
+        classId: { in: activeClassIds },
+        status: StudentStudyRecordStatus.liberado_responsavel,
+      },
+      select: {
+        id: true,
+        topic: true,
+        signalType: true,
+        structuredSummary: true,
+        createdAt: true,
+        subject: { select: { name: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    const guidance: Record<StudentStudySignalType, string> = {
+      progresso: 'Reconheça o avanço e convide o estudante a explicar o raciocínio com as próprias palavras.',
+      duvida_recorrente: 'Retome o tema com exemplos curtos e incentive o estudante a compartilhar dúvidas com a professora.',
+      erro_conceitual: 'Revise o pré-requisito com exemplos e combine uma checagem de compreensão com a professora.',
+      tentativa_cola: 'Apoie a resolução passo a passo e valorize o processo de aprendizagem.',
+    };
+    return records.map(record => ({
+      id: record.id,
+      subjectName: record.subject.name,
+      createdAt: record.createdAt,
+      topic: record.topic,
+      progressStatus: record.signalType === StudentStudySignalType.progresso ? 'evolucao' : 'ponto_de_atencao',
+      structuredSummary: record.structuredSummary,
+      guidance: guidance[record.signalType],
+    }));
+  }
 }

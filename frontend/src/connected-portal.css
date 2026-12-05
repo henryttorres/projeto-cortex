@@ -317,6 +317,28 @@
   margin: .4rem 0;
 }
 
+.guardian-progress { display: grid; gap: 1rem; width: min(100%, 1120px); margin: 0 auto; color: #eaf5ff; }
+.guardian-progress__header { padding: clamp(1rem, 2.5vw, 1.5rem); border: 1px solid #17405b; border-radius: 14px; background: #0a192f; }
+.guardian-progress__header .eyebrow { color: #00f0ff; }
+.guardian-progress__header h2 { margin: .2rem 0 .45rem; color: #ffffff; }
+.guardian-progress__header p:last-child { margin-bottom: 0; color: #c4d6e5; }
+.guardian-progress__empty { padding: 1.25rem; border: 1px dashed #245e73; border-radius: 12px; color: #c4d6e5; background: #0a192f; }
+.guardian-progress__subjects { display: grid; gap: 1rem; }
+.guardian-progress__subject { padding: clamp(.85rem, 2vw, 1.2rem); border: 1px solid #17405b; border-radius: 14px; background: #0a192f; }
+.guardian-progress__subject > h3 { margin: 0 0 .75rem; color: #00f0ff; }
+.guardian-progress__records { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: .75rem; }
+.guardian-progress__record { min-width: 0; padding: .85rem; border: 1px solid #24445e; border-left: 3px solid #00f0ff; border-radius: 10px; background: #102640; overflow-wrap: anywhere; }
+.guardian-progress__record--ponto_de_atencao { border-left-color: #ffffff; }
+.guardian-progress__record-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .65rem; }
+.guardian-progress__record-head strong { color: #ffffff; }
+.guardian-progress__record-head span { flex: 0 0 auto; padding: .12rem .4rem; border: 1px solid #00f0ff; border-radius: 999px; color: #00f0ff; font-size: .68rem; }
+.guardian-progress__record--ponto_de_atencao .guardian-progress__record-head span { border-color: #ffffff; color: #ffffff; }
+.guardian-progress__record time { display: block; margin-top: .35rem; color: #9fb3c7; font-size: .76rem; }
+.guardian-progress__record > p { line-height: 1.5; }
+.guardian-progress__guidance { padding: .65rem; border-radius: 8px; background: #071324; }
+.guardian-progress__guidance strong { color: #00f0ff; font-size: .78rem; }
+.guardian-progress__guidance p { margin: .3rem 0 0; color: #c4d6e5; font-size: .82rem; line-height: 1.45; }
+
 .connected-dates {
   display: grid;
   grid-template-columns: 1fr 1fr;

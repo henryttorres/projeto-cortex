@@ -20,6 +20,17 @@ export class AccessService {
     if (!student) throw new NotFoundException('Estudante não disponível para esta conta.');
     return student.enrollments.map(e => e.schoolClass.id);
   }
+  async guardianStudentClasses(id: string, user: Principal) {
+    const student = await this.db.student.findFirst({
+      where: {
+        id,
+        guardians: { some: { accountId: user.id, verified: true } },
+        enrollments: { some: { active: true } },
+      },
+      select: { enrollments: { where: { active: true }, select: { classId: true } } },
+    });
+    return student?.enrollments.map(enrollment => enrollment.classId) || [];
+  }
   async classes(user: Principal) {
     if (!user.roles.some(r => r === 'teacher' || r === 'admin')) return [];
     return this.db.schoolClass.findMany({ where: user.roles.includes('admin') ? {} : { teachings: { some: { accountId: user.id } } }, select: { id: true, name: true, period: true }, orderBy: { name: 'asc' } });
