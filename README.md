@@ -1,6 +1,6 @@
 # Cortéx Instituto de Aprendizagem
 
-Plataforma acadêmica e de atendimento. Equipe: **Henry, Eduardo, Joelly, Eduarda, Danilo e Luna**.
+Plataforma acadêmica estruturada com AI FIRST
 
 ## Estado atual do repositório — 05/12/2026
 
