@@ -44,7 +44,7 @@ pause
 goto menu
 
 :iniciar_tudo
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0iniciar-integracao.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0iniciar-integracao.ps1" -CleanBuild
 if errorlevel 1 (
   pause
   goto menu

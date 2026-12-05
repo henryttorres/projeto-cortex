@@ -1,3 +1,5 @@
+param([switch]$CleanBuild)
+
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 $runtime = Join-Path $env:LOCALAPPDATA 'CortexRuntime'
@@ -5,6 +7,16 @@ $localState = Join-Path $projectRoot '.local-data'
 . (Join-Path $PSScriptRoot 'servicos-cortex.ps1')
 New-Item -ItemType Directory -Force $localState | Out-Null
 if (!(Test-Path (Join-Path $projectRoot 'backend/.env'))) { throw 'Prepare backend/.env conforme backend/README.md.' }
+if ($CleanBuild) {
+  Write-Output 'Recompilando backend antes do inicio completo.'
+  Push-Location (Join-Path $projectRoot 'backend')
+  try {
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'npm run build falhou no backend.' }
+  } finally {
+    Pop-Location
+  }
+}
 if (Test-Path (Join-Path $runtime 'data/PG_VERSION')) {
   & "$runtime/pgsql/bin/pg_ctl.exe" -D "$runtime/data" status *> $null
   if ($LASTEXITCODE -ne 0) {
@@ -14,8 +26,8 @@ if (Test-Path (Join-Path $runtime 'data/PG_VERSION')) {
 }
 $nodePath = (Get-Command node).Source
 $entries = @(
-  @{ Port=3001; File=(Join-Path $projectRoot 'backend/dist/main.js'); Working=(Join-Path $projectRoot 'backend'); Name='api'; Extra='--env-file=.env' },
-  @{ Port=5173; File=(Join-Path $projectRoot 'frontend/node_modules/vite/bin/vite.js'); Working=(Join-Path $projectRoot 'frontend'); Name='web'; Extra='' }
+  @{ Port=3001; File=(Join-Path $projectRoot 'backend/dist/main.js'); Working=(Join-Path $projectRoot 'backend'); Name='api'; ExtraBefore='--env-file=.env'; ExtraAfter='' },
+  @{ Port=5173; File=(Join-Path $projectRoot 'frontend\node_modules\vite\bin\vite.js'); Working=(Join-Path $projectRoot 'frontend'); Name='web'; ExtraBefore=''; ExtraAfter='--force' }
 )
 $toStart = @()
 foreach ($entry in $entries) {
@@ -32,7 +44,7 @@ foreach ($entry in $entries) {
   $toStart += $entry
 }
 foreach ($entry in $toStart) {
-  $arguments = ($entry.Extra + ' "' + $entry.File + '"').Trim()
+  $arguments = ($entry.ExtraBefore + ' "' + $entry.File + '" ' + $entry.ExtraAfter).Trim()
   $process = Start-Process -FilePath $nodePath -ArgumentList $arguments -WorkingDirectory $entry.Working -WindowStyle Hidden -RedirectStandardOutput "$localState/$($entry.Name).log" -RedirectStandardError "$localState/$($entry.Name)-error.log" -PassThru
   $record = [ordered]@{
     Name = $entry.Name
