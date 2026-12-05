@@ -46,6 +46,23 @@ leia os arquivos relevantes e confirme o estado da branch e da arvore de trabalh
 - Prefira os componentes e convencoes existentes em React, NestJS e ADK; nao
   adicione dependencias sem demonstrar que sao necessarias.
 
+## Memoria Viva e Cerebro Obsidian (`docs/`)
+
+- **Abertura de sessao (`@cortex-obsidian-brain` — Read-First):** Antes de
+  planejar ondas, construir features, refatorar ou corrigir bugs, consulte
+  obrigatoriamente `docs/00-Cortex-Brain-MOC.md`, `docs/ARCHITECTURE_BRAIN.md`,
+  `docs/OFFICE_PROGRESS.md`, `docs/ui-feature-map.md` e
+  `docs/Referencias/Skills-Cortex.md` para herdar decisoes ja consolidadas.
+- **Refatoracoes estruturais (`@cortex-refactoring`):** Mapeie o raio de
+  impacto (`blast-radius`), preserve o Single Writer NestJS/Prisma, respeite as
+  fronteiras de portas (`5173` -> `3001` -> `8000`) e prefira modulos isolados
+  validados pelos portoes locais.
+- **Fechamento de sessao (Write-Back):** Ao concluir qualquer onda, reparo ou
+  decisao estrutural, registre o delta objetivo em `docs/OFFICE_PROGRESS.md`,
+  atualize `docs/ui-feature-map.md` ou `docs/ARCHITECTURE_BRAIN.md` quando
+  aplicavel e rode `node scripts/sync-obsidian-vault.mjs` (sem versionar caches
+  de `docs/.obsidian/`).
+
 ## Referencia de principios
 
 As praticas acima sao formulacoes especificas do Cortéx, inspiradas em ideias
