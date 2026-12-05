@@ -271,14 +271,14 @@ export default function ConnectedPortal({
           {canWrite && <button className="button button--secondary connected-nav__office-tab" disabled={draftActive} aria-current={section === 'cortex-office' ? 'page' : undefined} onClick={() => setSection('cortex-office')}>Escritório IA</button>}
           <button className="button button--secondary" disabled={draftActive} aria-current={section === 'support' ? 'page' : undefined} onClick={() => setSection('support')}>Atendimento</button>
           {user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director', 'admin'].includes(r)) && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'metrics' ? 'page' : undefined} onClick={() => setSection('metrics')}>Indicadores</button>}
-          <button className="button button--secondary" disabled={draftActive} aria-current={section === 'service' ? 'page' : undefined} onClick={() => setSection('service')}>Secretaria e equipes</button>
+          {!isStudent && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'service' ? 'page' : undefined} onClick={() => setSection('service')}>Secretaria e equipes</button>}
         </nav>
         <p className="connected-note">{academicAccess ? 'Rotina acadêmica e agentes pedagógicos em um só painel.' : 'Atendimento institucional conectado.'}</p>
       </div>
 
       {draftActive && <p role="status">Conclua ou descarte o rascunho antes de navegar ou sair da conta.</p>}
       {user.roles.includes('support') && <Availability onExpired={onLogout} />}
-      {section === 'student-study' && isStudent && <StudentStudyView onSessionExpired={onLogout} />}
+      {section === 'student-study' && isStudent && <StudentStudyView />}
       {section === 'service' && <ServiceDesk user={user} onDraftChange={setDraftActive} onExpired={onLogout} />}
       {section === 'metrics' && <Operations onExpired={onLogout} />}
       {section === 'support' && <Tickets user={user} onSessionExpired={onLogout} onDraftChange={setDraftActive} />}

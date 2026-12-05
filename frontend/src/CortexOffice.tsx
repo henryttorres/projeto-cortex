@@ -335,6 +335,7 @@ export default function CortexOffice({
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [chatExpanded, setChatExpanded] = useState(false);
   const [modelOverride, setModelOverride] = useState<ModelOverride>('auto');
+  const [simulateStudent, setSimulateStudent] = useState(false);
   const [modelsHealth, setModelsHealth] = useState<ModelsHealth | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
   const [lastTurnUsage, setLastTurnUsage] = useState<TokenUsage | null>(null);
@@ -747,6 +748,7 @@ export default function CortexOffice({
           ...(effectiveTarget && effectiveTarget !== 'coordinator' ? { targetAgent: effectiveTarget } : {}),
           modelOverride,
           history,
+          ...(simulateStudent ? { simulateStudent: true } : {}),
         }),
       });
       const elapsed = response.latencyMs ?? Math.round(performance.now() - startedAt);
@@ -813,7 +815,7 @@ export default function CortexOffice({
     } finally {
       setChatPending(false);
     }
-  }, [selectedSubjectId, chatPending, runningSeed, pendingIntentHint, chatMessages, classId, chatTargetAgent, modelOverride, refreshModelsHealth, handleError]);
+  }, [selectedSubjectId, chatPending, runningSeed, pendingIntentHint, chatMessages, classId, chatTargetAgent, modelOverride, simulateStudent, refreshModelsHealth, handleError]);
 
   async function sendOfficeMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1095,6 +1097,20 @@ export default function CortexOffice({
             <option value="gemini">Gemini Flash</option>
             <option value="gemini_lite">Gemini Flash Lite</option>
             <option value="ollama_local">Ollama Local (qwen2.5:3b)</option>
+          </select>
+        </label>
+
+        <label className="office-topbar__subject" htmlFor="office-profile-mode">
+          <span>Perfil</span>
+          <select
+            id="office-profile-mode"
+            value={simulateStudent ? 'student' : 'admin'}
+            onChange={event => setSimulateStudent(event.target.value === 'student')}
+            disabled={chatPending || Boolean(runningSeed)}
+            title="Modo Admin (operador/auditor) ou Simular Aluno no próximo turno"
+          >
+            <option value="admin">Modo Admin</option>
+            <option value="student">Simular Aluno</option>
           </select>
         </label>
 

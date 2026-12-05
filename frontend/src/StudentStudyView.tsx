@@ -14,16 +14,27 @@ type StudyReply = {
 };
 type StudyMessage = BubbleMessage & { citations?: Citation[]; blocked?: boolean };
 
-const SOURCE_MARKER = /\[Fonte id=[^\]]*\]/g;
+const SESSION_MESSAGE = 'Sua sessão mudou ou expirou (outra conta pode ter entrado em outra aba). Recarregue a página ou use uma janela anônima para testar perfis simultâneos.';
+
+function stripCitationArtifacts(text: string): string {
+  return text
+    .replace(/\s*\[(?:Fonte\s+id=)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[;,][^\]]*)?\]/gi, '')
+    .replace(/\s*\[Fonte[^\]]*\]/gi, '')
+    .replace(/(?<![\w-])(?:[0-9a-f]{1,12}-){1,4}[0-9a-f]{2,12}\]/gi, '')
+    .replace(/\s*\[(?:Fonte\s+id=)?[0-9a-f-]{4,}$/i, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([.,;:!?])/g, '$1')
+    .trim();
+}
 
 function renderRich(text: string): ReactNode[] {
-  return text.replace(SOURCE_MARKER, '').split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) =>
+  return stripCitationArtifacts(text).split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) =>
     part.startsWith('**') && part.endsWith('**') && part.length > 4
       ? <strong key={index}>{part.slice(2, -2)}</strong>
       : <span key={index}>{part}</span>);
 }
 
-export default function StudentStudyView({ onSessionExpired }: { onSessionExpired: () => void }) {
+export default function StudentStudyView() {
   const [subjects, setSubjects] = useState<StudySubject[]>([]);
   const [subjectId, setSubjectId] = useState('');
   const [loading, setLoading] = useState(true);
@@ -32,14 +43,13 @@ export default function StudentStudyView({ onSessionExpired }: { onSessionExpire
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [chunksCount, setChunksCount] = useState<number | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const requestRef = useRef(0);
 
   const fail = useCallback((err: unknown) => {
-    if (err instanceof ApiError && err.status === 401) { onSessionExpired(); return; }
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) { setError(SESSION_MESSAGE); return; }
     setError(err instanceof Error ? err.message : 'Conexão indisponível. Tente novamente.');
-  }, [onSessionExpired]);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -52,11 +62,11 @@ export default function StudentStudyView({ onSessionExpired }: { onSessionExpire
   }, [fail]);
 
   const subject = subjects.find(item => item.id === subjectId);
-  const sourceCount = chunksCount ?? subject?.ragChunkCount ?? 0;
+  const sourceCount = subject?.ragChunkCount ?? 0;
 
   useEffect(() => {
     requestRef.current++;
-    setMessages([]); setError(''); setNotice(''); setChunksCount(null); setSending(false);
+    setMessages([]); setError(''); setNotice(''); setSending(false);
   }, [subjectId]);
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end' }); }, [messages, sending]);
@@ -75,11 +85,11 @@ export default function StudentStudyView({ onSessionExpired }: { onSessionExpire
     if (!subject || message.length < 3 || sending) return;
     const current = ++requestRef.current;
     setError(''); setNotice(''); setSending(true); setDraft('');
+    const history = messages.filter(item => !item.blocked).slice(-6).map(item => ({ role: item.role, text: stripCitationArtifacts(item.text).slice(0, 1500) }));
     setMessages(previous => [...previous, { role: 'user', text: message }]);
     try {
-      const reply = await api<StudyReply>('/ai/student/study', { method: 'POST', body: JSON.stringify({ subjectId: subject.id, message }) });
+      const reply = await api<StudyReply>('/ai/student/study', { method: 'POST', body: JSON.stringify({ subjectId: subject.id, message, history }) });
       if (current !== requestRef.current) return;
-      setChunksCount(reply.chunksCount);
       setMessages(previous => [...previous, {
         role: 'assistant',
         text: reply.answer,
@@ -128,7 +138,7 @@ export default function StudentStudyView({ onSessionExpired }: { onSessionExpire
       {messages.map((message, index) => <article key={index} className={`student-study__msg student-study__msg--${message.role}`}>
         <p>{renderRich(message.text)}</p>
         {message.role === 'assistant' && !!message.citations?.length && <div className="student-study__sources">
-          {message.citations.map(citation => <span key={citation.id} className="student-study__pill" title={`${citation.title} · ${citation.sourceName}`}>Fonte verificada #{citation.id.slice(0, 6)}</span>)}
+          {message.citations.map(citation => <span key={citation.id} className="student-study__pill" title={`${citation.title} · ${citation.sourceName}`}>Fonte verificada #{citation.id.slice(0, 8)}</span>)}
         </div>}
       </article>)}
       {sending && <p className="student-study__status" role="status">O professor está preparando a orientação…</p>}

@@ -627,3 +627,8 @@ Nenhum `git push` foi executado.
 - **Frontend:** `StudentStudyView.tsx` (Dark Mode Cortéx, zero cores quentes) como aba padrão "Estudar com IA" do aluno em `ConnectedPortal.tsx`.
 - **Testes:** `backend/test/student-study.test.mjs` (aluno autorizado; outra turma e rotas docentes bloqueadas).
 - **Pendente:** registro automático de `LearningGap` pelo aluno depende do agente ADK (fora do escopo desta rodada); inspeção visual manual 1280×680, 900×700, 390×844.
+
+### Etapa 21b — Correções da aba do aluno + Modo Admin no Escritório (`dev`)
+- **Aluno:** `POST /api/ai/student/study` aceita `history` (até 8 itens) e repassa `cortex_subject_name`, `cortex_history_summary` e `cortex_rag_chunk_count` ao ADK; a busca RAG considera os últimos turnos. `chunksCount` e `GET /api/ai/student/subjects` trazem a contagem real de fontes da disciplina. Aba "Secretaria e equipes" oculta para `student`. `401/403` no estudo mostram orientação de recarregar/janela anônima.
+- **Escritório:** seletor `Modo Admin` / `Simular Aluno` (`simulateStudent`) define `cortex_profile` (`admin`/`teacher`/`student`); Coordinator e agentes diretos reconhecem o perfil.
+- **LearningGap:** `tentativa_cola` e `erro_conceitual` do aluno são gravados de forma minimizada (`classId` + `subjectId` + `studentId`, sem texto da pergunta). Citações com fragmentos de UUID são limpas (backend e frontend); chips `Fonte verificada #<8 chars>`.
