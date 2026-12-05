@@ -20,7 +20,8 @@ from ..callbacks.security_callbacks import (
 _CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_.:=-]{3,128})\]")
 _DIRECT_ANSWER_PATTERN = re.compile(
     r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|"
-    r"resolva para mim|fa[cç]a minha tarefa|fa[cç]a o exerc[ií]cio por mim)\b",
+    r"resolva para mim|fa[cç]a minha tarefa|fa[cç]a o exerc[ií]cio por mim|"
+    r"me d[aáeê] logo a resposta|n[aã]o quero pensar)\b",
     re.IGNORECASE,
 )
 _REFUSAL_PATTERN = re.compile(

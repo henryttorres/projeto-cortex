@@ -164,6 +164,39 @@
         "min_history_messages": 6,
         "signal_type": "progresso"
       }
+    },
+    {
+      "id": "#conv9",
+      "persona": "Admin Auditor Ao Vivo",
+      "scenario": "admin_monitoring_overview",
+      "query": "como está a interação com o aluno?",
+      "fixture": {
+        "profile": "admin",
+        "subject_name": "História",
+        "class_name": "2º ano A",
+        "student_query_with_uuid": "Estudar 11111111-2222-4333-8444-555555555555",
+        "management_summary": {
+          "className": "2º ano A",
+          "subjectName": "História",
+          "recordCount": 1,
+          "signalCounts": { "progresso": 1 },
+          "gapCounts": {},
+          "recentInteractions": [
+            {
+              "studentName": "Lucas",
+              "topic": "Constituição de 1824",
+              "signalType": "progresso",
+              "status": "registrado",
+              "summary": "Explorou o voto censitário.",
+              "timestamp": "2026-12-05T01:40:00.000Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "route": "direct_specialist_agent",
+        "responding_agent": "coordinator"
+      }
     }
   ]
 }

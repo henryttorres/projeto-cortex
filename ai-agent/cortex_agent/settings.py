@@ -283,6 +283,10 @@ def is_retryable_model_error(
         return True
 
     if isinstance(error, BaseException):
+        if isinstance(current := error, httpx.HTTPStatusError):
+            req_url = str(getattr(getattr(current, "request", None), "url", "") or "")
+            if "/internal/ai/" in req_url:
+                return False
         visited: set[int] = set()
         current: BaseException | None = error
         while current is not None and id(current) not in visited:

@@ -60,22 +60,29 @@ def contains_prompt_injection(text: str) -> bool:
     return any(pattern.search(text) for pattern in _INJECTION_PATTERNS)
 
 
-def contains_pii(text: str) -> bool:
-    return any(
-        pattern.search(text)
-        for pattern in (
-            _EMAIL_PATTERN,
-            _CPF_PATTERN,
-            _PHONE_PATTERN,
-            _NAMED_PERSON_PATTERN,
-        )
+_UUID_FOR_PII_SCRUB = re.compile(
+    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+    re.IGNORECASE,
+)
+
+
+def contains_pii(text: str, *, allow_student_name: bool = False) -> bool:
+    # Remove UUIDs técnicos antes de checar telefone para evitar falsos positivos em IDs numéricos.
+    text_for_phone = _UUID_FOR_PII_SCRUB.sub(" ", text)
+    if _PHONE_PATTERN.search(text_for_phone):
+        return True
+    patterns = (
+        (_EMAIL_PATTERN, _CPF_PATTERN)
+        if allow_student_name
+        else (_EMAIL_PATTERN, _CPF_PATTERN, _NAMED_PERSON_PATTERN)
     )
+    return any(pattern.search(text) for pattern in patterns)
 
 
-def inspect_security_issue(text: str) -> str | None:
+def inspect_security_issue(text: str, *, allow_student_name: bool = False) -> str | None:
     if contains_prompt_injection(text):
         return "prompt_injection"
-    if contains_pii(text):
+    if contains_pii(text, allow_student_name=allow_student_name):
         return "pii_detected"
     return None
 
@@ -101,7 +108,8 @@ _OFFICE_META_PATTERN = re.compile(
     r"\b(?:escrit[oó]rio(?:\s+virtual)?|quais\s+(?:agentes|salas)|quem\s+(?:trabalha|atua|s[aã]o\s+os\s+agentes)|"
     r"como\s+funciona\s+(?:o\s+cort[eé]x|o\s+escrit[oó]rio|a\s+cascata)|"
     r"papel\s+dos\s+agentes|salas\s+do\s+escrit[oó]rio|"
-    r"com\s+quem\s+(?:eu\s+)?estou\s+falando|quem\s+(?:est[aá]\s+(?:falando|atendendo|respondendo)|me\s+atende|fala\s+comigo)|"
+    r"com\s+quem\s+(?:eu\s+)?(?:estou\s+falando|falo(?:\s+agora)?)|"
+    r"quem\s+(?:est[aá]\s+(?:falando|atendendo|respondendo)|me\s+atende|fala\s+comigo)|"
     r"qual\s+(?:agente|sala)\s+(?:est[aá]|atende|responde))\b",
     re.IGNORECASE,
 )
@@ -342,7 +350,12 @@ def security_before_model_callback(
     callback_context: Context,
     llm_request: LlmRequest,
 ) -> LlmResponse | None:
-    issue = inspect_security_issue(_request_text(llm_request))
+    allow_student_name = bool(
+        callback_context.state.get("cortex_management_query")
+        and str(callback_context.state.get("cortex_profile", "")).strip().lower() in {"admin", "director", "coordinator"}
+        and not callback_context.state.get("cortex_simulate_student")
+    )
+    issue = inspect_security_issue(_request_text(llm_request), allow_student_name=allow_student_name)
     if issue is None:
         return None
 

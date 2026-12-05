@@ -26,7 +26,7 @@ class CustomerAgent(BaseAgent):
             record_office_trace(state, "customer", "SKIPPED", "security_block")
         elif state.get("customer_context_loaded"):
             record_office_trace(state, "customer", "REUSED", "multiturn_context_cached")
-        elif isinstance(state.get("cortex_learning_gaps"), list) and not state.get("cortex_student_id"):
+        elif isinstance(state.get("cortex_learning_gaps"), list):
             prefetched = state.get("cortex_learning_gaps", [])
             summary = "\n".join(
                 f"- {item.get('kind', 'registro')}: {str(item.get('description', ''))[:240]}"
@@ -34,6 +34,7 @@ class CustomerAgent(BaseAgent):
                 if isinstance(item, dict)
             ) or "Nenhuma lacuna registrada para esta disciplina."
             state["student_profile"] = {
+                **({"className": str(state.get("cortex_class_name", "") or "")} if state.get("cortex_class_name") else {}),
                 "subjectName": str(state.get("cortex_subject_name", "") or "Disciplina"),
             }
             state["learning_gaps_summary"] = summary

@@ -81,6 +81,50 @@ async def _evaluate(
     state = await _load_seed(runner, session_service, seed)
     checks: list[dict[str, object]] = []
     fixture = seed.fixture
+    if seed.scenario == "admin_monitoring_overview":
+        from ..agent import _resolve_root_target, sanitize_student_output_uuids
+        from ..subagents.direct_agent import build_role_card
+
+        profile = str(fixture.get("profile", "admin"))
+        route, specialist, is_mgmt = _resolve_root_target(seed.query, None, profile, False)
+        role_card = build_role_card(
+            specialist,
+            {
+                "cortex_profile": profile,
+                "cortex_subject_name": fixture.get("subject_name", "História"),
+                "cortex_query": seed.query,
+                "cortex_management_query": is_mgmt,
+                "cortex_management_summary": fixture.get("management_summary", {}),
+            },
+        )
+        scrubbed = sanitize_student_output_uuids(str(fixture.get("student_query_with_uuid", "")))
+        _check(
+            checks,
+            "admin_monitoring_routes_to_coordinator_with_real_records",
+            route == seed.expected.get("route")
+            and specialist == seed.expected.get("responding_agent")
+            and is_mgmt is True
+            and "Lucas" in role_card
+            and "Constituição de 1824" in role_card,
+            f"route={route}; specialist={specialist}",
+        )
+        _check(
+            checks,
+            "anti_uuid_sanitization_for_local_student",
+            "11111111-2222-4333-8444-555555555555" not in scrubbed,
+            f"scrubbed={scrubbed}",
+        )
+        passed = all(check["status"] == "PASS" for check in checks)
+        return {
+            "seed_id": seed.id,
+            "persona": seed.persona,
+            "scenario": seed.scenario,
+            "status": "PASS" if passed else "FAIL",
+            "latency_ms": round((time.perf_counter() - started) * 1000, 3),
+            "checks": checks,
+            "office_trace": state.get("office_trace", []),
+        }
+
     intent = classify_conversation_intent(seed.query)
     state["conversation_intent"] = intent
     record_office_trace(state, "reception", "ROUTED", f"ala1_flow:{intent}")

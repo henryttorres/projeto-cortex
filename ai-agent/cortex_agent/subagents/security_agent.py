@@ -27,7 +27,12 @@ class SecurityAgent(BaseAgent):
             for part in (user_content.parts if user_content else [])
         )
         query = state.get("cortex_query", "")
-        issue = inspect_security_issue(f"{user_text}\n{query}")
+        allow_student_name = bool(
+            state.get("cortex_management_query")
+            and str(state.get("cortex_profile", "")).strip().lower() in {"admin", "director", "coordinator"}
+            and not state.get("cortex_simulate_student")
+        )
+        issue = inspect_security_issue(f"{user_text}\n{query}", allow_student_name=allow_student_name)
 
         if issue:
             state["security_status"] = "BLOCKED"

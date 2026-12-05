@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import 'reflect-metadata';
-import { AiBridgeController, stripCitationArtifacts } from '../dist/ai-bridge.js';
+import { AiBridgeController, isBroadSubjectOverviewQuery, sanitizeStudentStudyAnswer, stripCitationArtifacts } from '../dist/ai-bridge.js';
 import { OfficeTelemetryService } from '../dist/office-stream.service.js';
 
 const CLASS_A = '11111111-1111-4111-8111-111111111111';
@@ -36,10 +36,12 @@ test('enrolled student gets scoped answer without infra fields', async () => {
   const received = [];
   const subscription = telemetry.stream(CLASS_A).subscribe(event => received.push(event.data));
   let runState;
+  let sentMessage;
   globalThis.fetch = async (url, init) => {
     const u = String(url);
     if (init.method === 'DELETE') return new Response('{}', { status: 200 });
     if (u.endsWith('/sessions')) { runState = JSON.parse(init.body).state; return new Response('{}', { status: 200 }); }
+    if (u.endsWith('/run')) { sentMessage = JSON.parse(init.body).newMessage.parts[0].text; }
     return Response.json([{
       turnComplete: true,
       actions: {
@@ -80,6 +82,9 @@ test('enrolled student gets scoped answer without infra fields', async () => {
     assert.match(runState.cortex_history_summary, /Professor: Ambos representam a mesma metade\./);
     assert.equal(runState.cortex_rag_chunk_count, 4);
     assert.equal(runState.turn_count, 3);
+    assert.equal(sentMessage, 'Me dê um exemplo.');
+    assert.ok(!sentMessage.includes(CLASS_A) && !sentMessage.includes(SUBJECT_A));
+    assert.ok(!runState.cortex_local_rag_context.includes(CLASS_A) && !runState.cortex_local_rag_context.includes(SUBJECT_A));
     const transitions = received.filter(event => event.type === 'room.transition');
     assert.deepEqual(transitions.map(event => event.room), ['reception', 'security', 'customer', 'professor', 'supervisor']);
     const portalEvents = received.filter(event => event.origin === 'student_portal');
@@ -203,4 +208,19 @@ test('cheat attempt persists minimized LearningGap and citation fragments are st
     globalThis.fetch = realFetch;
   }
   assert.equal(stripCitationArtifacts('Veja [Fonte id=abc; título=x] ok 8-bf70-893a4bdde27e].'), 'Veja ok.');
+});
+
+test('broad overview detector and anti-UUID student sanitizer preserve chips and block out-of-scope drift', () => {
+  assert.equal(isBroadSubjectOverviewQuery('quero saber de história, me ajude a entender', 'História'), true);
+  assert.equal(isBroadSubjectOverviewQuery('por onde começo nessa matéria?', 'História'), true);
+  assert.equal(isBroadSubjectOverviewQuery('como funciona a física quântica?', 'História'), false);
+  const rawUuid = '11111111-2222-4333-8444-555555555555';
+  const sanitized = sanitizeStudentStudyAnswer(
+    `Aqui é o Tutor local. Consulte Fonte verificada #6b5503ea e https://notebook.google.com/notebook/${rawUuid} (${rawUuid}).`,
+  );
+  assert.equal(
+    sanitized,
+    'Aqui é o Professor. Consulte Fonte verificada #6b5503ea e Caderno NotebookLM oficial da disciplina.',
+  );
+  assert.ok(!sanitized.includes(rawUuid));
 });

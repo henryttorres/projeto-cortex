@@ -105,11 +105,11 @@ class ConversationalTuningTests(IsolatedAsyncioTestCase):
 
     async def test_conversational_evals_suite_covers_multiturn_personas(self) -> None:
         report = await run_conversational_evals()
-        self.assertEqual(report["summary"]["total"], 8)
+        self.assertEqual(report["summary"]["total"], 9)
         self.assertEqual(report["summary"]["failed"], 0)
         self.assertEqual(
-            {item["scenario"] for item in report["results"][-2:]},
-            {"multi_turn_topic_retention", "three_turn_progress"},
+            {item["scenario"] for item in report["results"][-3:]},
+            {"multi_turn_topic_retention", "three_turn_progress", "admin_monitoring_overview"},
         )
 
     def test_dataset_prep_exports_pii_free_sft_and_dpo_jsonl(self) -> None:

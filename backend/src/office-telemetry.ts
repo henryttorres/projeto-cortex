@@ -75,7 +75,7 @@ interface AiSourceMetadata {
 
 const SESSION_TOKEN_BUDGET = Math.max(1000, Number(process.env.CORTEX_SESSION_TOKEN_BUDGET ?? 32000) || 32000);
 const MODEL_OVERRIDES: readonly ModelOverride[] = ['auto', 'gemini', 'gemini_lite', 'ollama_local'];
-const MANAGEMENT_MESSAGE = /\b(?:acompanhamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|gest[aã]o|indicadores?|desempenho|intera[cç][aã]o|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|diagn[oó]stico\s+da\s+turma)\b/i;
+const MANAGEMENT_MESSAGE = /\b(?:acompanhamento|andamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|gest[aã]o|indicadores?|desempenho|evolu[cç][aã]o|progresso|intera[cç][aã]o|interag\w*|tem\s+(?:algum\s+)?(?:aluno|estudante)|como\s+est[aá]\s+(?:o|a)?\s*(?:aluno|estudante)|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|diagn[oó]stico\s+da\s+turma|registros?\s+pedag[oó]gicos?)\b/i;
 
 class AdkUnavailableError extends Error {}
 
@@ -1044,7 +1044,7 @@ export class OfficeTelemetryController {
     }
     const subject = await this.db.subject.findFirst({
       where: { id: dto.subjectId, classId: dto.classId },
-      select: { id: true, name: true, notebookLmUrl: true },
+      select: { id: true, name: true, notebookLmUrl: true, schoolClass: { select: { name: true } } },
     });
     if (!subject) throw new ForbiddenException('A disciplina nao pertence a turma selecionada.');
     const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
@@ -1059,7 +1059,8 @@ export class OfficeTelemetryController {
       ...recentHistoryItems.slice(-6).map(item => item.text.slice(0, 320)),
       dto.message,
     ].join('\n');
-    const [chunks, learningGaps, availability, ragChunkCount, studySignals, gapKinds, latestDiagnosis] = await Promise.all([
+    const canReadManagementRecords = !dto.simulateStudent && typeof this.db.studentStudyRecord?.findMany === 'function';
+    const [chunks, learningGaps, availability, ragChunkCount, studySignals, gapKinds, latestDiagnosis, recentRecords] = await Promise.all([
       skipRag
         ? Promise.resolve([])
         : searchRagChunks(this.db, {
@@ -1070,7 +1071,7 @@ export class OfficeTelemetryController {
         }),
       this.db.learningGap.findMany({
         where: { classId: dto.classId, subjectId: dto.subjectId },
-        select: { kind: true, description: true, createdAt: true },
+        select: { kind: true, description: true, createdAt: true, student: { select: { name: true } } },
         orderBy: { createdAt: 'desc' },
         take: 8,
       }),
@@ -1093,9 +1094,30 @@ export class OfficeTelemetryController {
         select: { totalGaps: true, createdAt: true },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
+      canReadManagementRecords
+        ? this.db.studentStudyRecord.findMany({
+          where: { classId: dto.classId, subjectId: dto.subjectId },
+          select: {
+            id: true,
+            topic: true,
+            signalType: true,
+            structuredSummary: true,
+            status: true,
+            createdAt: true,
+            student: { select: { name: true } },
+            subject: { select: { name: true } },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 10,
+        })
+        : Promise.resolve([]),
     ]);
+    const className = subject.schoolClass?.name || '';
     const ragContext = chunks.length
       ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
+    const localRagContext = chunks.length
+      ? chunks.map(chunk => `[Fonte: ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
     const verifiedChunkIds = chunks.map(chunk => chunk.id);
     const verifiedAcervoChunks = chunks.map(chunk => ({
@@ -1110,12 +1132,28 @@ export class OfficeTelemetryController {
       description: gap.description.slice(0, 260),
     }));
     const managementSummary = {
+      className,
+      subjectName: subject.name,
       recordCount: studySignals.reduce((total, item) => total + item._count._all, 0),
       signalCounts: Object.fromEntries(studySignals.map(item => [item.signalType, item._count._all])),
       gapCounts: Object.fromEntries(gapKinds.map(item => [item.kind, item._count._all])),
       latestDiagnosis: latestDiagnosis
         ? `gerado em ${latestDiagnosis.createdAt.toISOString().slice(0, 10)} com ${latestDiagnosis.totalGaps} lacuna(s)`
         : '',
+      recentInteractions: recentRecords.map(record => ({
+        studentName: profile === 'admin' ? (record.student?.name || 'Estudante') : 'Estudante matriculado',
+        topic: record.topic,
+        signalType: record.signalType,
+        status: record.status,
+        summary: record.structuredSummary.slice(0, 220),
+        timestamp: record.createdAt instanceof Date ? record.createdAt.toISOString() : String(record.createdAt),
+      })),
+      recentGapAlerts: learningGaps.slice(0, 5).map(gap => ({
+        kind: gap.kind,
+        description: gap.description.slice(0, 200),
+        timestamp: gap.createdAt instanceof Date ? gap.createdAt.toISOString() : String(gap.createdAt),
+        ...(profile === 'admin' && gap.student?.name ? { studentName: gap.student.name } : {}),
+      })),
     };
 
     const runId = randomUUID();
@@ -1147,6 +1185,7 @@ export class OfficeTelemetryController {
         state: {
           cortex_user_id: userId,
           cortex_class_id: dto.classId,
+          cortex_class_name: className,
           cortex_subject_id: dto.subjectId,
           cortex_subject_name: subject.name,
           cortex_query: dto.message,
@@ -1155,6 +1194,7 @@ export class OfficeTelemetryController {
           cortex_simulate_student: Boolean(dto.simulateStudent),
           cortex_model_override: dto.modelOverride ?? 'auto',
           cortex_rag_context: ragContext,
+          cortex_local_rag_context: localRagContext,
           cortex_rag_seeded: chunks.length > 0,
           cortex_learning_gaps: prefetchedGaps,
           cortex_management_summary: managementSummary,

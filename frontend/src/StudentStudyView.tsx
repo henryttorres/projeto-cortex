@@ -18,14 +18,29 @@ type StudyMessage = BubbleMessage & { citations?: Citation[]; blocked?: boolean 
 const SESSION_MESSAGE = 'Sua sessão mudou ou expirou (outra conta pode ter entrado em outra aba). Recarregue a página ou use uma janela anônima para testar perfis simultâneos.';
 
 function stripCitationArtifacts(text: string): string {
-  return text
+  const preserved: string[] = [];
+  const withPlaceholders = text.replace(/Fonte verificada #[0-9a-f]{8}/gi, match => {
+    const token = `__CORTEX_CHIP_${preserved.length}__`;
+    preserved.push(match);
+    return token;
+  });
+  let cleaned = withPlaceholders
     .replace(/\s*\[(?:Fonte\s+id=)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[;,][^\]]*)?\]/gi, '')
     .replace(/\s*\[Fonte[^\]]*\]/gi, '')
     .replace(/(?<![\w-])(?:[0-9a-f]{1,12}-){1,4}[0-9a-f]{2,12}\]/gi, '')
     .replace(/\s*\[(?:Fonte\s+id=)?[0-9a-f-]{4,}$/i, '')
+    .replace(/https?:\/\/notebook\.google\.com\/notebook\/[0-9a-f-]+[^\s)]*/gi, 'Caderno NotebookLM oficial da disciplina')
+    .replace(/\(\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\)/gi, '')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\bTutor\s+local\b/gi, 'Professor')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/ +([.,;:!?])/g, '$1')
     .trim();
+  preserved.forEach((chip, index) => {
+    cleaned = cleaned.replace(`__CORTEX_CHIP_${index}__`, chip);
+  });
+  return cleaned;
 }
 
 function renderRich(text: string): ReactNode[] {
@@ -70,11 +85,11 @@ export default function StudentStudyView() {
     ? sourceCount > 0
       ? `Consultando o acervo de ${subject?.name || 'sua disciplina'}...`
       : 'Preparando uma pista socrática...'
-    : !lastAssistantMessage
-      ? 'Aguardando sua dúvida'
-      : lastAssistantMessage.blocked
-        ? 'Preparando uma pista socrática...'
-        : 'Pronto para o próximo passo!';
+    : error
+      ? 'Não foi possível concluir agora. Tente novamente.'
+      : lastAssistantMessage
+        ? 'Pronto para o próximo passo!'
+        : 'Aguardando sua dúvida';
 
   useEffect(() => {
     requestRef.current++;

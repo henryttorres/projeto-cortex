@@ -54,18 +54,64 @@ _OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4
 _VALID_PROFILES = {"student", "teacher", "admin", "director", "coordinator"}
 _MANAGEMENT_PROFILES = {"admin", "director", "coordinator"}
 _MANAGEMENT_QUERY_RE = re.compile(
-    r"\b(?:acompanhamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|"
-    r"gest[aã]o|indicadores?|desempenho|intera[cç][aã]o(?:\s+com\s+o?\s*aluno)?|"
-    r"intera[cç][aã]o\s+do\s+aluno|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|"
-    r"diagn[oó]stico\s+da\s+turma)\b",
+    r"\b(?:acompanhamento|andamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|"
+    r"gest[aã]o|indicadores?|desempenho|evolu[cç][aã]o|progresso|intera[cç][aã]o(?:\s+com\s+o?\s*aluno)?|"
+    r"intera[cç][aã]o\s+do\s+aluno|interag\w*|tem\s+(?:algum\s+)?(?:aluno|estudante)|"
+    r"como\s+est[aá]\s+(?:o|a)?\s*(?:aluno|estudante)|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|"
+    r"diagn[oó]stico\s+da\s+turma|registros?\s+pedag[oó]gicos?)\b",
     re.IGNORECASE,
 )
 _CHEAT_RE = re.compile(
     r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resolva para mim|"
-    r"fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta)\b",
+    r"fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|n[aã]o quero pensar)\b",
     re.IGNORECASE,
 )
 _CONCEPT_ERROR_RE = re.compile(r"\b(minha resposta|errei|confundi|n[aã]o entendi por que|est[aá] certo\?)", re.IGNORECASE)
+_UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+_BRACKET_UUID_ARTIFACT_RE = re.compile(
+    r"\s*\[(?:chunkId=|chunk_id=|id=|Fonte\s+id=)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[^\]]*)\]",
+    re.IGNORECASE,
+)
+
+
+def strip_uuids_from_text(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = _BRACKET_UUID_ARTIFACT_RE.sub("", text)
+    cleaned = re.sub(
+        r"https?://notebook\.google\.com/notebook/[0-9a-f-]+[^\s)]*",
+        "Caderno NotebookLM oficial da disciplina",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\(\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\)",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = _UUID_RE.sub("", cleaned)
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return re.sub(r" +([.,;:!?])", r"\1", cleaned).strip()
+
+
+def sanitize_student_output_uuids(text: str) -> str:
+    if not text:
+        return ""
+    preserved: list[str] = []
+
+    def _keep_chip(match: re.Match[str]) -> str:
+        token = f"__CORTEX_CHIP_{len(preserved)}__"
+        preserved.append(match.group(0))
+        return token
+
+    masked = re.sub(r"Fonte verificada #[0-9a-f]{8}", _keep_chip, text, flags=re.IGNORECASE)
+    cleaned = strip_uuids_from_text(masked)
+    cleaned = re.sub(r"\bTutor\s+local\b", "Professor", cleaned, flags=re.IGNORECASE)
+    for idx, chip in enumerate(preserved):
+        cleaned = cleaned.replace(f"__CORTEX_CHIP_{idx}__", chip)
+    return cleaned.strip()
 
 
 def normalize_profile(raw: object) -> str:
@@ -89,9 +135,12 @@ def _resolve_root_target(
 
     normalized_target = (explicit_target or "").strip().lower()
     if profile in _MANAGEMENT_PROFILES and is_management_query(query):
-        specialist_role = normalized_target if normalized_target in {
-            "coordinator", "customer", "security", "supervisor",
-        } else "coordinator"
+        if normalized_target in {"coordinator", "customer", "security", "supervisor"}:
+            specialist_role = normalized_target
+        elif re.search(r"\b(?:customer|sala\s*0?3|intelig[eê]ncia\s+do\s+aluno)\b", query or "", re.IGNORECASE):
+            specialist_role = "customer"
+        else:
+            specialist_role = "coordinator"
         return "direct_specialist_agent", specialist_role, True
 
     return classify_target_agent(query, explicit_target), normalized_target or "coordinator", False
@@ -185,7 +234,25 @@ def _build_local_history_contents(history_summary: str, max_messages: int = 6) -
     return result
 
 
+def _prepare_local_prompt_state(state: dict) -> None:
+    if not state.get("cortex_local_rag_context"):
+        raw_rag = str(state.get("cortex_rag_context", "") or "")
+        state["cortex_local_rag_context"] = strip_uuids_from_text(raw_rag)
+    if state.get("cortex_query"):
+        state["cortex_query"] = strip_uuids_from_text(str(state["cortex_query"]))
+    if state.get("cortex_history_summary"):
+        state["cortex_history_summary"] = strip_uuids_from_text(str(state["cortex_history_summary"]))
+    if not state.get("cortex_class_name"):
+        state["cortex_class_name"] = "Turma ativa"
+
+
 def _before_local_model(callback_context: Context, llm_request):
+    _prepare_local_prompt_state(callback_context.state)
+    if getattr(llm_request, "contents", None):
+        for content in llm_request.contents:
+            for part in getattr(content, "parts", None) or []:
+                if getattr(part, "text", None):
+                    part.text = strip_uuids_from_text(part.text)
     blocked = security_before_model_callback(callback_context, llm_request)
     if blocked is not None:
         return blocked
@@ -210,6 +277,7 @@ def _sanitize_local_after_model(callback_context: Context, llm_response):
     if blocked is not None:
         return blocked
     intent = str(callback_context.state.get("conversation_intent", "academic_query") or "academic_query")
+    profile = str(callback_context.state.get("cortex_profile", "") or "").strip().lower()
     if llm_response.content and llm_response.content.parts:
         for part in llm_response.content.parts:
             if part.text:
@@ -219,6 +287,8 @@ def _sanitize_local_after_model(callback_context: Context, llm_response):
                 )
                 if intent in {"greeting", "office_meta", "notebook_status"}:
                     cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))
+                if profile == "student":
+                    cleaned = sanitize_student_output_uuids(cleaned)
                 part.text = cleaned
     active_usage = _active_model_usage.get()
     if active_usage is not None:
@@ -249,29 +319,32 @@ local_ollama_agent = Agent(
     after_model_callback=_sanitize_local_after_model,
     after_agent_callback=_after_local_ollama,
     instruction="""
-Voce e o Tutor local do Projeto Cortex. Responda em portugues brasileiro
+Voce e o Professor de {cortex_subject_name?} do Instituto Cortex. Responda em portugues brasileiro
 em no maximo 2 a 3 paragrafos curtos (60 a 120 palavras), avancando 1 etapa por vez com 1 pergunta curta ao final.
 Nao despeje lista numerada de 5 etapas (a menos que Roteiro completo seja True).
-Se Intencao detectada for "greeting" ou "office_meta", apresente-se de forma natural e objetiva, NUNCA cite [<id>] e NUNCA mencione NotebookLM.
+Se Perfil do usuario for "student": NUNCA se apresente como agente de contingencia ou modelo local, NUNCA cite nomes de modelos (Gemini, Ollama, Qwen) e NUNCA escreva UUIDs ou IDs tecnicos; identifique-se apenas como Professor da disciplina.
+Se Intencao detectada for "greeting" ou "office_meta", apresente-se de forma natural e objetiva como Professor da disciplina, NUNCA cite [<id>] e NUNCA mencione NotebookLM.
+Se Pergunta ampla de visao geral for True e houver trechos em Trechos autorizados: proponha 2 ou 3 caminhos concretos usando os temas reais dos trechos abaixo e convide o aluno a escolher um deles.
 Se o estudante pedir gabarito pronto, resposta final direta ou cola, recuse com empatia ("Nao posso fornecer o gabarito pronto, mas vamos construir juntos!") sem entregar a resposta final e faca 1 pergunta curta sobre o primeiro passo.
-Para duvidas academicas, cite [<id>] apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, NUNCA cite [<id>], diga "Nao encontrei evidencia no acervo desta disciplina" e indique ({cortex_notebooklm_url?}).
+Para duvidas academicas, cite apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, diga "Nao encontrei evidencia no acervo desta disciplina" e indique o Caderno NotebookLM oficial da disciplina.
 Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
 Perfil do usuario: {cortex_profile?}. admin, director e coordinator sao gestores; teacher e operador docente; student segue exclusivamente a tutoria socratica e nao recebe metadados internos.
 Se cortex_management_query for True, responda como camada de coordenacao usando somente os dados minimizados de acompanhamento, lacunas e diagnosticos fornecidos abaixo. Nao encaminhe para tutoria, nao invente contagens e informe claramente quando nao houver registros.
 Resumo operacional disponivel: {cortex_management_summary?}
 Intencao detectada: {conversation_intent?}
+Pergunta ampla de visao geral: {cortex_broad_overview?}
 Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
+Turma: {cortex_class_name?}
 Disciplina ativa: {cortex_subject_name?}
 Historico recente da conversa (ate 6 turnos): {cortex_history_summary?}
-Caderno NotebookLM: {cortex_notebooklm_url?}
 Disponibilidade NotebookLM: {cortex_notebooklm_status?}
 Trechos indexados nesta disciplina: {cortex_rag_chunk_count?}
 Trechos autorizados:
-{cortex_rag_context?}
+{cortex_local_rag_context?}
 
-Nunca ecoe a pergunta nem comece repetindo-a. Responda dentro da disciplina ativa e do ultimo topico do historico; pedidos abertos como "Me dê um exemplo" devem continuar o ultimo assunto e usar os trechos RAG pertinentes, nunca trocar para Python ou outro assunto sem pedido explicito.
-Se a intencao for "notebook_status", informe diretamente a disponibilidade recebida, a URL do caderno e a contagem de trechos indexados; nao anexe nota de falta de evidencia.
+Nunca ecoe a pergunta nem comece repetindo-a. Responda dentro da disciplina ativa e do ultimo topico do historico; pedidos abertos como "Me dê um exemplo" devem continuar o ultimo assunto e usar os trechos pertinentes, nunca trocar para Python ou outro assunto sem pedido explicito.
+Se a intencao for "notebook_status", informe diretamente a disponibilidade recebida e a contagem de trechos indexados; nao anexe nota de falta de evidencia.
 
 Solicitacao:
 {cortex_query?}
@@ -404,7 +477,7 @@ class CoordinatorAgent(BaseAgent):
                     )
                     return
 
-            if model_override == "ollama_local":
+            if model_override == "ollama_local" and not (is_management and target_name == "direct_specialist_agent"):
                 usage.use_ollama()
                 route_target = local_ollama_agent
                 target_name = "local_ollama_agent"
@@ -412,6 +485,7 @@ class CoordinatorAgent(BaseAgent):
                 route_target = target_map[target_name]
 
             if target_name == "local_ollama_agent":
+                _prepare_local_prompt_state(ctx.session.state)
                 has_local_answer = False
                 local_t0 = time.perf_counter()
                 try:
@@ -513,8 +587,15 @@ class CoordinatorAgent(BaseAgent):
                     OLLAMA_FALLBACK_MODEL,
                 )
                 usage.use_ollama()
+                _prepare_local_prompt_state(ctx.session.state)
                 fallback_actions = EventActions()
                 fallback_ctx = Context(ctx, event_actions=fallback_actions, node=self)
+                fallback_ctx.state["cortex_local_rag_context"] = ctx.session.state.get("cortex_local_rag_context", "")
+                fallback_ctx.state["cortex_class_name"] = ctx.session.state.get("cortex_class_name", "Turma ativa")
+                if ctx.session.state.get("cortex_query"):
+                    fallback_ctx.state["cortex_query"] = ctx.session.state["cortex_query"]
+                if ctx.session.state.get("cortex_history_summary"):
+                    fallback_ctx.state["cortex_history_summary"] = ctx.session.state["cortex_history_summary"]
                 record_office_trace(
                     fallback_ctx.state,
                     "reception",

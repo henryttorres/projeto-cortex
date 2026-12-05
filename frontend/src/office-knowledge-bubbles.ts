@@ -217,7 +217,7 @@ function getProfessorStageBubbles(
 
   const isPracticeStage =
     /\b(quest[aã]o|praticar|exerc[ií]cio|desafio|minha resposta)\b/i.test(userLower)
-    || /\b(calcule|resolva|tente responder|alternativa|qual (?:valor|seria a resposta))\b/i.test(ansLower);
+    || /\b(calcule|resolva|tente responder|alternativa (?:correta|certa|[a-e]\b)|qual (?:valor|seria a resposta))\b/i.test(ansLower);
   if (isPracticeStage) {
     return [
       { id: 'prof-hint', label: 'Me dê uma pista', action: { kind: 'prompt', prompt: 'Me dê uma pista para dar o próximo passo nessa questão' } },

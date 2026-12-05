@@ -45,6 +45,13 @@ def _profile_line(state: Any) -> str:
     return ""
 
 
+def _format_timestamp(raw: object) -> str:
+    text = str(raw or "").strip()
+    if len(text) >= 16 and "T" in text:
+        return f"{text[:10]} {text[11:16]}"
+    return text[:16]
+
+
 def _management_summary(state: Any) -> str:
     summary = state.get("cortex_management_summary")
     if not isinstance(summary, dict):
@@ -74,9 +81,52 @@ def _management_summary(state: Any) -> str:
         f"Há {record_count} interação(ões) pedagógica(s) registrada(s)"
         + (f": {', '.join(details)}." if details else " nesta disciplina.")
     )
+
+    recent_interactions = summary.get("recentInteractions")
+    if isinstance(recent_interactions, list) and recent_interactions:
+        query_lower = str(state.get("cortex_query", "") or "").lower()
+        profile = str(state.get("cortex_profile", "") or "").strip().lower()
+        filtered = [
+            item for item in recent_interactions
+            if isinstance(item, dict)
+            and profile == "admin"
+            and isinstance(item.get("studentName"), str)
+            and item["studentName"].strip().lower() in query_lower
+        ]
+        selected_items = filtered[:4] if filtered else [
+            item for item in recent_interactions if isinstance(item, dict)
+        ][:4]
+        bullet_lines: list[str] = []
+        for item in selected_items:
+            student_name = str(item.get("studentName") or "Estudante").strip()
+            topic = str(item.get("topic") or "Tema geral").strip()
+            signal = str(item.get("signalType") or "progresso").strip()
+            status = str(item.get("status") or "registrado").strip()
+            ts = _format_timestamp(item.get("timestamp"))
+            text_summary = str(item.get("summary") or "").strip()[:180]
+            bullet_lines.append(
+                f"- **{student_name}** · {topic} ({signal} · {status}"
+                + (f" · {ts}" if ts else "")
+                + f"): {text_summary}"
+            )
+        if bullet_lines:
+            interaction_line += "\n\n**Últimas interações registradas (Sala 03 · Customer):**\n" + "\n".join(bullet_lines)
+
+    recent_gaps = summary.get("recentGapAlerts")
+    if isinstance(recent_gaps, list) and recent_gaps:
+        gap_bullets = [
+            f"- **{item.get('kind', 'lacuna')}**"
+            + (f" ({item.get('studentName')})" if item.get("studentName") else "")
+            + f": {str(item.get('description', ''))[:140]}"
+            for item in recent_gaps[:3]
+            if isinstance(item, dict)
+        ]
+        if gap_bullets:
+            interaction_line += "\n\n**Alertas de LearningGap recentes:**\n" + "\n".join(gap_bullets)
+
     diagnosis = summary.get("latestDiagnosis")
     if isinstance(diagnosis, str) and diagnosis.strip():
-        interaction_line += f" Último diagnóstico da turma: {diagnosis.strip()[:360]}"
+        interaction_line += f"\n\nÚltimo diagnóstico da turma: {diagnosis.strip()[:360]}"
     return interaction_line
 
 
@@ -137,6 +187,11 @@ def _build_role_card_body(role: str, state: Any) -> str:
             "Se algo falha, o Professor reescreve internamente (até 2 rodadas) e o aluno nunca vê o erro bruto."
         )
     if role == "customer":
+        if state.get("cortex_management_query") or str(state.get("cortex_profile", "") or "").strip().lower() in {"admin", "director", "coordinator"}:
+            return (
+                f"Aqui é o **Customer (Sala 03 · Inteligência do Aluno)**.\n\n"
+                f"Acompanhamento de **{subject}**: {_management_summary(state)}"
+            )
         if any(term in query for term in ("lacuna", "dificuldade", "erro")):
             return (
                 f"Aqui é o **Customer (Sala 03 · Inteligência do Aluno)**.\n\n"
