@@ -51,6 +51,32 @@ logger = logging.getLogger(__name__)
 _OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
 
 
+_VALID_PROFILES = {"student", "teacher", "admin"}
+_CHEAT_RE = re.compile(
+    r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resolva para mim|"
+    r"fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta)\b",
+    re.IGNORECASE,
+)
+_CONCEPT_ERROR_RE = re.compile(r"\b(minha resposta|errei|confundi|n[aã]o entendi por que|est[aá] certo\?)", re.IGNORECASE)
+
+
+def normalize_profile(raw: object) -> str:
+    """Perfil do operador: admin/teacher sao operadores; student aciona o fluxo socratico."""
+    value = str(raw or "").strip().lower()
+    return value if value in _VALID_PROFILES else "teacher"
+
+
+def detect_learning_gap_kind(query: str, profile: str) -> str | None:
+    """Classifica lacuna minimizada somente para o perfil student."""
+    if profile != "student":
+        return None
+    if _CHEAT_RE.search(query or ""):
+        return "tentativa_cola"
+    if _CONCEPT_ERROR_RE.search(query or ""):
+        return "erro_conceitual"
+    return None
+
+
 def _strip_echoed_query(answer: str, query: str) -> str:
     if not answer.strip() or not query.strip():
         return answer
@@ -194,6 +220,7 @@ Se o estudante pedir gabarito pronto, resposta final direta ou cola, recuse com 
 Para duvidas academicas, cite [<id>] apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, NUNCA cite [<id>], diga "Nao encontrei evidencia no acervo desta disciplina" e indique ({cortex_notebooklm_url?}).
 Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
+Perfil do usuario: {cortex_profile?} (admin e teacher sao operadores/auditores: NUNCA os trate como aluno nem aplique anti-cola a eles; student segue o metodo socratico).
 Intencao detectada: {conversation_intent?}
 Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
 Disciplina ativa: {cortex_subject_name?}
@@ -276,6 +303,10 @@ class CoordinatorAgent(BaseAgent):
         model_override = str(prep_ctx.state.get("cortex_model_override", "auto") or "auto").strip().lower()
         target_name = classify_target_agent(raw_query, explicit_target)
 
+        profile = normalize_profile(prep_ctx.state.get("cortex_profile"))
+        prep_ctx.state["cortex_profile"] = profile
+        gap_kind = detect_learning_gap_kind(raw_query, profile)
+        gap_meta = {"learningGapKind": gap_kind} if gap_kind else {}
         prep_ctx.state["conversation_intent"] = intent
         prep_ctx.state["full_steps_requested"] = wants_full_five_steps(raw_query)
         prep_ctx.state["target_route"] = target_name
@@ -309,6 +340,7 @@ class CoordinatorAgent(BaseAgent):
                         "isAiGenerated": False,
                         "respondingAgent": "security",
                         "respondingRoom": "security",
+                        **gap_meta,
                     }
                     yield Event(
                         invocation_id=ctx.invocation_id,
@@ -371,6 +403,7 @@ class CoordinatorAgent(BaseAgent):
                 metadata = {
                     **source_metadata(usage),
                     **agent_meta,
+                    **gap_meta,
                     "latencyMs": round((time.perf_counter() - local_t0) * 1000),
                 }
                 yield Event(
@@ -492,7 +525,7 @@ class CoordinatorAgent(BaseAgent):
                     "respondingAgent": str(ctx.session.state.get("responding_agent") or _default_agent_meta(target_name, False)["respondingAgent"]),
                     "respondingRoom": str(ctx.session.state.get("responding_room") or _default_agent_meta(target_name, False)["respondingRoom"]),
                 }
-                metadata = {**source_metadata(usage), **agent_meta}
+                metadata = {**source_metadata(usage), **agent_meta, **gap_meta}
                 if target_name in {"direct_specialist_agent", "personas_agent"} or ctx.session.state.get("direct_role_card") is True:
                     metadata.update({
                         "sourceMode": "deterministic_no_ai",

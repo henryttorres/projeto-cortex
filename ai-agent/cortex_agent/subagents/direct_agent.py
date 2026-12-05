@@ -32,7 +32,20 @@ def _gap_lines(state: Any) -> str:
     return f"Encontrei {len(gaps)} lacuna(s) registrada(s) nesta disciplina ({summary})."
 
 
+def _profile_line(state: Any) -> str:
+    profile = str(state.get("cortex_profile", "") or "").strip().lower()
+    if profile == "admin":
+        return "_Modo Admin: você é o operador/auditor do escritório, não um aluno._\n\n"
+    if profile == "student":
+        return "_Modo Aluno simulado: respondo como no portal do estudante (socrático, sem gabarito)._\n\n"
+    return ""
+
+
 def build_role_card(role: str, state: Any) -> str:
+    return _profile_line(state) + _build_role_card_body(role, state)
+
+
+def _build_role_card_body(role: str, state: Any) -> str:
     subject = str(state.get("cortex_subject_name", "") or "esta disciplina")
     query = str(state.get("cortex_query", "") or "").lower()
     chunk_count = int(state.get("cortex_rag_chunk_count", 0) or 0)
