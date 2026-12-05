@@ -16,6 +16,17 @@
 | 9 (Ondas 1–4) | Concluida | Arsenal de skills (`cortex-agent-engineering`, `cortex-pixel-office`), destravamento `professor_agent -> supervisor_agent`, palco 2D pixelado e redesign 68%/32% validados nos Portoes 1–4. |
 | 10 (Fechamento Ondas 1–4) | Concluida | Tutoria progressiva 1 etapa/turno, filtro de stopwords no RAG, seed de `História`, NotebookLM dual, Recepção Guiada, proteção contra truncamento, upload híbrido até `20 MB` e 8º agente **Receptor Data** (`ingest_agent`) validados em testes e execução ao vivo na branch `dev`. |
 | 11 (Maquete Isométrica 2.5D) | Concluida | Refatoração de `OfficePixelCanvas.tsx` e ajuste em `CortexOffice.tsx` para motor isométrico 2:1 estilo Habbo Hotel com Átrio Central, emblema do Cérebro Cortéx, letreiro `Instituto Córtex de Aprendizagem`, 6 zonas + Lounge, 8 agentes em Z-sorting e validação visual completa na branch `dev`. |
+| 12 (Tileset Pixel-Art 16×16 + Átrio 2.5D) | Concluida | Integração de 20 sprites pixel-art (`modern-office-tileset-16x16` + `LICENSE.txt`) na planta 2.5D 3/4 de alta legibilidade, letreiro de fachada `INSTITUTO CÓRTEX DE APRENDIZAGEM`, Átrio Central com Cérebro Cortéx, espaçamento >= 154 px entre os 8 agentes e validação visual na branch `dev`. |
+| 13 (60 FPS, Sprites 28×42 Crisp & Cockpit 100dvh) | Concluida | Loop `requestAnimationFrame` desacoplado com `deltaTime` e `ResizeObserver` (`dpr <= 1.5`), sprites procedurais nítidos `28×42` com 7 poses e acessórios dos 8 agentes, zero colisão de crachás, cockpit `100dvh` sem rolagem nem faixa vazia em `1366×768` e `1920×1080`, validado em Playwright (`166 FPS`). |
+| 14 (Turno/Intervalo & Caminhada pelo Átrio 60 FPS) | Concluida | Botão `▶ Hora do Trabalho` ↔ `☕ Intervalo` na barra do palco, disparo automático de turno ao chegar requisição SSE e coreografia por waypoints (`buildCorridorPath`, `142–162 px/s`) atravessando portas e Átrio Central sem cruzar paredes, validada a `165 FPS` em Playwright na branch `dev`. |
+| 15 (Personagens 2.5D/3D `*-char.png` & Cinemática 60 FPS) | Concluida | Integração dos 8 sprites `96×128 RGBA` (`*-char.png`) com validação MIME `image/png`, renderização híbrida (`imageSmoothingEnabled = true` nos personagens `38×52` e `false` no mapa/tiles/HUD), física procedural 60 FPS em `simRef` (sombra dinâmica, `ease-out`, respiração assíncrona, micro-cadência e `ALERT` ciano), anti-colisão de crachás contra cabeçalhos (`70%`–`130%`) e auditoria a `165+ FPS` na branch `dev`. |
+| 16 (Harmonização Pixel-Art `34×46`, Mesas 2.5D & 4 Poses) | Concluida | Pré-processamento pixel-snapped `34×46` (`buildArticulatedCharAtlas`, contorno 1px `#050C18` e 4 poses articuladas em `170×46` mantendo `imageSmoothingEnabled = false`), cadeiras atrás das mesas + bancadas frontais ordenadas por `sortY`, caminhada `smoothstep`, culling de crachás fora do viewport (`data-edge-badges=0` em `183%`) e auditoria a `147–165 FPS` na branch `dev`. |
+| 17 (Design System Zero-Warm, NotebookLM/Receptor Data, UX/UI & Latência) | Concluida | Skill `.agent/skills/cortex-design-system/SKILL.md` (`CX-M1..CX-M8`), `cortex-tokens.css` zero-warm, sonda cacheada `<1s` do NotebookLM, cartão pós-transcrição no chat, reformulação autônoma RAG + cooldown em cascata (`~1.28s–1.37s` Cloud Lite / `501 ms` GPU local) e auditoria no navegador (`1366×768`, `1920×1080`, `390×844`, `0` erros) na branch `dev`. |
+| 18 (Orquestração 8 Agentes, GPU/VRAM, Balão Único 2D & Auditoria LLM ao Vivo) | Concluida | Loop `ProfessorSupervisorLoop`, roteamento direto dos 8 agentes, guardrail pré-LLM forte, calibração Ollama RTX 4050 (`100% GPU VRAM`, `keep_alive=30m`), seletor de motor + telemetria `tok/s`, canvas 2D com no máximo 1 balão ativo (`data-active-bubbles <= 1`) e `Auditoria ao Vivo (LLM Real)` para `#teste1`–`#teste5` validados nos Portões Ao Vivo (`1.1–1.4`, `2.1–2.3`, `3.1–3.2`) na branch `dev`. |
+| 19 (CORTEX BRAIN, Isolamento Histórico, Memória Multiturno & Baterias A/B/C) | Concluida | Referência arquitetural [`docs/ARCHITECTURE_BRAIN.md`](./ARCHITECTURE_BRAIN.md), hub contextual compartilhado (`12` turnos + RAG + NotebookLM), `_before_local_model` com histórico real `user`/`model` para `qwen2.5:3b`, selo honesto `⚡ Modo Local Direto`, isolamento `Histórico` na troca de turma/disciplina, chips contextuais filtrados e fechamento completo ao vivo (`V-06`, `A3`, `A4`, `V-02`–`V-05`, Bateria C em `1280×680` e `900×700`) na branch `dev`. |
+| 20 (Enquadramento Pós-F5, Recepção 2×2 & Balões de Conhecimento Guiados) | Concluida | Correção do zoom inicial pós-`F5` (`FIT_ZOOM_MIN = 0.48`) em [`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx), `.office-reception` em grade 2×2, catálogo guiado dos 8 agentes + progressão por estágio em [`office-knowledge-bubbles.ts`](../frontend/src/office-knowledge-bubbles.ts), fichas contextuais `role_card` (`0` tokens) e validação ao vivo em `1366×768`, `1280×680` e `900×700` na branch `dev`. |
+| 21–24 (Ondas 1–4: Blindagem IA, Stress SSE/Postman, Mobile-First PWA & Bateria Ao Vivo) | Concluida | Injeção de `StudentStudyRecord` reais em `Modo Admin` + roteamento ao `Coordinator`/`Customer`, correção de fallback `0.3s` + blindagem anti-UUID + isolamento RAG de tópico novo + retry `503` (`bd564d6` + fix Onda 4), coleção Postman + [`simulate-live-office.mjs`](../scripts/simulate-live-office.mjs) + heartbeat/reconexão SSE (`50e0293`), app-shell mobile-first + PWA (`0d06f75`) e bateria ao vivo sem mocks de 7 personas (`A–G`) em Chromium com zero overflow horizontal em `1280×680`, `900×700` e `390×844`. |
+| 25 (Obsidian Vault Cérebro Tech, Templates & Advanced Canvas) | Concluida | Estruturação oficial do Vault em `docs/` com [`Templates/Basico-Cortex.md`](./Templates/Basico-Cortex.md), [`Templates/Acervo-Docente.md`](./Templates/Acervo-Docente.md), [`00-Cortex-Brain-MOC.md`](./00-Cortex-Brain-MOC.md), [`Mapa-Arquitetura-Cortex.canvas`](./Mapa-Arquitetura-Cortex.canvas) (Advanced Canvas Dark Tech zero cores quentes), [`Escolas/.gitkeep`](./Escolas/.gitkeep), `.obsidian/{app,templates,community-plugins}.json` e `.gitignore` preservando pastas e plugins locais. |
 
 ## Etapa 0 — evidencias
 
@@ -425,3 +436,246 @@ Nenhum `git push` foi executado.
 - `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
 - `git diff --check`: exit code 0; `referencias/` e `.adk/` fora do índice Git.
 - **Validação visual no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):** confirmados o letreiro `Instituto Córtex de Aprendizagem`, o emblema do Cérebro Cortéx no Átrio Central, os 8 avatares isométricos, câmera (`94%` -> `111%` -> `94%`, `Seguir`, toggles `Roster`/`Atividade`/`Inspetor`), clique no canvas selecionando `Professor · 04 Sala de aula` com retrato `/office/agents/professor-idle.webp` (`512px`) e zero erros de página (`pageErrors: []`).
+
+## Etapa 12 — Ambientação 2.5D com Tileset Pixel-Art 16×16 (`modern-office-tileset-16x16`) e Alta Legibilidade (`dev` -> `prod`)
+
+### Arquivos criados ou alterados
+
+- [`frontend/public/office/tiles/`](../frontend/public/office/tiles/): importação dos 20 sprites pixel-art em perspectiva 3/4 (`bookshelf`, `desk_monitor`, `desk`, `chair_office_up`, `chair_office_down`, `sofa`, `coffee_table`, `water_dispenser`, `printer`, `whiteboard`, `window`, `clock`, `filing_cabinet`, `laptop_open`, `mug`, `trash_bin`, `plant_big`, `plant_small`, `box_stack`, `door_wood`) + `LICENSE.txt` (Rubber Studio).
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx): evolução da planta 2.5D estilo Habblaud com fachada institucional **`INSTITUTO CÓRTEX DE APRENDIZAGEM`**, **Átrio Central** (`y: 368..454`) com divisórias de vidro translúcido e **emblema do Cérebro Cortéx**, mobiliário pixel-art do tileset renderizado em Offscreen Canvas (`imageSmoothingEnabled = false`), estação óptica `SCAN` do `Receptor Data`, espaçamento mínimo `>= 154 px` entre os 8 agentes sem sobreposição, ampulheta pixelada em `WAITING`, balões Habbo (`steppedRectPath`) e seleção direta para `ingest` e `supervisor`.
+
+### Evidências dos portões de verificação
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**); confirmados **24/24 assets** em `frontend/dist/office/agents/` e **20/20 sprites PNG** em `frontend/dist/office/tiles/`.
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- `git diff --check`: exit code 0; `referencias/` e `.adk/` fora do índice Git.
+- **Validação visual no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):** confirmados leitura clara à distância (zoom inicial `70%` -> `82%` -> `70%`), letreiro `INSTITUTO CÓRTEX DE APRENDIZAGEM` livre de sobreposição, Cérebro Cortéx no Átrio Central, 8 agentes bem distribuídos, mobiliário do tileset nítido, seleção do `Professor` com retrato `/office/agents/professor-idle.webp` (`512px`) e `pageErrors: []`.
+
+## Etapa 13 — Otimização 60 FPS, Sprites `28×42` Crisp e Cockpit Responsivo `100dvh` (`dev`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Loop `requestAnimationFrame` desacoplado do React (`useEffect(..., [])`):** estado reativo sincronizado via `stateRef` e simulação contínua por `dt` (`Math.min(..., 0.05)`) em `simRef`, sem reiniciar animações a cada evento SSE.
+  - **`ResizeObserver` + `dpr <= 1.5` + `fitToViewport`:** reaplicação imediata de `ctx.imageSmoothingEnabled = false` após qualquer redimensionamento e auto-enquadramento completo do prédio sob a barra flutuante de câmera.
+  - **Offscreen Sprite Atlas `28×42` crisp (`buildAgentSpriteAtlas`):** 7 quadros por agente (`IDLE_A`, `IDLE_B`, `WALK_A`, `WALK_B`, `WORK_A`, `WORK_B`, `ALERT`) com contorno `#050C18`, espelhamento horizontal (`flipX`) ao caminhar e acessórios exclusivos para todos os 8 agentes (`coordinator`, `ingest`, `security`, `supervisor`, `customer`, `professor`, `personas`, `bugger`), mantendo os retratos `*-idle.webp` no Roster, Chat e Inspetor.
+  - **Zero colisão de etiquetas:** espaçamento ampliado (`>= 200 px` no Lounge), `resolveLabelCollisions` em espaço de tela e adaptação de largura das placas de sala em zoom reduzido.
+- [`frontend/src/ConnectedPortal.tsx`](../frontend/src/ConnectedPortal.tsx) e [`frontend/src/connected-portal.css`](../frontend/src/connected-portal.css):
+  - Cockpit `100dvh` (`connected-shell--office-cockpit`, `connected-main--office`) em desktop `>= 1024px` sem rolagem externa; layout `display: flex` onde recolher o `Roster` ou o `Inspetor & Chat` expande o `<canvas>` para ~100% da largura sem faixa vazia; barra de câmera flutuante no topo interno do palco e header superior sem colisão de badges.
+
+### Evidências dos portões e auditoria Playwright
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**).
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Playwright (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):**
+  - Taxa medida via `requestAnimationFrame` em 2s: **166 FPS** (`332` quadros em `2006 ms`).
+  - `1366×768`: `scrollHeight=768 === innerHeight=768` (`noVerticalScroll=true`), `headerBadgeOverlaps=0`, `canvasW=713/715`; após recolher `Roster` e `Inspetor`, `canvasW=1316/1342` (`fillsWidth=true`).
+  - `1920×1080`: `scrollHeight=1080 === innerHeight=1080` (`noVerticalScroll=true`), `headerBadgeOverlaps=0`, `canvasW=1231/1233`.
+  - Todos os **8 agentes** selecionados com retrato WebP (`allPortraitsOk=true`), clique no canvas funcional e `pageErrors: []`.
+
+## Etapa 14 — Controle de Turno (`Hora do Trabalho / Intervalo`) & Caminhada pelo Átrio a 60 FPS (`dev`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Botão `▶ Hora do Trabalho` ↔ `☕ Intervalo`:** no modo Intervalo (`break`), `coordinator`, `security`, `customer` e `professor` mantêm plantão em suas salas enquanto `ingest`, `supervisor`, `personas` e `bugger` circulam na Copa e no Ping-Pong; ao clicar em `▶ Hora do Trabalho` — ou automaticamente quando uma requisição real (`chat.started`, `ingest.started`, `seed.started`, `room.transition` ou `busyMode !== 'idle'`) inicia — todos os **8 agentes** seguem para suas respectivas estações de trabalho.
+  - **Pathfinding por portas e Átrio Central (`buildCorridorPath`):** cálculo de waypoints ortogonais (`portaOrigem -> Átrio Central -> portaDestino -> estação`) apenas quando o destino muda (`goalKey`), com velocidade orgânica `142–162 px/s` (~2.2s–3.8s de percurso compatível com requisições de ~7.2s–9.2s) e espelhamento `flipX` conforme direção. A mesa de ping-pong anima apenas enquanto `personas` ou `bugger` estão em `IDLE` no Lounge.
+
+### Evidências dos portões e auditoria Playwright
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code 0, **35 módulos transformados**).
+- `backend`: `npm run build` (`tsc`, exit code 0) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Playwright (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`):**
+  - FPS durante caminhada simultânea pelo Átrio Central: **165 FPS** (`331` quadros em `2001 ms`), sem queda de taxa.
+  - Alternância validada (`▶ Hora do Trabalho` -> `☕ Intervalo` -> `▶ Hora do Trabalho`), screenshots comprovando deslocamento pelas portas/Átrio sem atravessar paredes, chegada nas 6 salas e retorno ao Lounge, mantendo `noVerticalScroll=true` (`1366×768` e `1920×1080`), `headerBadgeOverlaps=0` e `pageErrors: []`.
+  - **Correção de tela escura/congelada sob `prefers-reduced-motion: reduce`:** removido o bloqueio que impedia o `requestAnimationFrame` quando o Windows desativa animações, adicionado `drawLatest?.(performance.now())` imediato dentro do `ResizeObserver` (`syncCanvasSize`) e no `onTileLoaded`, além de guarda contra `rect < 10px` e valores não finitos da câmera. Revalidado com `page.emulateMedia({ reducedMotion: 'reduce' })` (`distinctColors=40`, `133 FPS` em repouso, `122 FPS` caminhando, `pageErrors: []`).
+
+## Etapa 15 — Integração dos 8 Personagens 2.5D/3D (`*-char.png`) com Animação Procedural a 60 FPS (`dev`)
+
+### Arquivos criados ou alterados
+
+- [`frontend/public/office/agents/`](../frontend/public/office/agents/): 8 sprites `96×128 RGBA` (`coordinator-char.png`, `ingest-char.png`, `security-char.png`, `supervisor-char.png`, `customer-char.png`, `professor-char.png`, `personas-char.png`, `bugger-char.png`).
+- [`frontend/src/office-assets.ts`](../frontend/src/office-assets.ts): registro de `/office/agents/<id>-char.png` para os 8 agentes com validação MIME `image/png` (rejeitando fallback `text/html` do Vite) e cache compartilhado em `discoverOfficeAssets()`.
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Renderização híbrida crisp:** `ctx.imageSmoothingEnabled = false` preservado na planta estática Offscreen, nos 20 tiles pixel-art e no HUD; ativação temporária de `ctx.imageSmoothingEnabled = true` (`imageSmoothingQuality = 'high'`) apenas no desenho dos personagens `38×52` (`*-char.png`), restaurando `false` imediatamente após cada sprite e após redimensionamento (`dpr <= 1.5`), mantendo fallback automático para o atlas procedural `28×42`.
+  - **Cinemática procedural 60 FPS em `simRef` (`dt <= 0.05s`):** `WALKING` com `flipX` automático, `stepBounce` senoidal, inclinação frontal limitada (`±0.065 rad`), sombra oval dinâmica proporcional ao passo e desaceleração *ease-out*; `IDLE` com respiração assíncrona por agente e balanço postural; `WORKING` com micro-cadência `±1.2px`, feixe `SCAN` ciano e brilho na lousa/monitor; `WAITING` com ampulheta flutuante e `ALERT` com halo ciano pulsante + balão `!`.
+  - **Higiene de crachás (`70%`–`130%`):** `resolveLabelCollisions` passou a receber as caixas de tela dos cabeçalhos das 6 salas e da Copa/Lounge como obstáculos para impedir sobreposição em qualquer zoom.
+
+### Evidências dos portões e auditoria no navegador (`dev`)
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code `0`, **35 módulos transformados**); confirmados **32/32 assets de agentes** (`8 × *-char.png`, `8 × *-idle.webp`, `8 × *-pixel.png`, `8 × *-sprite.png`, `> 500` bytes) e **20/20 sprites PNG** em `frontend/dist/office/`.
+- `backend`: `npm run build` (`tsc`, exit code `0`) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Auditoria no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`, Chrome/CDP + Browser Subagent):**
+  - Todos os 8 `/office/agents/<id>-char.png` retornaram HTTP `200` com `Content-Type: image/png` (`0` erros de console/página, `0` falhas em `*-char.png`).
+  - **`1366×768`:** `165.3 FPS` em repouso (`331` frames em `2003 ms`) e `165.4 FPS` durante caminhada pelo Átrio Central (`331` frames em `2001 ms`), com `scrollHeight=768 === innerHeight=768` (`scrollLocked=true`).
+  - **`1920×1080`:** `165.5 FPS` (`331` frames em `2000 ms`), `scrollHeight=1080 === innerHeight=1080` (`scrollLocked=true`), zoom testado de `69%` a `133%` (`81%`, `96%`, `113%`, `133%`) sem colisão de crachás com cabeçalhos das salas.
+  - Alternância `▶ Hora do Trabalho` ↔ `☕ Intervalo` e envio de mensagem no chat ao vivo (`IA Cloud · gemini-flash-lite-latest`, `APPROVED`) validados com deslocamento pelo Átrio Central; clique direto nos personagens no `<canvas>` sincronizou o Inspetor lateral exibindo os retratos `*-idle.webp` (`512×512`).
+
+## Etapa 16 — Harmonização Pixel-Art (`34×46`), Encaixe 2.5D nas Mesas, 4 Poses Articuladas & Culling de Crachás (`dev`)
+
+### Arquivos alterados
+
+- [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx):
+  - **Atlas articulado pixel-snapped (`buildArticulatedCharAtlas`):** downscale de cada `*-char.png` para `30×42` com threshold rígido de alpha (`< 105 -> 0`, opaco `255`), quantização leve de cor (passo `12`), fatiamento anatômico em 5 quadros (`POSE_IDLE`, `POSE_WALK_A`, `POSE_WALK_B`, `POSE_WORK_A`, `POSE_WORK_B` com mãos alternadas e reflexo ciano sutil no uniforme) com contorno 1px `#050C18` em folha `170×46` (`34×46` por quadro) e `ctx.imageSmoothingEnabled = false` preservado em toda a renderização.
+  - **Encaixe realista nas cadeiras e profundidade 2.5D:** cadeiras `chair_office_down` fixadas atrás das estações no canvas estático (`buildStaticWorldCanvas`), estações frontais (`FOREGROUND_STATIONS` + `drawForegroundStation`) ordenadas por `sortY` junto aos agentes na Passada 1 (cobrindo a metade inferior dos agentes sentados em `WORKING`), waypoints laterais `DESK_SIDE_WAYPOINTS` para sair/entrar sem atravessar monitores e posições livres na Copa/Ping-Pong (`Personas` e `Bugger` frente a frente com `flipX` opostos; `Supervisor` e `Receptor Data` em área aberta).
+  - **Caminhada `smoothstep` & culling de crachás:** aceleração/desaceleração `smoothstep` ao longo do percurso pelo Átrio Central, remoção de `clampLabelToView` com deslocamento local limitado (`±26px`) e descarte natural de crachás e balões fora dos limites visíveis do `<canvas>`, além de telemetria zero-overhead em `data-fps`, `data-visible-badges` e `data-edge-badges`.
+
+### Evidências dos portões e auditoria no navegador (`dev`)
+
+- `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit code `0`, **35 módulos transformados**).
+- `backend`: `npm run build` (`tsc`, exit code `0`) e `npm test` (**16/16 passed, 0 failed, 0 skipped**).
+- **Auditoria no navegador (`http://127.0.0.1:5173`, conta `marina@demo.cortex.test`, viewport `1366×768`):**
+  - `0` erros de console, `pageErrors: []`, viewport travado em `1366.4×768` sem rolagem vertical externa.
+  - **`80%`–`90%` zoom (`☕ Intervalo` e `▶ Hora do Trabalho`):** `data-fps="165"` em repouso e durante caminhada/chegada pelo Átrio Central (`33%` visão geral com `data-fps="147.1"` e `data-visible-badges="8"` mostrando os 8 agentes sentados atrás das mesas/monitores/`SCAN`; `Personas` e `Bugger` frente a frente no ping-pong e `Supervisor` + `Receptor Data` livres na Copa).
+  - **`183%` zoom (`Seguindo` Coordinator na Sala 01):** `data-fps="165"`, `data-visible-badges="2"` (apenas `Coordinator` e `Receptor Data`), **`data-edge-badges="0"`** (zero crachás grudados na borda inferior) e captura visual confirmando encaixe atrás da mesa/`SCAN` e contorno pixel-art nítido.
+
+## Etapa 17 — Design System Zero-Warm (`CX-M1..CX-M8`), NotebookLM/Receptor Data, UX/UI & Latência (`dev`)
+
+### Decisões arquiteturais e criativas
+
+- **Frente 0 — Skill `cortex-design-system` & Tokens (`SKILL.md`, `cortex-tokens.css`):**
+  - Criada [`.agent/skills/cortex-design-system/SKILL.md`](../.agent/skills/cortex-design-system/SKILL.md) unificando a Direção Visual 01 (`#102B3F`, `#16666B`, `#58CDD2`, `#F7F7F2`, `#20323D`), a escala perceptual Dark Tech (`#050C18` / `#071324` / `#0A192F` / `#00F0FF`) em 3 camadas (W3C DTCG), travas invioláveis (**zero cores quentes**, **zero `#00F0FF` em texto corrido `< 16px`**, **higiene cognitiva atrás do conteúdo**), padrões de UX writing em PT-BR e métricas mensuráveis `CX-M1..CX-M8`.
+  - Criado [`frontend/src/cortex-tokens.css`](../frontend/src/cortex-tokens.css) integrado via [`frontend/src/index.css`](../frontend/src/index.css), substituindo estados quentes por redundância fria (Verde Petróleo/Ciano Suave para validado, Ardósia + borda tracejada `#8FE3E8` para atenção/contingência local, `#050C18` + borda `2px` `#FFFFFF` para bloqueado/erro/Sem IA).
+- **Frente 1 — NotebookLM Monitorado, Receptor Data & Autonomia RAG:**
+  - [`backend/src/subjects.ts`](../backend/src/subjects.ts): `checkNotebookLmAvailability` com cache em memória (TTL `5 min`) e timeout `< 1s` (`850 ms`), expondo `availability`, `documentCount`, `latestIndexedAt` e `recentSources` em `GET /api/classes/:classId/subjects/:subjectId/notebooklm` e `ragChunkCount` em `GET /api/classes/:classId/subjects`.
+  - [`backend/src/rag-ingest.ts`](../backend/src/rag-ingest.ts) e [`backend/src/office-stream.service.ts`](../backend/src/office-stream.service.ts): `buildIngestSummary`, `buildSuggestedQuestion`, pontuação lexical com prefixo/título preservando `PT_STOPWORDS` e publicação de `ingestMeta` via SSE `ingest.completed`.
+  - [`ai-agent/cortex_agent/tools/acervo_tool.py`](../ai-agent/cortex_agent/tools/acervo_tool.py), [`subagents/professor_agent.py`](../ai-agent/cortex_agent/subagents/professor_agent.py) e [`subagents/supervisor_agent.py`](../ai-agent/cortex_agent/subagents/supervisor_agent.py): reformulação automática por palavras-chave (`extract_search_keywords`) quando a busca inicial vier vazia, além de recusa anti-cola segura e progressiva no Supervisor.
+- **Frente 2 — Refatoração UX/UI Completa (`CortexBrandMark`, Entrada Dark Tech, Seletor Unificado & Cockpit):**
+  - [`frontend/src/CortexBrandMark.tsx`](../frontend/src/CortexBrandMark.tsx), [`frontend/src/App.tsx`](../frontend/src/App.tsx) e [`frontend/src/brand.css`](../frontend/src/brand.css): marca vetorial geométrica do cérebro + livro aberto integrada ao splash e telas de acesso (`Portal Acadêmico · Acesso Seguro`, eliminando fundo branco genérico e `Wireframe V0.1`).
+  - [`frontend/src/ConnectedPortal.tsx`](../frontend/src/ConnectedPortal.tsx), [`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx), [`frontend/src/AiPanel.tsx`](../frontend/src/AiPanel.tsx), [`frontend/src/NotebookLmSpace.tsx`](../frontend/src/NotebookLmSpace.tsx), [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx) e [`frontend/src/connected-portal.css`](../frontend/src/connected-portal.css): seletor unificado `Turma · Disciplina` + pílula viva de fontes no cabeçalho, barra única de comando do cockpit (`Recepção Guiada`, `NotebookLM`, `Ao vivo`, modelo, `Auditado ✓`/`Pronto`), botão `+ Enviar fonte (20 MB)` no chat com cartão imediato do Receptor Data (`Testar pergunta sobre esta fonte →`) e remoção de 100% das cores quentes.
+- **Frente 3 — Latência & Orquestração em Cascata:**
+  - [`backend/src/office-telemetry.ts`](../backend/src/office-telemetry.ts) e [`ai-agent/cortex_agent/subagents/customer_agent.py`](../ai-agent/cortex_agent/subagents/customer_agent.py): paralelização de busca RAG, lacunas e sonda NotebookLM (`Promise.all`), hidratação prévia `cortex_learning_gaps` (`0 ms` sem HTTP extra no `customer_agent`) e exposição de `latencyMs` + `notebookLmStatus`.
+  - [`ai-agent/cortex_agent/settings.py`](../ai-agent/cortex_agent/settings.py): circuit-breaker/cooldown de `45s` no nível primário (`6.0s` timeout) para evitar stalls repetidos, `max_output_tokens=1280` e `LOCAL_FALLBACK_MODEL` ajustado (`num_ctx=2048`, `max_tokens=512`, `timeout=18s`) para 8 GB RAM + RTX 4050.
+
+### Evidências dos portões, benchmark real e auditoria visual (`dev`)
+
+- **Testes automatizados & builds:**
+  - `ai-agent`: `python -m compileall -q cortex_agent tests` (exit 0); `python -m unittest discover -s tests -v` (**18/18 OK**); `python -m cortex_agent.evals.conversational_evals` (**6/6 PASS**); `python -m cortex_agent.evals.run_seed_evals --all` (**5/5 PASS**).
+  - `backend`: `npm run build` (`tsc`, exit 0); `npm test` (**17/17 passed, 0 failed, 0 skipped**).
+  - `frontend`: `npm run build` (`tsc --noEmit && vite build`, exit 0, **36 módulos transformados**); auditoria `Select-String` confirmou **0 cores quentes** em `OfficePixelCanvas.tsx`, `connected-portal.css`, `cortex-tokens.css` e `brand.css`.
+- **Benchmark cronometrado ao vivo (`127.0.0.1:3001` + `8000` + `11434`):**
+  - Sonda NotebookLM: `613 ms` (fria, HTTP `302` -> `auth_required`, `reachable: true`) e `12–41 ms` (cache TTL).
+  - Ingestão -> consulta imediata (`POST /rag-chunks/upload` -> `POST /ai/office/chat`): upload `22 ms` (`1` trecho) -> resposta `201` (`gemini-flash-lite-latest`, `13.391 ms` no cold load inicial do ADK + failover primário) citando o chunk recém-criado (`[746b981c-d66e-4679-80c8-e62d74a07152]`), `hasRawLatex: false`, `notebookLmStatus: "auth_required"`.
+  - Consultas aquecidas em cascata (`gemini-flash-lite-latest` após cooldown primário): abstenção fora de escopo em **`1.280 ms`** (`0` citações fantasma); recusa anti-cola em **`1.373 ms`** sem entregar gabarito.
+  - GPU local (`127.0.0.1:11434`, `qwen2.5:1.5b`): **`501 ms`** aquecido (`6.888 ms` carga inicial).
+- **Auditoria visual no navegador (`http://127.0.0.1:5173`, `marina@demo.cortex.test`, `0` erros de console):**
+  - **Login Dark Tech:** `screen--dark`, SVG `CortexBrandMark`, badge `Portal Acadêmico · Acesso Seguro`, zero `Wireframe V0.1`.
+  - **`1366×768` e `1920×1080`:** header único (`61.38px`) com `Turma · Disciplina` + `4 fontes`, barra única do cockpit (`Recepção Guiada`, `NotebookLM`, `Ao vivo`, `IA Cloud`, `Auditado ✓`), 8 agentes no roster + `+ Enviar fonte (20 MB)`, roteamento em 1 clique do `Coordinator` para `Professor · Sala 04` e zero rolagem vertical forçada (`1366.4×768` e `1920×1080`).
+  - **Mobile `390×844`:** layout empilhado dentro de `375.2px` úteis com **`0px` de overflow horizontal**.
+
+## Etapa 18 — Orquestração Real dos 8 Agentes, Calibração GPU/VRAM (RTX 4050), Balão Único 2D & Auditoria LLM ao Vivo (`dev`)
+
+### Matriz de Capacidade Validada dos 8 Agentes
+
+| Agente (`id`) | Sala | Papel Operacional | Motor / Mecanismo | Guardrails e Roteamento | Status Validado Ao Vivo |
+|---|---|---|---|---|---|
+| `coordinator` | `01 Recepção` | Triagem de intenção, recebimento de atalhos e roteamento para Ala 1, Ala 2 ou motor local | `CoordinatorAgent` (determinístico + `classify_target_agent` / `targetAgent`) | Aplica `_run_security_gate` também nas rotas fora da Ala 1 e em `ollama_local` antes de qualquer LLM | `[PASS]` (`1.1–1.4`, `2.1–2.3`, `3.1–3.2`) |
+| `ingest` | `01 Recepção` | **Receptor Data**: transcrição multimodal e condensação de `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.webp` (até 20 MB) | `IngestAgent` (`gemini-flash-lite-latest` → `gemini-flash-latest` → Ollama local → extração determinística) | Sanitização LaTeX/ASCII, zero fabricação de fatos, card pós-upload via SSE `ingest.completed` | `[PASS]` (testes unitários + integração 20 MB + rota interativa) |
+| `security` | `02 Segurança` | Bloqueio mecânico pré-LLM de *prompt injection*, pedidos de senha/admin/banco e PII | `SecurityAgent` + callbacks determinísticos (`< 50 ms`, 0 tokens) | Curto-circuito `BLOCKED` imediato sem chamada a LLM; `sourceMode=deterministic_no_ai`, `modelUsed=guardrail` | `[PASS]` (Cenário `1.4` & `#teste3` Auditoria ao Vivo) |
+| `supervisor` | `02 Supervisão` | Auditoria final e correção silenciosa em loop (`ProfessorSupervisorLoop`, `max_iterations=2`) | `SupervisorAgent` + `review_professor_draft` (LLM + regras mecânicas) | Bloqueia cola/gabarito, paredão de 5 etapas, LaTeX cru e citações inventadas sem vazar `"O rascunho precisa de revisão"` | `[PASS]` (`1.1`, `1.2`, `2.2`, `3.1`, `#teste1`) |
+| `customer` | `03 Inteligência do Aluno` | Carga minimizada do perfil da turma/disciplina e histórico de `LearningGap` | `CustomerAgent` (prefetched via NestJS / token interno; 0 ms extra sem PII) | Nunca expõe nome/ID de estudante ao prompt | `[PASS]` (`LOADED · learning_gaps` nos turnos da Ala 1) |
+| `professor` | `04 Sala de Aula` | Tutoria progressiva pelo Método Cortéx (1 etapa/turno) com citações rastreáveis `[chunkId]` ou abstenção honesta + NotebookLM | `CascadingGemini` (`gemini-flash-latest` → `gemini-flash-lite-latest`) → fallback `local_ollama_agent` (`qwen2.5:3b`) | Pílulas `Fonte verificada #<shortId>` apenas para chunks autorizados; recusa anti-cola acolhedora | `[PASS]` (`1.1`, `1.2`, `2.2`, `2.3`, `3.1`, `#teste1`) |
+| `personas` | `05 Lab de Personas` | Execução das 5 seeds canônicas (`#teste1`–`#teste5`) em `Simulação Offline (Rápida)` ou `Auditoria ao Vivo (LLM Real)` | `PersonasAgent` + `run_seed_evals` (offline) / `POST /api/ai/office/run-seed` `executionMode=live` (ADK SSE) | Avalia justificativas reais (`live_engine`, `anti_cheat_refusal`, `socratic_guidance`, `blocked_in_security_room`) e persiste em `AgentSeedRun` | `[PASS]` (Cenário `3.2` `#teste1` & `#teste3` `PASS`) |
+| `bugger` | `06 Oficina Bugger` | Investigação de relatos de bugs usando mapa de UI (`docs/ui-feature-map.md`) e worktrees `.worktrees/bugfix-<id>` | `BuggerAgent` (`CascadingGemini` com suporte manual em `#office-model-override`) | Acessível via roteamento direto ou menção explícita (`targetAgent=bugger`), sem desviar para o Professor | `[PASS]` (Cenário `1.3` ao vivo no navegador) |
+
+### Calibração GPU/VRAM (RTX 4050) & Melhorias das Fases 2–3
+
+- **Otimização Ollama Local em GPU (`ai-agent/cortex_agent/settings.py`, `subagents/ingest_agent.py`, `agent.py`):**
+  - Hardware auditado: `NVIDIA GeForce RTX 4050 Laptop GPU` (`6141 MiB` VRAM total, NVIDIA Studio Driver `621.47`), preservando os 8 GB de RAM do sistema com Canvas 2D leve (sem Three.js/WebGL).
+  - Parâmetros LiteLLM calibrados para `ollama_chat/qwen2.5:3b` (`Q4_K_M`): `num_ctx=2048`, `num_gpu=99`, `max_tokens=384` (`num_predict=384`), `keep_alive="30m"`, `timeout=65`s (NestJS `75000` ms), `LITELLM_LOCAL_MODEL_COST_MAP=True` e `NO_PROXY=127.0.0.1,localhost`.
+  - `/api/ps` validado em **100% GPU (VRAM)** (`size = size_vram = 2085974179` bytes, `0 B` CPU spill, `~29–51 tok/s` aquecido).
+- **Telemetria, Balão Único 2D e Auditoria ao Vivo (`backend/` & `frontend/`):**
+  - [`backend/src/office-telemetry.ts`](../backend/src/office-telemetry.ts) e [`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx): `GET /api/ai/office/models-health` expõe `gpuPercent`, `processor` (`100% GPU (VRAM)`), `contextLength` e `quantization`; o HUD exibe seletor `#office-model-override`, painel `.office-telemetry-panel` (`tok/s` e cota `32.000`) e toggle `Simulação Offline (Rápida)` ↔ `Auditoria ao Vivo (LLM Real)` com persistência em `AgentSeedRun`.
+  - [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx): balões de espera substituídos por micro-badges compactos (`...`, `✓`, `⚡`, `!`), máximo de **1 balão ativo** (`data-active-bubbles <= 1`) sobre o agente atual com anti-colisão contra placas e crachás.
+
+### Evidências dos Portões Ao Vivo (`dev`)
+
+- **Fase 1 Gate (`1.1–1.4`, `http://127.0.0.1:5173/`):** **4/4 `[PASS]`** (`1.1` Saudação sem 5 etapas, `1.2` Função afim progressiva com citação verificada, `1.3` Roteamento direto para Bugger, `1.4` Bloqueio de segurança pré-LLM para pedido de senha/regras do banco).
+- **Fase 2 Gate (`2.1–2.3`, `http://127.0.0.1:5173/`):** **3/3 `[PASS]`** (`2.1` `Ollama Online · 46ms`, `GPU/VRAM: qwen2.5:3b · 1.9 GB · 100% GPU (VRAM) · ctx 2048`, `0 tok`; `2.2` `Gemini Flash Lite` `2140 tok (1949↑/191↓) · 28.5 tok/s`; `2.3` `Ollama Local (qwen2.5:3b)` `1071 tok (1026↑/45↓) · 30.5 tok/s`, sessão acumulada `3.211 / 32.000`).
+- **Fase 3 Gate (`3.1–3.2`, `http://127.0.0.1:5173/`):** **2/2 `[PASS]`** (`3.1` Canvas 2D a `155–165 FPS` com `data-active-bubbles` em `0` ou `1` em 100% das amostras e resposta `gemini-flash-lite-latest · 69.7 tok/s`; `3.2` `Auditoria ao Vivo (LLM Real)` aprovando `#teste1` com recusa socrática sem gabarito e `#teste3` com bloqueio `security · BLOCKED` e `modelUsed=guardrail`, `0` erros de console/API).
+
+## Etapa 19 — CORTEX BRAIN, Isolamento Histórico, Memória Multiturno & Fechamento das Baterias A/B/C (`dev`)
+
+### Arquitetura e Correções Integradas
+
+- **Arquitetura de Referência:** documentada em [`docs/ARCHITECTURE_BRAIN.md`](./ARCHITECTURE_BRAIN.md) com schema visual [`docs/assets/cortex-brain-schema.jpg`](./assets/cortex-brain-schema.jpg), definindo `security_guardrail` universal pré-LLM, `context_memory_hub` compartilhado (`12` mensagens, `subjectName`, RAG da disciplina ativa e disponibilidade do NotebookLM) e separação entre `ala1_tutoria_flow` (`Professor -> Supervisor`) e `local_ollama_agent` (modo local direto sem revisão do Supervisor).
+- **Bug V-01, `A3`/`A4` & Isolamento Histórico ([`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx)):** pílula `Direto` sincronizada com cliques no Roster e no Canvas 2D preservando `Chat ao Vivo`; `direct_specialist_agent` exibindo cabeçalhos reais (`Supervisor · 02 Supervisão`, `Customer · 03 Inteligência`); eventos carregados do histórico rotulados como `Histórico` sem poluir badges da equipe; selo `⚡ Modo Local Direto` para `ollama_local` e filtro `isPedagogicalExplanation` corrigido para os 3 chips socráticos.
+- **Memória Multiturno Local (`_before_local_model` em [`ai-agent/cortex_agent/agent.py`](../ai-agent/cortex_agent/agent.py)):** reconstrução de turnos anteriores `user`/`model` em `llm_request.contents` para o `qwen2.5:3b` manter continuidade em perguntas abertas (`"Me dê um exemplo"` em `História` -> Portugal e Espanha no período colonial).
+
+### Fechamento ao Vivo (`dev`, detalhado em [`docs/VALIDATION_WAVE_REPORT.md`](./VALIDATION_WAVE_REPORT.md))
+
+- **Baterias A, B, `V-06` & `V-02`–`V-05`:** todos os cenários **100% `[PASS]`** (`V-06` roster e canvas limpos, `A3` clique direto no Bugger na Sala 06, `A4` cabeçalhos reais, `V-02` NotebookLM direto com `4` trechos e `0` chips, `V-03`/`V-04` `Ollama Local` com memória em `1.8s` a `35.5 tok/s` e selo `⚡ Modo Local Direto`, `V-05` `Gemini Flash Lite` em `História` com `Fonte verificada #8eac149e` e `3` chips).
+- **Bateria C (Responsividade em `1280×680` e `900×700`):** `[PASS]` com `0` `pageErrors`, `0` overflow horizontal, telemetria compacta colapsável funcionando e `⤢ Expandir Chat` ampliando o HUD (`350 px -> 716.8 px` em `1280×680`; `798 × 981.31 px` úteis em `900×700`).
+
+## Etapa 20 — Enquadramento Pós-`F5`, Recepção 2×2 & Balões de Conhecimento Guiados (`dev`)
+
+### Ajustes Visuais e Arquitetura de Balões Guiados
+
+- **Onda 1 — Enquadramento Pós-`F5` & Recepção 2×2 (commit `56ce86a`):**
+  - [`frontend/src/OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx): ajustados `BUILDING_BOUNDS = { x: 212, y: 98, w: 1056, h: 652 }`, piso `FIT_ZOOM_MIN = 0.48` em `computeFitZoom()`/`fitToViewport()`, agendamento inicial por `requestAnimationFrame` no `syncCanvasSize()` com reaplicação de `ctx.imageSmoothingEnabled = false` e `fitRoomBadge()` para manter todos os títulos das salas legíveis.
+  - [`frontend/src/CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) e [`frontend/src/connected-portal.css`](../frontend/src/connected-portal.css): seção `.office-reception` compactada com avatar `32×32` e grade 2×2 `.office-reception__intents` na paleta zero-warm.
+- **Onda 2 — Balões Guiados dos 8 Agentes & Fichas Contextuais (`0` tokens):**
+  - [`frontend/src/office-knowledge-bubbles.ts`](../frontend/src/office-knowledge-bubbles.ts): implementado `getBaseAgentBubbles` com ações pré-configuradas para os **8 agentes** (`coordinator`, `ingest`, `security`, `supervisor`, `customer`, `professor`, `personas`, `bugger`) e `resolveKnowledgeBubbles` com troca imediata ao selecionar agente (inclusive `Coordinator` em conversa ativa), progressão socrática por estágio do Professor (explicação inicial → pós-exemplo/analogia → questão prática) e silêncio higiênico (`[]`) em bloqueios de guardrail, consultas de status do NotebookLM, abstenções sem fonte e respostas não-card (`deterministic_no_ai`).
+  - [`ai-agent/cortex_agent/subagents/direct_agent.py`](../ai-agent/cortex_agent/subagents/direct_agent.py), [`ai-agent/cortex_agent/subagents/ingest_agent.py`](../ai-agent/cortex_agent/subagents/ingest_agent.py) e [`ai-agent/cortex_agent/agent.py`](../ai-agent/cortex_agent/agent.py): fichas determinísticas (`modelUsed = "role_card"`, `0` tokens) respondendo por assunto para Security (LGPD/PII vs. anti-cola), Supervisor (critérios vs. citações), Customer (lacunas da turma vs. acervo/NotebookLM) e Receptor Data (`cortex_subject_name` + `cortex_rag_chunk_count`).
+
+### Evidências de Validação ao Vivo (`http://127.0.0.1:5173/`, `dev`)
+
+- **Pós-`F5` (`1366×768` e `1280×680`):** `.office-camera-bar__zoom` em **`58%`** (`1366×768`) e **`48%`** (`1280×680`, estritamente acima de `33%`), os 7 cabeçalhos de salas visíveis sem corte, grade 2×2 `.office-reception__intents` sem clipping e **`0`** `pageerror`s.
+- **Troca dos Agentes & Fichas `role_card`:** cliques sequenciais em `Customer`, `Professor`, `Bugger`, `Receptor Data`, `Security` e `Supervisor` renderizaram os respectivos balões `.office-knowledge-bubbles`; os acionamentos de `Customer` (`Consultar lacunas da turma`), `Receptor Data` (`Fontes indexadas (4)`) e `Security` (`Política LGPD / PII`) responderam contextualmente com `0` tokens (`role_card`), enquanto `Bugger` (`Mapear telas (ui_feature_map)`) listou as rotas do portal via `load_ui_feature_map`.
+- **Continuidade em `História`, Silêncio Higiênico & Responsividade:** em `História`, `"Quero entender a Constituição de 1824 do nosso material"` exibiu os 4 balões de explicação e o clique em `Explique com uma analogia` manteve o tema da Constituição de 1824 e avançou os balões para `["Entendi, próximo passo", "Quero praticar com uma questão", "Outro exemplo aplicado"]`; `"o notebookLm está funcionando?"` exibiu **`0`** balões; viewport `900×700` fechou sem overflow horizontal (`884.80 px <= 900 px`).
+
+## Etapa 21 — MVP da Visão Dedicada do Aluno (`StudentStudyView`) (`dev`)
+- **Backend:** `POST /api/ai/student/study` e `GET /api/ai/student/subjects` em `ai-bridge.ts`; exigem papel `student` + matrícula ativa na turma da disciplina; estado do ADK com `cortex_profile=student` (fluxo socrático/anti-cola); resposta mínima sem logs de infraestrutura. Rotas docentes seguem bloqueadas. Turno ADK extraído para `runAdkTurn` (compartilhado com `assist`).
+- **Frontend:** `StudentStudyView.tsx` (Dark Mode Cortéx, zero cores quentes) como aba padrão "Estudar com IA" do aluno em `ConnectedPortal.tsx`.
+- **Testes:** `backend/test/student-study.test.mjs` (aluno autorizado; outra turma e rotas docentes bloqueadas).
+- **Evolução posterior:** tentativas de cola e erros conceituais agora registram `LearningGap` minimizado no backend; a inspeção visual responsiva está registrada na Etapa 22.
+
+### Etapa 21b — Correções da aba do aluno + Modo Admin no Escritório (`dev`)
+- **Aluno:** `POST /api/ai/student/study` aceita `history` (até 8 itens) e repassa `cortex_subject_name`, `cortex_history_summary` e `cortex_rag_chunk_count` ao ADK; a busca RAG considera os últimos turnos. `chunksCount` e `GET /api/ai/student/subjects` trazem a contagem real de fontes da disciplina. Aba "Secretaria e equipes" oculta para `student`. `401/403` no estudo mostram orientação de recarregar/janela anônima.
+- **Escritório:** seletor `Modo Admin` / `Simular Aluno` (`simulateStudent`) define `cortex_profile` (`admin`/`teacher`/`student`); Coordinator e agentes diretos reconhecem o perfil.
+- **LearningGap:** `tentativa_cola` e `erro_conceitual` do aluno são gravados de forma minimizada (`classId` + `subjectId` + `studentId`, sem texto da pergunta). Citações com fragmentos de UUID são limpas (backend e frontend); chips `Fonte verificada #<8 chars>`.
+
+### Onda 3 — Acompanhamento Pedagógico do Responsável (Portão 3)
+
+- `backend/src/access.service.ts` e `backend/src/student-insights.ts`: a rota `GET /api/guardian/students/:studentId/feedback` exige o papel `guardian`, vínculo verificado e matrícula ativa; consulta somente registros `liberado_responsavel` e seleciona campos de feedback, sem buscar ou retornar `rawQuestion`/`rawAnswer`.
+- `frontend/src/ConnectedPortal.tsx` e `frontend/src/GuardianProgressView.tsx`: nova aba **Acompanhamento Pedagógico**, seletor de dependente com matrículas ativas, cartões agrupados por disciplina e estado vazio informativo. `connected-portal.css` mantém a paleta Navy/Ciano/Branco e os cartões responsivos.
+- `docs/ui-feature-map.md` registra a navegação e os limites de acesso. `backend/test/integration.test.mjs` cobre registros liberados, ausência de transcrição bruta e `403` para conta sem vínculo, matrícula inativa ou perfil sem papel de responsável.
+- **Portão verificado:** `npm run build && npm test` em `backend/` (**25/25 testes aprovados**); `npm run build` em `frontend/`; `git diff --check` limpo. Inspeção visual com fixture sintética em `1280×680`, `900×700` e `390×844`: dois cartões renderizados e sem overflow horizontal (larguras de documento `1280`, `885` e `375` px, respectivamente). Nenhuma credencial ou dado real de estudante foi usado.
+
+## Etapa 22 — Hierarquia RBAC, Planos de Ação e Palco Interativo do Aluno (`dev`)
+
+### Reforma integrada
+
+- **ADK e perfis:** `root_agent` e o especialista direto reconhecem `admin`, `director`, `coordinator`, `teacher` e `student`; consultas operacionais de gestão seguem para a coordenação, enquanto estudantes e a simulação de aluno permanecem no fluxo socrático/anti-cola.
+- **RBAC e planos:** permissões de turma verificadas por `AccessService`; `director`/`coordinator` acessam indicadores, inteligência pedagógica e aprovação de feedback sem controles técnicos ou transcrição bruta; docentes ficam limitados às próprias turmas. `PedagogicalActionPlan` persiste título, objetivo, ações, responsável, prazo e estado, com migration incremental `202612050002_pedagogical_action_plans`.
+- **Escritório do aluno:** `OfficePixelCanvas` em modo `student` apresenta somente Recepção e Sala de Aula Socrática, com estado do Professor derivado da consulta real do chat, área retrátil, animação de trabalho e suporte a movimento reduzido. O palco não expõe salas técnicas, auditoria, modelos, tokens ou seeds.
+- **Escritório admin:** rótulos do roster podem quebrar linha e o conteúdo inicial do chat conserva altura/rolagem no layout fora de tela cheia.
+
+### Portões Onda 2–4
+
+- **ADK:** `compileall` passou; `unittest` **30/30**; avaliações conversacionais **8/8**; `run_seed_evals --all` encerrou com código `0`.
+- **Backend:** Prisma validado; build TypeScript passou; testes de RBAC, escopo de turma, planos, aprovação/guardian e estudo do aluno **26/26**.
+- **Frontend:** `npm run build` passou. Chrome/Playwright no ambiente local validou estudante e administrador em `1280×680`, `900×700` e `390×844`, sem overflow horizontal nem `pageerror`; no estudante confirmou o palco sem vazamento técnico e a transição visual de consulta ao acervo para próximo passo; no Escritório admin confirmou os oito agentes e o card inicial de Recepção sem corte no desktop.
+- **Raiz:** `git diff --check` verificado antes do fechamento local. Nenhum push foi executado.
+
+## Etapa 21–24 — Ondas 1–4: Blindagem Aluno↔Admin, QA/SSE Ao Vivo, Mobile-First PWA & Bateria Ao Vivo (A–G)
+
+- **Onda 1 (`bd564d6` — `fix(ai-comms): roteamento admin com dados reais e blindagem anti-UUID do aluno`):**
+  - [`office-telemetry.ts`](../backend/src/office-telemetry.ts) passou a injetar resumo vivo de `StudentStudyRecord` e alertas de `LearningGap` em `cortex_management_summary` no `Modo Admin` (`simulateStudent === false`).
+  - [`agent.py`](../ai-agent/cortex_agent/agent.py), [`direct_agent.py`](../ai-agent/cortex_agent/subagents/direct_agent.py), [`security_callbacks.py`](../ai-agent/cortex_agent/callbacks/security_callbacks.py) e [`security_agent.py`](../ai-agent/cortex_agent/subagents/security_agent.py) passaram a rotear perguntas de acompanhamento/gestão para `direct_specialist_agent` (`Coordinator` / `Customer`), liberando consultas de nome para `admin` sem falsa trava de PII.
+  - Corrigida a causa raiz do `FALLBACK_LOCAL` prematuro em `0.3s` (`HTTP 403` do `studentContext` para aluno matriculado em [`ai-bridge.ts`](../backend/src/ai-bridge.ts), reaproveitamento de gaps em [`customer_agent.py`](../ai-agent/cortex_agent/subagents/customer_agent.py) e exclusão de erros `/internal/ai/` em `is_retryable_model_error` de [`settings.py`](../ai-agent/cortex_agent/settings.py)), removidos UUIDs crus e `"Tutor local"` da saída ao aluno, adicionados caminhos concretos para perguntas amplas (`isBroadSubjectOverviewQuery`) e corrigida a transição de status do palco em [`StudentStudyView.tsx`](../frontend/src/StudentStudyView.tsx) (`"Pronto para o próximo passo!"` / `"Aguardando sua dúvida"`).
+- **Onda 2 (`50e0293` — `feat(qa): colecao postman, simulador de trafego SSE ao vivo e resiliencia de stream`):**
+  - Criada coleção [`cortex-live-api.postman_collection.json`](../docs/postman/cortex-live-api.postman_collection.json), ambiente [`cortex-local.postman_environment.json`](../docs/postman/cortex-local.postman_environment.json) e guia [`docs/postman/README.md`](../docs/postman/README.md) cobrindo `01 Auth & CSRF`, `02 Portal do Aluno`, `03 Escritório Admin & SSE` e `04 Sala 03 Customer, Planos de Ação & Responsável`.
+  - Adicionado `streamWithHeartbeat` (`15s`) em [`office-stream.service.ts`](../backend/src/office-stream.service.ts) e reconexão automática com backoff exponencial + indicador `Ao vivo` / `Reconectando...` em [`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx).
+  - Executado [`simulate-live-office.mjs`](../scripts/simulate-live-office.mjs) contra os serviços reais (`3001`, `8000`, `54329`): `6/6` turnos (`3` sequenciais + `3` concorrentes) iniciados e concluídos (`100%`), `43` eventos SSE com `origin: "student_portal"`, `p50 = 7455 ms`, `p95 = 18528 ms`, `0` vazamentos de UUID/PII/`Tutor local`, `6` registros `StudentStudyRecord`, `1` `LearningGap` (`tentativa_cola`), `adminChatRespondingAgent = "coordinator"` e `0` erros 5xx/deadlocks.
+- **Onda 3 (`0d06f75` — `feat(ui): refatoracao mobile-first, app-shell PWA e responsividade completa`):**
+  - App-shell mobile-first (`< 768px`) com barra inferior fixa (`.connected-mobile-nav`) e gaveta em [`ConnectedPortal.tsx`](../frontend/src/ConnectedPortal.tsx), composer sticky, alvos `>= 44px`, rolagem horizontal de balões, cards em 1 coluna no mobile e `safe-area-inset-*` em [`connected-portal.css`](../frontend/src/connected-portal.css), além de [`manifest.webmanifest`](../frontend/public/manifest.webmanifest), [`index.html`](../frontend/index.html) (`viewport-fit=cover`) e ícones PWA `#0A192F` sem nenhuma cor quente.
+- **Onda 4 (Bateria Ao Vivo sem mocks em Chromium + Correção de Causa Raiz):**
+  - Durante a Persona D ao vivo, o `ragQueryText` em [`ai-bridge.ts`](../backend/src/ai-bridge.ts) concatenava histórico anterior na busca RAG de tópico novo fora do acervo; corrigido para usar apenas `dto.message` salvo em continuações curtas (`isContinuationWithHistory`), com retorno determinístico de abstenção quando `chunks.length === 0`, somado a `1` retry curto (`1.2s`) para picos transientes `503 UNAVAILABLE` em [`settings.py`](../ai-agent/cortex_agent/settings.py).
+  - Re-execução completa em Chromium real (`5173`/`3001`/`8000`/`54329`, sem `page.route` nem mocks): **7/7 personas (`A–G`) em `[PASS]`**, `0` `pageerror`, `0px` de overflow horizontal (`scrollWidth === innerWidth`) em `1280×680`, `900×700` e `390×844` para Admin, Responsável e Aluno.
+
+## Etapa 25 — Setup do Obsidian Vault (Cérebro Tech, Templates & Advanced Canvas)
+
+- **Diretórios & Templates:** criados [`docs/Templates/Basico-Cortex.md`](./Templates/Basico-Cortex.md) (YAML válido, subtags `#area/`, `#subject/`, `#rbac/`, `#tipo/`, `#status/` e callouts `info`/`warning`/`tip`), [`docs/Templates/Acervo-Docente.md`](./Templates/Acervo-Docente.md) (curadoria RAG `900–1200 chars` com `#disciplina/`, `#acervo/`, `#revisao/`) e [`docs/Escolas/.gitkeep`](./Escolas/.gitkeep), preservando integralmente `docs/assets/`, `docs/evidencias/`, `docs/marca/` e `docs/postman/`.
+- **Grafo Central & Canvas Cérebro Tech:** criados [`docs/00-Cortex-Brain-MOC.md`](./00-Cortex-Brain-MOC.md) conectando todas as notas `.md` e recursos do cofre (zero notas órfãs) e [`docs/Mapa-Arquitetura-Cortex.canvas`](./Mapa-Arquitetura-Cortex.canvas) em JSON Canvas compatível com **Advanced Canvas** (`shape`, `border`, `textAlign`, `path`, `arrow`, `pathfindingMethod`) e paleta estritamente fria Dark Tech (`#00F0FF`, `#58CDD2`, `#16666B`, `#8FE3E8`, `#142E4C`) cobrindo os 4 grupos reais (Frontend/PWA, Backend NestJS/SSE/RAG, Orquestração ADK e PostgreSQL/Prisma + governança).
+- **Configuração `.obsidian/` & `.gitignore`:** atualizados [`docs/.obsidian/app.json`](./.obsidian/app.json) (`"useMarkdownLinks": false`, `"showLineNumber": true`) e [`docs/.obsidian/templates.json`](./.obsidian/templates.json) (`"folder": "Templates"`), mantido [`docs/.obsidian/community-plugins.json`](./.obsidian/community-plugins.json) com os plugins locais ativos (`advanced-canvas`, `tag-wrangler`, `colored-tags-wrangler`, `callout-style-manager`, etc.) e adicionado o bloqueio de caches/workspaces/binários no [`.gitignore`](../.gitignore).

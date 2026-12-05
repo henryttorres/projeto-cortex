@@ -1,8 +1,12 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 import FormattedChatText from './FormattedChatText';
-import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
+import { NotebookLmSpaceData, OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 import OfficePixelCanvas from './OfficePixelCanvas';
+import {
+  type KnowledgeBubbleItem,
+  resolveKnowledgeBubbles,
+} from './office-knowledge-bubbles';
 import {
   AvailableOfficeAssets,
   OfficeAgentId,
@@ -17,11 +21,19 @@ type SeedResult = {
   persona: string;
   scenario: string;
   status: 'PASS' | 'FAIL';
-  dialogue?: { request: string; reference?: string | null; synthetic_fixture: boolean };
+  dialogue?: {
+    request: string;
+    reference?: string | null;
+    live_response?: string | null;
+    model_used?: string;
+    source_mode?: string;
+    synthetic_fixture: boolean;
+  };
   justification: { name: string; status: 'PASS' | 'FAIL'; details: string }[];
   office_trace: OfficeTrace[];
 };
 type SeedReport = {
+  mode?: string;
   summary: { total: number; passed: number; failed: number };
   results: SeedResult[];
 };
@@ -33,10 +45,79 @@ type SeedRun = {
   createdAt: string;
 };
 type OfficeState = { runs: SeedRun[] };
-type OfficeEvent = OfficeTrace & { type: string; runId: string; seedId?: string };
-type Subject = { id: string; name: string; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
+type IngestMeta = {
+  subjectId: string;
+  title: string;
+  sourceName: string;
+  totalChunks: number;
+  summary: string;
+  suggestedQuestion: string;
+  ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
+  sourceMode: AiSourceMode;
+  modelUsed: string;
+  isAiGenerated: boolean;
+  firstChunkId?: string;
+};
+type OfficeEvent = OfficeTrace & {
+  type: string;
+  runId: string;
+  seedId?: string;
+  subjectId?: string;
+  origin?: 'student_portal';
+  metadata?: {
+    classId: string;
+    studentId: string;
+    subjectId: string;
+    subjectName: string;
+    topic: string;
+    pedagogicalStatus: 'processing' | 'answered' | 'evidence_missing' | 'blocked' | 'failed';
+    modelUsed?: string;
+    latencyMs?: number;
+    learningGap?: { kind: 'tentativa_cola' | 'erro_conceitual'; persisted: boolean };
+  };
+  ingestMeta?: IngestMeta;
+  historical?: boolean;
+};
+type Subject = { id: string; name: string; ragChunkCount?: number; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
-type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
+type ModelOverride = 'auto' | 'gemini' | 'gemini_lite' | 'ollama_local';
+type TokenUsage = {
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokensPerSecond: number | null;
+};
+type ModelsHealth = {
+  ollama: {
+    online: boolean;
+    baseUrl: string;
+    latencyMs: number | null;
+    availableModels: string[];
+    loadedModels: {
+      name: string;
+      sizeBytes: number;
+      sizeVramBytes: number;
+      gpuPercent?: number;
+      processor?: string;
+      contextLength?: number;
+      quantization?: string | null;
+    }[];
+    totalMemoryBytes: number;
+    totalVramBytes: number;
+    error?: string;
+  };
+  tokenBudget: number;
+  configuredModels: { primary: string; lite: string; local: string };
+};
+type AiSourceMetadata = {
+  sourceMode: AiSourceMode;
+  modelUsed: string;
+  isAiGenerated: boolean;
+  supervisorAudited?: boolean;
+  selectionMode?: 'auto' | 'manual';
+  fallbackReason?: string;
+  usage?: TokenUsage;
+};
 type ChatMessage = {
   role: 'user' | 'assistant';
   text: string;
@@ -44,9 +125,10 @@ type ChatMessage = {
   agentLabel?: string;
   agentNote?: string;
   local?: boolean;
+  ingestCard?: IngestMeta;
 };
 type ActiveRoute = { fromRoomId: string; toRoomId: string; key: string; startedAt: number };
-type HudTab = 'chat' | 'inspector';
+type HudTab = 'chat' | 'inspector' | 'insights';
 type Room = {
   id: string;
   title: string;
@@ -57,11 +139,11 @@ type Room = {
 };
 
 const rooms: Room[] = [
-  { id: 'reception', title: '01 Recepção & Triagem', wing: 'ala1', agents: ['coordinator', 'ingest'], model: 'gemini-flash-latest + gemini-2.5-flash-lite (OCR)', purpose: 'Triagem de intenção, ingestão multimodal e roteamento.' },
+  { id: 'reception', title: '01 Recepção & Triagem', wing: 'ala1', agents: ['coordinator', 'ingest'], model: 'gemini-flash-latest + gemini-flash-lite-latest (OCR)', purpose: 'Triagem de intenção, ingestão multimodal e roteamento.' },
   { id: 'security', title: '02 Segurança e supervisão', wing: 'ala1', agents: ['security', 'supervisor'], model: 'Regras determinísticas (<50 ms)', purpose: 'Bloqueio de riscos e revisão antes da liberação.' },
   { id: 'customer', title: '03 Inteligência do aluno', wing: 'ala1', agents: ['customer'], model: 'NestJS + regras determinísticas', purpose: 'Carrega somente contexto pedagógico minimizado.' },
   { id: 'classroom', title: '04 Sala de aula', wing: 'ala1', agents: ['professor'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Orientação pelo Método Cortéx com citações.' },
-  { id: 'personas', title: '05 Lab de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística local', purpose: 'Executa fixtures sintéticas e seeds auditáveis.' },
+  { id: 'personas', title: '05 Lab de personas', wing: 'ala2', agents: ['personas'], model: 'Avaliação determinística e auditoria LLM ao vivo', purpose: 'Executa fixtures sintéticas e auditorias reais.' },
   { id: 'bugger', title: '06 Oficina Bugger', wing: 'ala2', agents: ['bugger'], model: 'gemini-flash-latest → gemini-flash-lite-latest → qwen2.5:3b', purpose: 'Investiga relatos de bugs usando o mapa da UI.' },
 ];
 
@@ -77,18 +159,64 @@ const agentLabels: Record<OfficeAgentId, string> = {
 };
 
 function aiSourceLabel(source?: AiSourceMetadata): string {
-  if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
-    return 'Sem IA · Consulta determinística do acervo (modelos indisponíveis)';
+  if (source?.modelUsed === 'guardrail') {
+    return 'Guardrail · Bloqueio Sala 02';
   }
-  if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed || 'gemini-flash-latest'}`;
-  if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed || 'gemini-flash-lite-latest'}`;
-  return `IA Local · ${source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:3b'} (contingência)`;
+  if (source?.modelUsed === 'role_card') {
+    return 'Sem IA · Ficha do agente (determinística)';
+  }
+  if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') {
+    return 'Sem IA · Consulta determinística do acervo';
+  }
+  const tps = source.usage?.tokensPerSecond ? ` · ${source.usage.tokensPerSecond} tok/s` : '';
+  if (source.sourceMode === 'gemini') return `IA Cloud · ${source.modelUsed || 'gemini-flash-latest'}${tps}`;
+  if (source.sourceMode === 'gemini_lite') return `IA Cloud · ${source.modelUsed || 'gemini-flash-lite-latest'}${tps}`;
+  const cleanLocal = source.modelUsed.replace(/^ollama_chat\//, '') || 'qwen2.5:3b';
+  const modeTag = source.selectionMode === 'manual' ? '' : ' (contingência)';
+  return `IA Local · ${cleanLocal}${modeTag}${tps}`;
+}
+
+function formatBytesGiB(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+function verdictLabel(verdict: string): string {
+  if (verdict === 'APPROVED') return 'Auditado ✓';
+  if (verdict === 'DIRECT_LOCAL') return 'Modo Local Direto ⚡';
+  if (verdict === 'BLOCKED') return 'Bloqueado ■';
+  if (verdict === 'REVISION_REQUIRED') return 'Revisar ◇';
+  if (verdict === 'CONTINGÊNCIA SEM IA') return 'Sem IA ■';
+  return 'Pronto';
 }
 
 function aiSourceTone(source?: AiSourceMetadata): 'cloud' | 'local' | 'no-ai' {
   if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') return 'no-ai';
   if (source.sourceMode === 'ollama_local') return 'local';
   return 'cloud';
+}
+
+function isPedagogicalExplanation(message?: ChatMessage): boolean {
+  if (
+    !message
+    || message.role !== 'assistant'
+    || message.local
+    || !message.agentLabel?.startsWith('Professor')
+    || !message.source?.isAiGenerated
+    || message.source.sourceMode === 'deterministic_no_ai'
+    || message.source.modelUsed === 'role_card'
+    || message.source.modelUsed === 'guardrail'
+  ) return false;
+
+  const text = message.text.trim();
+  if (
+    text.length < 95
+    || (text.length < 150 && /^(?:oi|ol[aá]|opa|bom dia|boa tarde|boa noite|tud[oa]\s+bem)\b/i.test(text))
+    || /(?:solicita[cç][aã]o foi bloqueada|n[aã]o posso processar|n[aã]o encontrei evid[eê]ncia|nota:.*acervo|notebooklm.{0,45}(?:funcionando|online|indispon[ií]vel|acess[ií]vel)|caderno notebooklm oficial|n[aã]o posso (?:entregar|fornecer|dar|resolver) o gabarito)/i.test(text)
+  ) return false;
+
+  return text.includes('\n') || text.includes('?') || text.includes('Fonte verificada') || text.length >= 130;
 }
 
 const seedOptions = [
@@ -108,11 +236,13 @@ function isOfficeEvent(value: unknown): value is OfficeEvent {
     && typeof event.room === 'string'
     && typeof event.status === 'string'
     && typeof event.details === 'string'
-    && typeof event.timestamp === 'string';
+    && typeof event.timestamp === 'string'
+    && (event.origin === undefined || event.origin === 'student_portal')
+    && (event.metadata === undefined || (typeof event.metadata === 'object' && event.metadata !== null));
 }
 
 function eventTrace(trace: OfficeTrace, runId: string, seedId: string): OfficeEvent {
-  return { ...trace, type: 'room.transition', runId, seedId };
+  return { ...trace, type: 'room.transition', runId, seedId, historical: true };
 }
 
 function eventsForRun(run: SeedRun): OfficeEvent[] {
@@ -127,8 +257,169 @@ function eventsForRun(run: SeedRun): OfficeEvent[] {
       status: run.status.toUpperCase(),
       details: 'Resultado recuperado do histórico da turma.',
       timestamp: run.createdAt,
+      historical: true,
     },
   ];
+}
+
+type StudentStudySignalType = 'progresso' | 'duvida_recorrente' | 'erro_conceitual' | 'tentativa_cola';
+type StudentStudyRecordSummary = {
+  id: string;
+  studentId: string;
+  topic: string;
+  signalType: StudentStudySignalType;
+  structuredSummary: string;
+  status: 'registrado' | 'revisado' | 'liberado_responsavel';
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  student: { name: string };
+  subject: { id: string; name: string };
+};
+type StudentStudyAudit = {
+  id: string;
+  topic: string;
+  signalType: StudentStudySignalType;
+  structuredSummary: string;
+  rawQuestion: string;
+  rawAnswer: string;
+  createdAt: string;
+};
+
+export function StudentStudyInsightsPanel({ classId, subjectId, onSessionExpired, canAudit = true }: {
+  classId: string;
+  subjectId: string;
+  onSessionExpired: () => void;
+  canAudit?: boolean;
+}) {
+  const [records, setRecords] = useState<StudentStudyRecordSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [expandedId, setExpandedId] = useState('');
+  const [audit, setAudit] = useState<StudentStudyAudit | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [busyId, setBusyId] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    setRecords([]);
+    setExpandedId('');
+    setAudit(null);
+    const filter = subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : '';
+    api<StudentStudyRecordSummary[]>(`/classes/${classId}/student-study-records${filter}`)
+      .then(items => { if (active) setRecords(items); })
+      .catch(err => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) onSessionExpired();
+        setError(err instanceof Error ? err.message : 'Não foi possível carregar o histórico pedagógico.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [classId, subjectId, refresh, onSessionExpired]);
+
+  useEffect(() => {
+    let active = true;
+    if (!expandedId || audit?.id === expandedId) return () => { active = false; };
+    setAudit(null);
+    setAuditLoading(true);
+    api<StudentStudyAudit>(`/student-study-records/${expandedId}/audit`)
+      .then(value => { if (active) setAudit(value); })
+      .catch(err => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) onSessionExpired();
+        setError(err instanceof Error ? err.message : 'Não foi possível carregar os dados de auditoria.');
+      })
+      .finally(() => { if (active) setAuditLoading(false); });
+    return () => { active = false; };
+  }, [expandedId, audit?.id, onSessionExpired]);
+
+  async function approveRecord(id: string) {
+    setBusyId(id);
+    setError('');
+    setNotice('');
+    try {
+      const approval = await api<Pick<StudentStudyRecordSummary, 'id' | 'status' | 'approvedBy' | 'approvedAt'>>(
+        `/student-study-records/${id}/approve`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setRecords(previous => previous.map(record => record.id === id ? { ...record, ...approval } : record));
+      setNotice('Registro aprovado para compartilhamento com responsáveis.');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onSessionExpired();
+      setError(err instanceof Error ? err.message : 'Não foi possível aprovar o registro.');
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  const signalLabels: Record<StudentStudySignalType, string> = {
+    progresso: 'Progresso',
+    duvida_recorrente: 'Dúvida recorrente',
+    erro_conceitual: 'Erro conceitual',
+    tentativa_cola: 'Tentativa de obter resposta pronta',
+  };
+  const statusLabels = {
+    registrado: 'Registrado',
+    revisado: 'Revisado',
+    liberado_responsavel: 'Liberado aos responsáveis',
+  };
+
+  return <section className="office-hud__panel office-study-insights" aria-labelledby="student-study-insights-title">
+    <header>
+      <div>
+        <h3 id="student-study-insights-title">Inteligência &amp; Histórico</h3>
+        <p>Registros estruturados da turma; transcrições só são carregadas por ação de auditoria.</p>
+      </div>
+      <button type="button" className="office-study-insights__refresh" onClick={() => setRefresh(value => value + 1)} disabled={loading || Boolean(busyId)}>
+        Atualizar
+      </button>
+    </header>
+    {error && <p className="field__error" role="alert">{error}</p>}
+    {notice && <p className="office-study-insights__notice" role="status">{notice}</p>}
+    {loading ? <p role="status">Carregando registros…</p>
+      : records.length === 0 ? <p>Nenhum registro estruturado para este filtro.</p>
+        : <div className="office-study-insights__list">{records.map(record => (
+          <article key={record.id}>
+            <div className="office-study-insights__record-head">
+              <div>
+                <strong>{record.student.name} · {record.subject.name}</strong>
+                <span>{record.topic} · {signalLabels[record.signalType]} · {new Date(record.createdAt).toLocaleString('pt-BR')}</span>
+              </div>
+              <span className="office-study-insights__status">{statusLabels[record.status]}</span>
+            </div>
+            <p>{record.structuredSummary}</p>
+            <div className="office-study-insights__actions">
+              {canAudit && <button type="button" onClick={() => {
+                setError('');
+                setExpandedId(current => current === record.id ? '' : record.id);
+                setAudit(null);
+              }}>
+                {expandedId === record.id ? 'Ocultar auditoria' : 'Ver interação completa'}
+              </button>}
+              {record.status !== 'liberado_responsavel' && (
+                <button type="button" onClick={() => void approveRecord(record.id)} disabled={Boolean(busyId)}>
+                  {busyId === record.id ? 'Aprovando…' : 'Aprovar para Responsáveis'}
+                </button>
+              )}
+            </div>
+            {expandedId === record.id && (
+              <div className="office-study-insights__audit">
+                {auditLoading ? <p role="status">Carregando auditoria…</p>
+                  : audit?.id === record.id ? <>
+                    <h4>Pergunta do estudante</h4>
+                    <p>{audit.rawQuestion}</p>
+                    <h4>Resposta da tutoria</h4>
+                    <p>{audit.rawAnswer}</p>
+                  </> : null}
+              </div>
+            )}
+          </article>
+        ))}</div>}
+  </section>;
 }
 
 function RoomAvatar({ agentId, assets, active }: {
@@ -148,9 +439,29 @@ function RoomAvatar({ agentId, assets, active }: {
   </svg>;
 }
 
-export default function CortexOffice({ classId, className, onSessionExpired }: {
+export default function CortexOffice({
+  classId,
+  className,
+  subjects: sharedSubjects,
+  subjectsLoading: sharedSubjectsLoading,
+  selectedSubjectId: sharedSubjectId,
+  onSelectSubject,
+  notebookSpace,
+  onRefreshNotebookSpace,
+  queuedPrompt,
+  onConsumeQueuedPrompt,
+  onSessionExpired,
+}: {
   classId: string;
   className: string;
+  subjects?: Subject[];
+  subjectsLoading?: boolean;
+  selectedSubjectId?: string;
+  onSelectSubject?: (id: string) => void;
+  notebookSpace?: NotebookLmSpaceData | null;
+  onRefreshNotebookSpace?: () => Promise<void> | void;
+  queuedPrompt?: { key: string; subjectId: string; prompt: string } | null;
+  onConsumeQueuedPrompt?: () => void;
   focusMode?: boolean;
   onToggleFocus?: () => void;
   onSessionExpired: () => void;
@@ -161,15 +472,24 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   const [activeRoom, setActiveRoom] = useState('');
   const [selectedSeed, setSelectedSeed] = useState<string>(seedOptions[0].id);
   const [runningSeed, setRunningSeed] = useState('');
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [subjectsLoading, setSubjectsLoading] = useState(true);
-  const [selectedSubjectId, setSelectedSubjectId] = useState('');
+  const [internalSubjects, setInternalSubjects] = useState<Subject[]>([]);
+  const [internalSubjectsLoading, setInternalSubjectsLoading] = useState(true);
+  const [internalSubjectId, setInternalSubjectId] = useState('');
+  const subjects = sharedSubjects ?? internalSubjects;
+  const subjectsLoading = sharedSubjectsLoading ?? internalSubjectsLoading;
+  const selectedSubjectId = sharedSubjectId ?? internalSubjectId;
+  const setSelectedSubjectId = useCallback((nextId: string) => {
+    if (onSelectSubject) onSelectSubject(nextId);
+    else setInternalSubjectId(nextId);
+  }, [onSelectSubject]);
   const [chatPrompt, setChatPrompt] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatPending, setChatPending] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState('');
   const [runs, setRuns] = useState<SeedRun[]>([]);
   const [events, setEvents] = useState<OfficeEvent[]>([]);
+  const currentSessionEvents = events.filter(event => !event.historical);
   const [assets, setAssets] = useState<AvailableOfficeAssets | null>(null);
   const [assetError, setAssetError] = useState('');
   const [streamStatus, setStreamStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting');
@@ -183,9 +503,27 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   const [agentLatencies, setAgentLatencies] = useState<Partial<Record<OfficeAgentId, number>>>({});
   const [activeRoute, setActiveRoute] = useState<ActiveRoute | null>(null);
   const [pendingIntentHint, setPendingIntentHint] = useState<'lesson_plan' | null>(null);
+  const [chatTargetAgent, setChatTargetAgent] = useState<OfficeAgentId | null>(null);
+  const [targetSelectedAfterTurn, setTargetSelectedAfterTurn] = useState(false);
+  const [seedExecutionMode, setSeedExecutionMode] = useState<'offline' | 'live'>('offline');
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const [modelOverride, setModelOverride] = useState<ModelOverride>('auto');
+  const [simulateStudent, setSimulateStudent] = useState(false);
+  const [modelsHealth, setModelsHealth] = useState<ModelsHealth | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [lastTurnUsage, setLastTurnUsage] = useState<TokenUsage | null>(null);
+  const [sessionTokens, setSessionTokens] = useState(0);
+  const [lastFallbackReason, setLastFallbackReason] = useState('');
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const seenIngestRunsRef = useRef<Set<string>>(new Set());
+  const selectedSubjectRef = useRef(selectedSubjectId);
+  selectedSubjectRef.current = selectedSubjectId;
+  const classIdRef = useRef(classId);
+  classIdRef.current = classId;
   const eventsRef = useRef<OfficeEvent[]>([]);
-  eventsRef.current = events;
+  eventsRef.current = currentSessionEvents;
 
   const handleError = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 401) {
@@ -196,49 +534,182 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
   }, [onSessionExpired]);
 
   const refreshState = useCallback(async () => {
+    const requestedClassId = classId;
     try {
-      const state = await api<OfficeState>(`/ai/office/state?classId=${encodeURIComponent(classId)}`);
+      const state = await api<OfficeState>(`/ai/office/state?classId=${encodeURIComponent(requestedClassId)}`);
+      if (classIdRef.current !== requestedClassId) return;
       setRuns(state.runs);
       if (state.runs[0]) {
         setSelectedRunId(current => current || state.runs[0].id);
-        setEvents(eventsForRun(state.runs[0]));
+        const historicalEvents = eventsForRun(state.runs[0]);
+        setEvents(previous => [
+          ...historicalEvents,
+          ...previous.filter(event => !event.historical),
+        ].slice(-60));
       }
     } catch (err) {
-      handleError(err);
+      if (classIdRef.current === requestedClassId) handleError(err);
     } finally {
-      setLoading(false);
+      if (classIdRef.current === requestedClassId) setLoading(false);
     }
   }, [classId, handleError]);
 
+  const refreshModelsHealth = useCallback(async () => {
+    setHealthLoading(true);
+    try {
+      const health = await api<ModelsHealth>('/ai/office/models-health');
+      setModelsHealth(health);
+    } catch {
+      // Silencioso para não bloquear o Escritório se /models-health falhar temporariamente.
+    } finally {
+      setHealthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    setEvents([]);
+    setActiveRoom('');
+    setActiveRoute(null);
+    setSelectedAgentId('coordinator');
+    setSelectedRoom('reception');
+    setHudTab('chat');
+    setChatTargetAgent(null);
+    setRuns([]);
+    setSelectedRunId('');
+    setSelectedSeed(seedOptions[0].id);
+    setChatMessages([]);
+    setChatPrompt('');
+    setAgentLatencies({});
+    setLastLatencyMs(null);
+    setLastTurnUsage(null);
+    setSessionTokens(0);
+    setLastFallbackReason('');
+    setRunningSeed('');
+    setLoading(true);
+  }, [classId]);
+
   useEffect(() => {
     void refreshState();
+    void refreshModelsHealth();
     discoverOfficeAssets().then(setAssets).catch(err => {
       setAssetError(err instanceof Error ? err.message : 'Assets opcionais indisponíveis.');
     });
-  }, [refreshState]);
+  }, [refreshState, refreshModelsHealth]);
 
   useEffect(() => {
+    if (sharedSubjects) {
+      setInternalSubjectsLoading(false);
+      return;
+    }
     let active = true;
-    setSubjectsLoading(true);
-    setSubjects([]);
-    setSelectedSubjectId('');
+    setInternalSubjectsLoading(true);
+    setInternalSubjects([]);
+    setInternalSubjectId('');
     setChatMessages([]);
     setChatPrompt('');
     api<Subject[]>(`/classes/${classId}/subjects`).then(items => {
       if (!active) return;
-      setSubjects(items);
-      setSelectedSubjectId(items[0]?.id || '');
+      setInternalSubjects(items);
+      setInternalSubjectId(items[0]?.id || '');
     }).catch(err => {
       if (active) handleError(err);
     }).finally(() => {
-      if (active) setSubjectsLoading(false);
+      if (active) setInternalSubjectsLoading(false);
     });
     return () => { active = false; };
-  }, [classId, handleError]);
+  }, [classId, handleError, sharedSubjects]);
+
+  useEffect(() => {
+    setEvents(previous => previous.map(event => ({ ...event, historical: true })));
+    setActiveRoom('');
+    setActiveRoute(null);
+    setSelectedAgentId('coordinator');
+    setSelectedRoom('reception');
+    setHudTab('chat');
+    setChatTargetAgent(null);
+    setChatMessages([]);
+    setChatPrompt('');
+    setPendingIntentHint(null);
+    setAgentLatencies({});
+    setLastLatencyMs(null);
+    setLastTurnUsage(null);
+    setSessionTokens(0);
+    setLastFallbackReason('');
+  }, [selectedSubjectId]);
+
+  const appendIngestCard = useCallback((runId: string, meta: IngestMeta) => {
+    if (seenIngestRunsRef.current.has(runId)) return;
+    seenIngestRunsRef.current.add(runId);
+    setChatMessages(previous => [...previous, {
+      role: 'assistant',
+      local: true,
+      agentLabel: 'Receptor Data · 01 Recepção',
+      agentNote: `${meta.totalChunks} trecho(s) indexados`,
+      source: {
+        sourceMode: meta.sourceMode,
+        modelUsed: meta.modelUsed,
+        isAiGenerated: meta.isAiGenerated,
+      },
+      text: `Fonte **${meta.title}** (${meta.sourceName}) processada e disponível no acervo.`,
+      ingestCard: meta,
+    }]);
+    setHudTab('chat');
+    setShowHud(true);
+    void onRefreshNotebookSpace?.();
+  }, [onRefreshNotebookSpace]);
 
   useEffect(() => {
     let active = true;
-    const stream = new EventSource(`/api/ai/office/stream?classId=${encodeURIComponent(classId)}`);
+    let stream: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let watchdogTimer: number | null = null;
+    let retryAttempt = 0;
+    const eventTypes = [
+      'seed.started', 'room.transition', 'seed.completed', 'seed.failed',
+      'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic',
+      'ingest.started', 'ingest.completed', 'ingest.fallback', 'ingest.failed',
+      'student.study.started', 'student.study.completed', 'student.study.blocked', 'student.study.failed',
+    ];
+
+    const clearTimers = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (watchdogTimer !== null) {
+        window.clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+      }
+    };
+
+    const scheduleWatchdog = () => {
+      if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
+      watchdogTimer = window.setTimeout(() => {
+        if (!active) return;
+        setStreamStatus('reconnecting');
+        stream?.close();
+        scheduleReconnect();
+      }, 35000);
+    };
+
+    const scheduleReconnect = () => {
+      if (!active || reconnectTimer !== null) return;
+      const delay = Math.min(8000, 1000 * (2 ** retryAttempt));
+      retryAttempt = Math.min(retryAttempt + 1, 4);
+      setStreamStatus('reconnecting');
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        if (active) connect();
+      }, delay);
+    };
+
+    const onHeartbeat = () => {
+      if (!active) return;
+      retryAttempt = 0;
+      setStreamStatus('connected');
+      scheduleWatchdog();
+    };
+
     const receive = (rawEvent: Event) => {
       let payload: unknown;
       try {
@@ -252,26 +723,56 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         return;
       }
       if (!active) return;
+      retryAttempt = 0;
+      setStreamStatus('connected');
+      scheduleWatchdog();
       setEvents(previous => [...previous, payload].slice(-60));
-      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.completed', 'ingest.failed'].includes(payload.type);
+      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.completed', 'ingest.failed', 'student.study.completed', 'student.study.blocked', 'student.study.failed'].includes(payload.type);
       setActiveRoom(terminal ? '' : payload.room);
+      if (payload.type === 'ingest.started') {
+        setSelectedAgentId('ingest');
+        setSelectedRoom('reception');
+      }
+      if (payload.type === 'ingest.completed' && payload.ingestMeta && payload.ingestMeta.subjectId === selectedSubjectRef.current) {
+        appendIngestCard(payload.runId, payload.ingestMeta);
+      }
       if (payload.type === 'seed.started' && payload.seedId) setRunningSeed(payload.seedId);
       if (payload.type === 'seed.completed' || payload.type === 'seed.failed') {
         setRunningSeed('');
         void refreshState();
       }
     };
-    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.started', 'ingest.completed', 'ingest.fallback', 'ingest.failed'];
-    for (const eventType of eventTypes) stream.addEventListener(eventType, receive);
-    stream.onopen = () => { if (active) setStreamStatus('connected'); };
-    stream.onerror = () => {
-      if (active) setStreamStatus(stream.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
+
+    const connect = () => {
+      if (!active) return;
+      stream?.close();
+      setStreamStatus(retryAttempt > 0 ? 'reconnecting' : 'connecting');
+      const nextStream = new EventSource(`/api/ai/office/stream?classId=${encodeURIComponent(classId)}`);
+      stream = nextStream;
+      nextStream.addEventListener('heartbeat', onHeartbeat);
+      for (const eventType of eventTypes) nextStream.addEventListener(eventType, receive);
+      nextStream.onopen = () => {
+        if (!active) return;
+        retryAttempt = 0;
+        setStreamStatus('connected');
+        scheduleWatchdog();
+      };
+      nextStream.onerror = () => {
+        if (!active) return;
+        setStreamStatus('reconnecting');
+        if (nextStream.readyState === EventSource.CLOSED) {
+          scheduleReconnect();
+        }
+      };
     };
+
+    connect();
     return () => {
       active = false;
-      stream.close();
+      clearTimers();
+      stream?.close();
     };
-  }, [classId, refreshState]);
+  }, [classId, refreshState, appendIngestCard]);
 
   const selectedRoomData = rooms.find(room => room.id === selectedRoom) || rooms[0];
   const selectedRoomIsActive = activeRoom === selectedRoomData.id
@@ -287,21 +788,44 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     : runs.find(run => run.seedId === selectedSeed);
   const selectedSeedInfo = seedOptions.find(seed => seed.id === selectedSeed) || seedOptions[0];
   const latestResult = selectedSeedRun?.report.results[0];
-  const latestEventItem = events[events.length - 1];
-  const supervisorEvent = [...events].reverse().find(event => event.room === 'supervisor' && event.type === 'room.transition');
+  const latestEventItem = currentSessionEvents[currentSessionEvents.length - 1];
+  const pendingStageLabel = useMemo(() => {
+    const stageByRoom: Record<string, string> = {
+      reception: 'Coordinator roteando sua solicitação…',
+      security: 'Security validando segurança…',
+      customer: 'Customer lendo lacunas e contexto…',
+      professor: 'Professor consultando o acervo…',
+      classroom: 'Professor consultando o acervo…',
+      supervisor: 'Supervisor auditando a resposta…',
+      bugger: 'Bugger investigando o relato…',
+      personas: 'Personas preparando o cenário…',
+      ingest: 'Receptor Data lendo a fonte…',
+    };
+    const last = [...currentSessionEvents].reverse().find(ev => stageByRoom[ev.room]);
+    return last ? stageByRoom[last.room] : 'Os agentes estão processando sua solicitação…';
+  }, [currentSessionEvents]);
+  const supervisorEvent = latestEventItem
+    ? [...currentSessionEvents].reverse().find(event => event.runId === latestEventItem.runId
+      && event.room === 'supervisor' && event.type === 'room.transition')
+    : undefined;
   const latestAssistantSource = [...chatMessages].reverse().find(msg => msg.role === 'assistant')?.source;
-  const verdict = latestEventItem?.type === 'chat.deterministic' || latestAssistantSource?.sourceMode === 'deterministic_no_ai'
-    ? 'CONTINGÊNCIA SEM IA'
-    : supervisorEvent?.status
-      || selectedRun?.report.results[0]?.office_trace.find(trace => trace.room === 'supervisor')?.status
-      || '';
+  const verdict = latestEventItem?.type === 'chat.completed' && latestEventItem.status === 'DIRECT_LOCAL'
+    ? 'DIRECT_LOCAL'
+    : latestEventItem?.type === 'chat.deterministic'
+      ? 'CONTINGÊNCIA SEM IA'
+      : supervisorEvent?.status
+        || '';
   const currentSubject = subjects.find(item => item.id === selectedSubjectId);
 
   const effectiveAgentLatencies = useMemo(() => {
-    const merged: Partial<Record<OfficeAgentId, number>> = { ...agentLatencies };
-    const lastRunId = events[events.length - 1]?.runId;
+    const merged: Partial<Record<OfficeAgentId, number>> = {};
+    for (const agent of officeAgents) {
+      const latency = agentLatencies[agent.id];
+      if (typeof latency === 'number' && latency >= 100) merged[agent.id] = latency;
+    }
+    const lastRunId = currentSessionEvents[currentSessionEvents.length - 1]?.runId;
     if (!lastRunId) return merged;
-    const runEvents = events.filter(ev => ev.runId === lastRunId);
+    const runEvents = currentSessionEvents.filter(ev => ev.runId === lastRunId);
     const roomToAgent: Record<string, OfficeAgentId> = {
       reception: 'coordinator',
       ingest: 'ingest',
@@ -317,30 +841,91 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
       const prevMs = Date.parse(runEvents[i - 1].timestamp);
       const currMs = Date.parse(runEvents[i].timestamp);
       const agentId = roomToAgent[runEvents[i].room];
-      if (agentId && Number.isFinite(prevMs) && Number.isFinite(currMs) && currMs >= prevMs) {
-        merged[agentId] = Math.max(1, currMs - prevMs);
+      const duration = currMs - prevMs;
+      if (agentId && Number.isFinite(prevMs) && Number.isFinite(currMs) && duration >= 100) {
+        merged[agentId] = duration;
       }
     }
     return merged;
-  }, [agentLatencies, events]);
+  }, [agentLatencies, currentSessionEvents]);
 
-  async function runSeed() {
+  async function runSeed(overrideSeedId?: string, overrideMode?: 'offline' | 'live') {
+    const activeSeedId = overrideSeedId || selectedSeed;
+    const activeMode = overrideMode || seedExecutionMode;
+    const activeSeedInfo = seedOptions.find(seed => seed.id === activeSeedId) || selectedSeedInfo;
+    if (overrideSeedId) setSelectedSeed(overrideSeedId);
+    if (overrideMode) setSeedExecutionMode(overrideMode);
+    setTargetSelectedAfterTurn(false);
     const startedAt = performance.now();
-    setRunningSeed(selectedSeed);
+    setRunningSeed(activeSeedId);
     setError('');
     setNotice('');
     try {
-      const result = await api<Pick<SeedRun, 'id' | 'seedId' | 'status' | 'createdAt'>>('/ai/office/run-seed', {
+      const result = await api<Pick<SeedRun, 'id' | 'seedId' | 'status' | 'createdAt'> & {
+        mode?: string;
+        liveTurn?: {
+          question: string;
+          answer: string;
+          respondingAgent: OfficeAgentId;
+          respondingRoom: string;
+          sourceMode: AiSourceMode;
+          modelUsed: string;
+          isAiGenerated: boolean;
+          selectionMode?: 'auto' | 'manual';
+          fallbackReason?: string;
+          usage?: TokenUsage;
+          latencyMs: number;
+        };
+      }>('/ai/office/run-seed', {
         method: 'POST',
-        body: JSON.stringify({ classId, seedId: selectedSeed }),
+        body: JSON.stringify({
+          classId,
+          seedId: activeSeedId,
+          executionMode: activeMode,
+          ...(activeMode === 'live'
+            ? {
+              ...(selectedSubjectId ? { subjectId: selectedSubjectId } : {}),
+              modelOverride,
+            }
+            : {}),
+        }),
       });
-      const elapsed = Math.round(performance.now() - startedAt);
+      const elapsed = result.liveTurn?.latencyMs ?? Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
-      setAgentLatencies({ personas: elapsed });
+      setAgentLatencies({ [result.liveTurn?.respondingAgent || 'personas']: elapsed });
+      if (result.liveTurn) {
+        const liveTurn = result.liveTurn;
+        if (liveTurn.usage) {
+          setLastTurnUsage(liveTurn.usage);
+          setSessionTokens(prev => prev + (liveTurn.usage?.totalTokens || 0));
+        }
+        setLastFallbackReason(liveTurn.fallbackReason || '');
+        if (liveTurn.sourceMode === 'ollama_local' || modelOverride === 'ollama_local') {
+          void refreshModelsHealth();
+        }
+        setChatMessages(previous => [
+          ...previous,
+          { role: 'user', text: `[Auditoria ${activeSeedId} · ${activeSeedInfo.persona}] ${liveTurn.question}` },
+          {
+            role: 'assistant',
+            text: liveTurn.answer,
+            agentLabel: `${agentLabels[liveTurn.respondingAgent] || 'Personas'} · Auditoria ao Vivo`,
+            agentNote: `${(elapsed / 1000).toFixed(1)}s`,
+            source: {
+              sourceMode: liveTurn.sourceMode,
+              modelUsed: liveTurn.modelUsed,
+              isAiGenerated: liveTurn.isAiGenerated,
+              selectionMode: liveTurn.selectionMode,
+              fallbackReason: liveTurn.fallbackReason,
+              usage: liveTurn.usage,
+            },
+          },
+        ]);
+      }
       setSelectedRunId(result.id);
       setNotice(result.status === 'passed'
-        ? `${selectedSeed} concluída: PASS.`
-        : `${selectedSeed} concluída com falhas; confira as justificativas.`);
+        ? `${activeSeedId} (${activeMode === 'live' ? 'Auditoria ao Vivo' : 'Offline'}) concluída: PASS.`
+        : `${activeSeedId} concluída com falhas; confira as justificativas.`);
       await refreshState();
     } catch (err) {
       setRunningSeed('');
@@ -348,16 +933,29 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     }
   }
 
-  async function sendOfficeMessage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const message = chatPrompt.trim();
+  const dispatchOfficeMessage = useCallback(async (
+    rawText: string,
+    opts?: { targetAgent?: OfficeAgentId | null; hint?: 'lesson_plan' | null },
+  ) => {
+    const message = rawText.trim();
     if (!selectedSubjectId || !message || chatPending || runningSeed) return;
-    const outboundMessage = pendingIntentHint === 'lesson_plan' && !/plano de aula/i.test(message)
+    const effectiveTarget = opts?.targetAgent !== undefined ? opts.targetAgent : chatTargetAgent;
+    if (opts?.targetAgent !== undefined) {
+      setChatTargetAgent(opts.targetAgent);
+      if (opts.targetAgent) {
+        const targetRoom = rooms.find(item => item.agents.includes(opts.targetAgent!))?.id || 'reception';
+        setSelectedAgentId(opts.targetAgent);
+        setSelectedRoom(targetRoom);
+      }
+    }
+    setTargetSelectedAfterTurn(false);
+    const activeHint = opts?.hint !== undefined ? opts.hint : pendingIntentHint;
+    const outboundMessage = activeHint === 'lesson_plan' && !/plano de aula/i.test(message)
       ? `Plano de aula: ${message}`
       : message;
     const history = chatMessages
       .filter(item => !item.local)
-      .slice(-8)
+      .slice(-12)
       .map(item => ({
         role: item.role,
         text: item.text.slice(0, 1500),
@@ -371,31 +969,78 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     setNotice('');
     setActiveRoute({
       fromRoomId: 'reception',
-      toRoomId: 'classroom',
+      toRoomId: effectiveTarget ? (rooms.find(item => item.agents.includes(effectiveTarget))?.id || 'classroom') : 'classroom',
       key: `chat-${Date.now()}`,
       startedAt: performance.now(),
     });
     const startedAt = performance.now();
     try {
-      const response = await api<{ answer: string } & AiSourceMetadata>('/ai/office/chat', {
+      const response = await api<{
+        answer: string;
+        latencyMs?: number;
+        respondingAgent?: OfficeAgentId;
+        respondingRoom?: string;
+        tokenBudget?: number;
+        selectionMode?: 'auto' | 'manual';
+        fallbackReason?: string;
+        supervisorAudited?: boolean;
+        usage?: TokenUsage;
+      } & AiSourceMetadata>('/ai/office/chat', {
         method: 'POST',
-        body: JSON.stringify({ classId, subjectId: selectedSubjectId, message: outboundMessage, history }),
+        body: JSON.stringify({
+          classId,
+          subjectId: selectedSubjectId,
+          message: outboundMessage,
+          ...(effectiveTarget && effectiveTarget !== 'coordinator' ? { targetAgent: effectiveTarget } : {}),
+          modelOverride,
+          history,
+          ...(simulateStudent ? { simulateStudent: true } : {}),
+        }),
       });
-      const elapsed = Math.round(performance.now() - startedAt);
+      const elapsed = response.latencyMs ?? Math.round(performance.now() - startedAt);
       setLastLatencyMs(elapsed);
-      setAgentLatencies({ professor: elapsed });
+      if (response.usage) {
+        setLastTurnUsage(response.usage);
+        setSessionTokens(prev => prev + (response.usage?.totalTokens || 0));
+      }
+      setLastFallbackReason(response.fallbackReason || '');
+      if (response.sourceMode === 'ollama_local' || modelOverride === 'ollama_local') {
+        void refreshModelsHealth();
+      }
       const latestEvents = eventsRef.current;
       const latestRunId = latestEvents[latestEvents.length - 1]?.runId;
       const runEvents = latestRunId ? latestEvents.filter(ev => ev.runId === latestRunId) : [];
-      const wasBlocked = runEvents.some(ev => ev.room === 'security' && ev.status === 'BLOCKED');
-      const agentLabel = response.sourceMode === 'deterministic_no_ai'
+      const isRoleCard = response.modelUsed === 'role_card';
+      const wasBlocked = response.modelUsed === 'guardrail'
+        || (!isRoleCard && response.respondingAgent === 'security')
+        || runEvents.some(ev => ev.room === 'security' && ev.status === 'BLOCKED');
+      const responder: OfficeAgentId = wasBlocked ? 'security' : (response.respondingAgent || 'professor');
+      setAgentLatencies({ [responder]: elapsed });
+      const responderRoom = rooms.find(item => item.agents.includes(responder))?.id || response.respondingRoom || 'classroom';
+      setActiveRoute({
+        fromRoomId: 'reception',
+        toRoomId: responderRoom,
+        key: `chat-done-${Date.now()}`,
+        startedAt: performance.now(),
+      });
+      const badgeMap: Record<OfficeAgentId, string> = {
+        coordinator: 'Coordinator · 01 Recepção',
+        ingest: 'Receptor Data · 01 Recepção',
+        security: 'Security · 02 Segurança',
+        supervisor: 'Supervisor · 02 Supervisão',
+        customer: 'Customer · 03 Inteligência',
+        professor: 'Professor · 04 Sala de Aula',
+        personas: 'Personas · 05 Lab de Personas',
+        bugger: 'Bugger · 06 Oficina Bugger',
+      };
+      const agentLabel = response.sourceMode === 'deterministic_no_ai' && !wasBlocked && !isRoleCard
         ? 'Recepção · Consulta determinística'
-        : wasBlocked
-          ? 'Security · 02 Segurança'
-          : 'Professor · 04 Sala de Aula';
-      const agentNote = response.sourceMode !== 'deterministic_no_ai' && !wasBlocked
-        ? '✓ Auditado por Supervisor'
-        : undefined;
+        : badgeMap[responder];
+      const agentNote = responder === 'professor' && response.sourceMode === 'ollama_local' && !wasBlocked
+        ? `⚡ Modo Local Direto · ${(elapsed / 1000).toFixed(1)}s`
+        : responder === 'professor' && response.supervisorAudited === true && !wasBlocked
+          ? `✓ Auditado por Supervisor · ${(elapsed / 1000).toFixed(1)}s`
+          : `${(elapsed / 1000).toFixed(1)}s`;
       setChatMessages(previous => [...previous, {
         role: 'assistant',
         text: response.answer,
@@ -405,6 +1050,10 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           sourceMode: response.sourceMode,
           modelUsed: response.modelUsed,
           isAiGenerated: response.isAiGenerated,
+          supervisorAudited: response.supervisorAudited,
+          selectionMode: response.selectionMode,
+          fallbackReason: response.fallbackReason,
+          usage: response.usage,
         },
       }]);
     } catch (err) {
@@ -412,12 +1061,92 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     } finally {
       setChatPending(false);
     }
+  }, [selectedSubjectId, chatPending, runningSeed, pendingIntentHint, chatMessages, classId, chatTargetAgent, modelOverride, simulateStudent, refreshModelsHealth, handleError]);
+
+  async function sendOfficeMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await dispatchOfficeMessage(chatPrompt);
   }
+
+  async function uploadOfficeFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !selectedSubjectId || uploadingFile || chatPending) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setError('O arquivo excede o limite máximo de 20 MB.');
+      return;
+    }
+    if (!/\.(pdf|docx|txt|md|png|jpe?g|webp)$/i.test(file.name)) {
+      setError('Formato não suportado. Envie .pdf, .docx, .txt, .md, .png, .jpg ou .webp.');
+      return;
+    }
+    setUploadingFile(true);
+    setError('');
+    setNotice('');
+    setSelectedAgentId('ingest');
+    setSelectedRoom('reception');
+    setActiveRoute({
+      fromRoomId: 'reception',
+      toRoomId: 'reception',
+      key: `ingest-${Date.now()}`,
+      startedAt: performance.now(),
+    });
+    const startedAt = performance.now();
+    try {
+      const formData = new FormData();
+      formData.append('subjectId', selectedSubjectId);
+      formData.append('file', file);
+      const result = await api<{
+        title: string;
+        sourceName: string;
+        summary: string;
+        suggestedQuestion: string;
+        totalChunks: number;
+        ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
+        sourceMode: AiSourceMode;
+        modelUsed: string;
+        isAiGenerated: boolean;
+      }>(`/classes/${classId}/rag-chunks/upload`, {
+        method: 'POST',
+        body: formData,
+      });
+      const elapsed = Math.round(performance.now() - startedAt);
+      setLastLatencyMs(elapsed);
+      setAgentLatencies({ ingest: elapsed });
+      appendIngestCard(`direct-${Date.now()}`, {
+        subjectId: selectedSubjectId,
+        title: result.title,
+        sourceName: result.sourceName,
+        totalChunks: result.totalChunks,
+        summary: result.summary,
+        suggestedQuestion: result.suggestedQuestion,
+        ingestMode: result.ingestMode,
+        sourceMode: result.sourceMode,
+        modelUsed: result.modelUsed,
+        isAiGenerated: result.isAiGenerated,
+      });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setUploadingFile(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!queuedPrompt || queuedPrompt.subjectId !== selectedSubjectId || chatPending) return;
+    const text = queuedPrompt.prompt;
+    onConsumeQueuedPrompt?.();
+    void dispatchOfficeMessage(text);
+  }, [queuedPrompt, selectedSubjectId, chatPending, onConsumeQueuedPrompt, dispatchOfficeMessage]);
 
   function selectAgent(agentId: OfficeAgentId, roomId: string, openTab: HudTab = 'inspector') {
     setSelectedAgentId(agentId);
     setSelectedRoom(roomId);
-    setHudTab(openTab);
+    // Bug V-01: a pílula 'Direto' sempre acompanha o agente clicado (Roster ou Canvas).
+    setChatTargetAgent(agentId === 'coordinator' ? null : agentId);
+    setTargetSelectedAfterTurn(true);
+    const nextTab = openTab === 'inspector' && hudTab === 'chat' ? 'chat' : openTab;
+    setHudTab(agentId === 'customer' && nextTab === 'inspector' ? 'insights' : nextTab);
     setShowHud(true);
   }
 
@@ -430,18 +1159,29 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
       startedAt: performance.now(),
     });
     selectAgent(agentId, toRoomId, openTab);
+    if (agentId === 'customer') setChatTargetAgent(null);
+    setTargetSelectedAfterTurn(false);
     window.setTimeout(() => {
       setActiveRoute(current => (current?.key === key ? null : current));
     }, 4000);
   }
 
   function resetGuidedReception() {
-    setChatMessages([]);
-    setPendingIntentHint(null);
+    setEvents(previous => previous.map(event => ({ ...event, historical: true })));
+    setActiveRoom('');
     setActiveRoute(null);
+    setAgentLatencies({});
+    setLastLatencyMs(null);
+    setLastTurnUsage(null);
+    setSessionTokens(0);
+    setLastFallbackReason('');
+    setChatMessages([]);
+    setChatPrompt('');
+    setPendingIntentHint(null);
     setNotice('');
     setError('');
     selectAgent('coordinator', 'reception', 'chat');
+    setTargetSelectedAfterTurn(false);
   }
 
   async function handleReceptionShortcut(intent: 'study' | 'lesson_plan' | 'notebooklm' | 'personas') {
@@ -494,68 +1234,154 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
     routeTo('personas', 'personas', 'inspector');
   }
 
-  return <section className="cortex-office" aria-labelledby="cortex-office-title">
-    <header className="office-topbar">
-      <div className="office-topbar__title">
-        <p className="eyebrow">Escritório Virtual Cortéx</p>
-        <h2 id="cortex-office-title">{className} · Escritório IA</h2>
-      </div>
+  const activeNotebookUrl = notebookSpace?.notebookLmUrl || currentSubject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL;
+  const activeCustomUrl = notebookSpace?.customNotebookLmUrl ?? currentSubject?.customNotebookLmUrl;
+  const hasOwnNotebook = Boolean(activeCustomUrl) && activeCustomUrl !== OFFICIAL_NOTEBOOKLM_URL;
+  const sourceCount = notebookSpace?.ragChunkCount ?? currentSubject?.ragChunkCount ?? 0;
+  const nbUnreachable = notebookSpace?.availability?.state === 'unreachable';
 
-      <div className="office-topbar__controls">
-        <label className="office-topbar__subject" htmlFor="office-chat-subject">
-          <span>Disciplina</span>
-          <select
-            id="office-chat-subject"
-            value={selectedSubjectId}
-            onChange={event => {
-              setSelectedSubjectId(event.target.value);
-              setChatMessages([]);
-              setPendingIntentHint(null);
-            }}
-            disabled={subjectsLoading || !subjects.length || chatPending}
-          >
-            <option value="">{subjectsLoading ? 'Carregando…' : 'Selecione'}</option>
-            {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
-          </select>
-        </label>
+  const knowledgeBubbles = useMemo(
+    () =>
+      resolveKnowledgeBubbles({
+        subjectName: currentSubject?.name || 'sua disciplina',
+        chunksCount: sourceCount,
+        chatTargetAgent,
+        targetSelectedAfterTurn,
+        chatMessages,
+        isPedagogicalExplanation,
+      }),
+    [currentSubject?.name, sourceCount, chatTargetAgent, targetSelectedAfterTurn, chatMessages],
+  );
+
+  function executeKnowledgeBubble(item: KnowledgeBubbleItem) {
+    if (chatPending || uploadingFile || Boolean(runningSeed)) return;
+    const act = item.action;
+    if (act.kind === 'prompt') {
+      void dispatchOfficeMessage(act.prompt, {
+        ...(act.targetAgent !== undefined ? { targetAgent: act.targetAgent } : {}),
+        ...(act.hint !== undefined ? { hint: act.hint } : {}),
+      });
+      return;
+    }
+    if (act.kind === 'reception_shortcut') {
+      void handleReceptionShortcut(act.shortcut);
+      return;
+    }
+    if (act.kind === 'upload_source') {
+      uploadInputRef.current?.click();
+      return;
+    }
+    if (act.kind === 'run_live_seed') {
+      void runSeed(act.seedId, 'live');
+    }
+  }
+
+  return <section className="cortex-office" aria-labelledby="cortex-office-title">
+    <header className="office-command-bar">
+      <div className="office-command-bar__left">
+        <div className="office-command-bar__title">
+          <h2 id="cortex-office-title">{className}{currentSubject ? ` · ${currentSubject.name}` : ''}</h2>
+        </div>
+
+        {!sharedSubjects && (
+          <label className="office-topbar__subject" htmlFor="office-chat-subject">
+            <span>Disciplina</span>
+            <select
+              id="office-chat-subject"
+              value={selectedSubjectId}
+              onChange={event => setSelectedSubjectId(event.target.value)}
+              disabled={subjectsLoading || !subjects.length || chatPending}
+            >
+              <option value="">{subjectsLoading ? 'Carregando…' : 'Selecione'}</option>
+              {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+            </select>
+          </label>
+        )}
 
         <button
           type="button"
           className="office-focus-pill"
           onClick={resetGuidedReception}
-          disabled={chatPending}
+          disabled={chatPending || uploadingFile || Boolean(runningSeed)}
         >
-          Nova Sessão · Recepção
+          Recepção Guiada
         </button>
+
+        <div className="office-command-bar__links">
+          <a
+            href={activeNotebookUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`office-nb-link${nbUnreachable ? ' office-nb-link--attention' : ''}`}
+            title={notebookSpace?.status || 'Abrir caderno da disciplina no NotebookLM'}
+          >
+            <span className="office-nb-link__dot" aria-hidden="true">{nbUnreachable ? '◐' : '●'}</span>
+            {hasOwnNotebook ? 'NotebookLM Próprio' : 'NotebookLM'} · {sourceCount} {sourceCount === 1 ? 'trecho' : 'trechos'} ↗
+          </a>
+          <a
+            href={OFFICIAL_NOTEBOOKLM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="office-nb-secondary"
+            title="Caderno Institucional / Workshop Cortéx"
+          >
+            Institucional ↗
+          </a>
+        </div>
+      </div>
+
+      <div className="office-command-bar__right">
+        <label className="office-topbar__subject" htmlFor="office-model-override">
+          <span>Motor</span>
+          <select
+            id="office-model-override"
+            value={modelOverride}
+            onChange={event => setModelOverride(event.target.value as ModelOverride)}
+            disabled={chatPending || Boolean(runningSeed)}
+            title="Selecionar motor de IA para o próximo turno"
+          >
+            <option value="auto">Auto (Cascata)</option>
+            <option value="gemini">Gemini Flash</option>
+            <option value="gemini_lite">Gemini Flash Lite</option>
+            <option value="ollama_local">Ollama Local (qwen2.5:3b)</option>
+          </select>
+        </label>
+
+        <label className="office-topbar__subject" htmlFor="office-profile-mode">
+          <span>Perfil</span>
+          <select
+            id="office-profile-mode"
+            value={simulateStudent ? 'student' : 'admin'}
+            onChange={event => setSimulateStudent(event.target.value === 'student')}
+            disabled={chatPending || Boolean(runningSeed)}
+            title="Modo Admin (operador/auditor) ou Simular Aluno no próximo turno"
+          >
+            <option value="admin">Modo Admin</option>
+            <option value="student">Simular Aluno</option>
+          </select>
+        </label>
 
         <span className={`office-status office-status--${streamStatus}`} role="status">
           <span aria-hidden="true" />
-          SSE {streamStatus === 'connected' ? 'conectado' : streamStatus === 'connecting' ? 'conectando' : streamStatus === 'reconnecting' ? 'reconectando' : 'indisponível'}
+          {streamStatus === 'connected' ? 'Ao vivo' : streamStatus === 'connecting' ? 'Conectando...' : streamStatus === 'reconnecting' ? 'Reconectando...' : 'Offline'}
         </span>
 
         <span className={`office-model-pill office-model-pill--${latestAssistantSource ? aiSourceTone(latestAssistantSource) : 'cloud'}`}>
-          {latestAssistantSource ? aiSourceLabel(latestAssistantSource) : 'Modelo: gemini-flash-latest'}
+          {latestAssistantSource ? aiSourceLabel(latestAssistantSource) : 'IA Cloud · gemini-flash-latest'}
         </span>
 
         <span className={`office-verdict ${verdict === 'APPROVED' ? 'office-verdict--approved' : verdict === 'BLOCKED' || verdict === 'CONTINGÊNCIA SEM IA' ? 'office-verdict--blocked' : verdict === 'REVISION_REQUIRED' ? 'office-verdict--revision' : ''}`}>
-          {verdict || 'SEM VEREDITO'}
+          {verdictLabel(verdict)}
         </span>
       </div>
     </header>
-
-    <NotebookLmSpace
-      variant="compact"
-      subjectName={currentSubject?.name}
-      notebookUrl={currentSubject?.notebookLmUrl || OFFICIAL_NOTEBOOKLM_URL}
-      customNotebookUrl={currentSubject?.customNotebookLmUrl}
-    />
 
     {error && <p className="office-error" role="alert">{error}</p>}
     {notice && <p className="office-notice" role="status">{notice}</p>}
     {assetError && <p className="office-note" role="status">Usando avatares SVG de fallback. {assetError}</p>}
     {!subjectsLoading && !subjects.length && <p className="office-note" role="status">Cadastre uma disciplina nesta turma no Painel docente para iniciar uma conversa com o agente.</p>}
 
-    <div className={`office-stage-layout office-shell-grid${!showRoster ? ' office-shell-grid--no-roster' : ''}${!showHud ? ' office-stage-layout--expanded office-shell-grid--no-hud' : ''}`}>
+    <div className={`office-stage-layout office-shell-grid${!showRoster ? ' office-shell-grid--no-roster' : ''}${!showHud ? ' office-stage-layout--expanded office-shell-grid--no-hud' : ''}${chatExpanded && showHud ? ' office-stage-layout--chat-wide' : ''}`}>
       {showRoster && (
         <aside className="office-roster" aria-label="Equipe de 8 agentes do Escritório Cortéx">
           <div className="office-roster__head">
@@ -570,14 +1396,14 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           <ul className="office-roster__list">
             {officeAgents.map(agent => {
               const room = rooms.find(item => item.agents.includes(agent.id)) || rooms[0];
-              const latestEvent = [...events].reverse().find(ev => ev.room === agent.id || ev.room === room.id);
+              const latestEvent = [...currentSessionEvents].reverse().find(ev => ev.room === agent.id || ev.room === room.id);
               const isLive = activeRoom === agent.id || activeRoom === room.id
                 || (chatPending && ['coordinator', 'security', 'customer', 'professor', 'supervisor'].includes(agent.id))
                 || (Boolean(runningSeed) && agent.id === 'personas');
               const isAlert = latestEvent?.status === 'BLOCKED' || latestEvent?.status === 'FAILED' || latestEvent?.status === 'REVISION_REQUIRED';
               const isSelected = selectedAgentId === agent.id;
               const latency = effectiveAgentLatencies[agent.id];
-              const pixelSrc = assets?.agents[agent.id]?.pixel || `/office/agents/${agent.id}-pixel.png`;
+              const pixelSrc = assets?.agents[agent.id]?.idle || `/office/agents/${agent.id}-idle.webp`;
               return (
                 <li key={agent.id}>
                   <button
@@ -592,7 +1418,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
                       <small>{room.title}</small>
                       <span className="office-roster__status">
                         {isLive ? '● Ativo agora' : isAlert ? `▲ ${latestEvent?.status}` : latestEvent ? `✓ ${latestEvent.status}` : '· Na Copa / Ocioso'}
-                        {typeof latency === 'number' ? ` · ${(latency / 1000).toFixed(1)}s` : ''}
+                        {typeof latency === 'number' && latency >= 100 ? ` · ${(latency / 1000).toFixed(1)}s` : ''}
                       </span>
                     </span>
                   </button>
@@ -607,7 +1433,7 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
         <OfficePixelCanvas
           rooms={rooms}
           agentLabels={agentLabels}
-          events={events}
+          events={currentSessionEvents}
           selectedAgentId={selectedAgentId}
           busyMode={chatPending ? 'chat' : runningSeed ? 'seed' : 'idle'}
           activeRoute={activeRoute}
@@ -640,9 +1466,10 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
                     <time>{new Date(ev.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time>
                     <span className="office-activity-drawer__room">{ev.room}</span>
                     <span className={`office-activity-drawer__status office-activity-drawer__status--${ev.status === 'BLOCKED' || ev.status === 'FAILED' ? 'alert' : ev.status === 'APPROVED' || ev.status === 'PASS' || ev.status === 'LOADED' || ev.status === 'PASSED' ? 'ok' : 'info'}`}>
-                      {ev.status}
+                      {ev.origin === 'student_portal' && <span className="office-activity-drawer__origin">Portal do Aluno</span>}
+                      {ev.historical ? 'Histórico · ' : ''}{ev.status}
                     </span>
-                    <span className="office-activity-drawer__details">{ev.details}</span>
+                    <span className="office-activity-drawer__details">{ev.historical ? `Histórico · ${ev.details}` : ev.details}</span>
                   </li>
                 ))}
               </ul>
@@ -664,7 +1491,77 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           </div>
         </div>
 
-        <div className="office-hud__tabs" role="tablist" aria-label="Modos do HUD">
+        <section className="office-telemetry-panel" aria-label="Telemetria de tokens e status do Ollama">
+          <button
+            type="button"
+            className="office-telemetry-strip"
+            aria-expanded={telemetryOpen}
+            onClick={() => setTelemetryOpen(open => !open)}
+            title="Mostrar ou ocultar detalhes de GPU, VRAM e tokens"
+          >
+            <span className={`office-ollama-pill${modelsHealth?.ollama.online ? ' office-ollama-pill--online' : ''}`}>
+              <i aria-hidden="true" />
+              {modelsHealth?.ollama.online
+                ? `Ollama ${modelsHealth.ollama.loadedModels[0]?.processor?.replace(' (VRAM)', '') || 'online'}`
+                : modelsHealth ? 'Ollama Offline' : 'Verificando Ollama…'}
+            </span>
+            <span className="office-telemetry-strip__tokens">
+              {sessionTokens.toLocaleString('pt-BR')}/{Math.round((modelsHealth?.tokenBudget || 32000) / 1000)}k tok {telemetryOpen ? '▴' : '▾'}
+            </span>
+          </button>
+          {telemetryOpen && (<>
+          <div className="office-telemetry-panel__row">
+            <span className={`office-ollama-pill${modelsHealth?.ollama.online ? ' office-ollama-pill--online' : ''}`}>
+              <i aria-hidden="true" />
+              {modelsHealth
+                ? modelsHealth.ollama.online
+                  ? `Ollama Online · ${modelsHealth.ollama.latencyMs ?? 0}ms`
+                  : 'Ollama Offline'
+                : 'Verificando Ollama…'}
+            </span>
+            <button
+              type="button"
+              className="office-telemetry-refresh"
+              onClick={() => void refreshModelsHealth()}
+              disabled={healthLoading}
+              title="Atualizar status do Ollama e memória VRAM"
+            >
+              {healthLoading ? '…' : '↻'}
+            </button>
+          </div>
+          <div className="office-telemetry-panel__meta">
+            <span>
+              {modelsHealth?.ollama.loadedModels.length
+                ? `GPU/VRAM: ${modelsHealth.ollama.loadedModels.map(m => `${m.name} · ${formatBytesGiB(m.sizeVramBytes || m.sizeBytes)} · ${m.processor || `${m.gpuPercent ?? 100}% GPU`}${m.contextLength ? ` · ctx ${m.contextLength}` : ''}`).join(', ')}`
+                : modelsHealth?.ollama.availableModels.length
+                  ? `Locais prontos: ${modelsHealth.ollama.availableModels.slice(0, 3).join(', ')} (sob demanda na GPU)`
+                  : 'Nenhum modelo local carregado'}
+            </span>
+          </div>
+          <div className="office-telemetry-panel__tokens">
+            <div>
+              <small>Último turno</small>
+              <strong>
+                {lastTurnUsage
+                  ? `${lastTurnUsage.totalTokens} tok (${lastTurnUsage.promptTokens}↑/${lastTurnUsage.outputTokens}↓)${lastTurnUsage.tokensPerSecond ? ` · ${lastTurnUsage.tokensPerSecond} tok/s` : ''}`
+                  : '0 tok'}
+              </strong>
+            </div>
+            <div>
+              <small>Sessão / Cota</small>
+              <strong>{sessionTokens.toLocaleString('pt-BR')} / {(modelsHealth?.tokenBudget || 32000).toLocaleString('pt-BR')}</strong>
+            </div>
+          </div>
+          <div className="office-telemetry__bar" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, Math.round((sessionTokens / (modelsHealth?.tokenBudget || 32000)) * 100))}%` }} />
+          </div>
+          {lastFallbackReason && (
+            <p className="office-telemetry-panel__fallback">Contingência: {lastFallbackReason}</p>
+          )}
+          </>)}
+        </section>
+
+        <div className={`office-hud__tabs${selectedAgentId === 'customer' ? ' office-hud__tabs--customer' : ''}`} role="tablist" aria-label="Modos do HUD">
           <button
             type="button"
             role="tab"
@@ -683,72 +1580,175 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
           >
             Inspetor & Seeds
           </button>
+          {selectedAgentId === 'customer' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={hudTab === 'insights'}
+              className={hudTab === 'insights' ? 'office-hud__tab office-hud__tab--active' : 'office-hud__tab'}
+              onClick={() => setHudTab('insights')}
+            >
+              Inteligência &amp; Histórico
+            </button>
+          )}
         </div>
 
         {hudTab === 'chat' ? (
           <section className="office-hud__panel office-chat" aria-labelledby="office-chat-title">
             <h3 id="office-chat-title" className="office-hud__sr-heading">Conversar com o Escritório</h3>
+            <button
+              type="button"
+              className="office-chat__expand"
+              aria-pressed={chatExpanded}
+              onClick={() => setChatExpanded(prev => !prev)}
+              title="Ampliar o painel de conversa para leitura confortável"
+            >
+              {chatExpanded ? '⤢ Reduzir Chat' : '⤢ Expandir Chat'}
+            </button>
             <div className="office-chat__messages" aria-live="polite">
               {chatMessages.length
-                ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}`} key={`${message.role}-${index}`}>
+                ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''}`} key={`${message.role}-${index}`}>
                   <div className="office-chat__message-head">
                     <div>
                       <strong>{message.role === 'user' ? 'Você' : (message.agentLabel || 'Escritório Cortéx')}</strong>
                       {message.agentNote && <span className="office-chat__agent-note">{message.agentNote}</span>}
                     </div>
                     {message.role === 'assistant' && (
-                      message.local
-                        ? <span className="office-source-badge office-source-badge--local-route">Sem IA · Roteamento da Recepção</span>
-                        : <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
-                          {aiSourceLabel(message.source)}
+                      message.ingestCard
+                        ? <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
+                          {message.ingestCard.ingestMode === 'multimodal_ai'
+                            ? `Receptor Data · ${message.ingestCard.modelUsed}`
+                            : message.ingestCard.ingestMode === 'local_condensed'
+                              ? `IA Local · ${message.ingestCard.modelUsed.replace(/^ollama_chat\//, '')}`
+                              : 'Extração rápida · 0 tokens'}
                         </span>
+                        : message.local
+                          ? <span className="office-source-badge office-source-badge--local-route">Recepção</span>
+                          : <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
+                            {aiSourceLabel(message.source)}
+                          </span>
                     )}
                   </div>
                   <FormattedChatText text={message.text} />
+                  {message.ingestCard && (
+                    <div className="office-ingest-card__body">
+                      {message.ingestCard.summary && (
+                        <p className="office-ingest-card__summary">{message.ingestCard.summary}</p>
+                      )}
+                      <button
+                        type="button"
+                        className="office-ingest-card__cta"
+                        disabled={chatPending || uploadingFile}
+                        onClick={() => void dispatchOfficeMessage(message.ingestCard?.suggestedQuestion || '')}
+                      >
+                        Testar pergunta sobre esta fonte →
+                      </button>
+                    </div>
+                  )}
                 </article>)
                 : <section className="office-reception" aria-label="Recepção Guiada do Coordinator">
                   <div className="office-reception__head">
-                    <img src="/office/agents/coordinator-pixel.png" alt="Coordinator" width={40} height={40} />
+                    <img src="/office/agents/coordinator-idle.webp" alt="Coordinator" width={32} height={32} />
                     <div>
                       <strong>Coordinator · 01 Recepção</strong>
-                      <p>Olá! Sou o Coordinator da Recepção. Como podemos te ajudar hoje em <strong>{currentSubject?.name || 'sua disciplina'}</strong>?</p>
+                      <p>Como posso ajudar hoje em <strong>{currentSubject?.name || 'sua disciplina'}</strong>?</p>
                     </div>
                   </div>
                   <div className="office-reception__intents">
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('study')}>
-                      Tirar dúvida de estudo (Professor · Sala 04)
+                      Tirar dúvida · Sala 04
                     </button>
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('lesson_plan')}>
-                      Preparar plano de aula (Professor + Acervo)
+                      Plano de aula · Acervo
                     </button>
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('notebooklm')}>
-                      Explorar caderno NotebookLM &amp; Acervo (Customer · Sala 03)
+                      NotebookLM &amp; Fontes
                     </button>
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('personas')}>
-                      Simular aluno / testar guardrails (Personas · Sala 05)
+                      Simular guardrails · QA
                     </button>
                   </div>
                 </section>}
-              {chatPending && <p className="office-chat__pending" role="status">O fluxo real dos agentes está em andamento…</p>}
+              {(chatPending || uploadingFile) && (
+                <p className="office-chat__pending office-chat__pending--live" role="status">
+                  <i aria-hidden="true" />
+                  {uploadingFile ? 'Receptor Data analisando e indexando a fonte…' : pendingStageLabel}
+                </p>
+              )}
+              {knowledgeBubbles.length > 0 && !chatPending && !uploadingFile && !runningSeed && (
+                <div className="office-chat__chips office-knowledge-bubbles" role="group" aria-label="Balões de conhecimento guiados">
+                  {knowledgeBubbles.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="office-chat__chip"
+                      data-bubble-id={item.id}
+                      onClick={() => executeKnowledgeBubble(item)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
-              <label htmlFor="office-chat-prompt">Sua mensagem</label>
+              <div className="office-chat__composer-top">
+                <label htmlFor="office-chat-prompt">Sua mensagem</label>
+                {chatTargetAgent && chatTargetAgent !== 'coordinator' && (
+                  <span className="office-chat__target-pill">
+                    Direto: {agentLabels[chatTargetAgent]}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatTargetAgent(null);
+                        setTargetSelectedAfterTurn(false);
+                      }}
+                      title="Voltar para triagem automática"
+                    >
+                      ×
+                    </button>
+                  </span>
+                )}
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"
+                  className="office-hud__sr-heading"
+                  aria-label="Enviar arquivo para o Receptor Data"
+                  onChange={event => void uploadOfficeFile(event)}
+                />
+                <button
+                  type="button"
+                  className="office-chat__upload-btn"
+                  disabled={!selectedSubjectId || chatPending || uploadingFile || Boolean(runningSeed)}
+                  onClick={() => uploadInputRef.current?.click()}
+                  title="Enviar PDF, DOCX, TXT, MD ou imagem (até 20 MB) para o Receptor Data"
+                >
+                  {uploadingFile ? 'Indexando…' : '+ Enviar fonte (20 MB)'}
+                </button>
+              </div>
               <textarea
                 ref={promptRef}
                 id="office-chat-prompt"
                 value={chatPrompt}
                 onChange={event => setChatPrompt(event.target.value)}
                 maxLength={4000}
-                rows={3}
+                rows={2}
                 required
                 placeholder="Converse com os agentes sobre esta disciplina…"
               />
-              <button className="office-run-button" type="submit" disabled={!selectedSubjectId || !chatPrompt.trim() || chatPending || Boolean(runningSeed)}>
+              <button className="office-run-button" type="submit" disabled={!selectedSubjectId || !chatPrompt.trim() || chatPending || uploadingFile || Boolean(runningSeed)}>
                 {chatPending ? 'Aguardando resposta…' : 'Enviar ao Escritório'}
               </button>
             </form>
           </section>
+        ) : hudTab === 'insights' && selectedAgentId === 'customer' ? (
+          <StudentStudyInsightsPanel
+            classId={classId}
+            subjectId={selectedSubjectId}
+            onSessionExpired={onSessionExpired}
+          />
         ) : (
           <section className="office-hud__panel office-inspector" aria-labelledby="office-inspector-title">
             <div className="office-inspector__summary">
@@ -763,14 +1763,34 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
             <div className="office-inspector__logs">
               <h4>Trace ao vivo (office_trace)</h4>
               {events.length
-                ? <ul>{events.slice(-6).reverse().map((event, index) => <li key={`${event.runId}-${event.timestamp}-${index}`}><strong>{event.room}</strong><span>{event.status} · {event.details}</span></li>)}</ul>
+                ? <ul>{events.slice(-6).reverse().map((event, index) => <li key={`${event.runId}-${event.timestamp}-${index}`}><strong>{event.room}</strong><span>{event.historical ? 'Histórico · ' : ''}{event.status} · {event.details}</span></li>)}</ul>
                 : <p>Nenhuma transição recebida para esta sessão.</p>}
             </div>
 
             <div className="office-seeds" aria-labelledby="office-seeds-title">
               <div className="office-seeds__heading">
-                <h4 id="office-seeds-title">Seeds determinísticas</h4>
+                <h4 id="office-seeds-title">Seeds &amp; Auditoria QA</h4>
                 <span>{loading ? 'Carregando…' : `${runs.length} exec.`}</span>
+              </div>
+              <div className="office-seed-mode-toggle" role="group" aria-label="Modo de execução da seed">
+                <button
+                  type="button"
+                  aria-pressed={seedExecutionMode === 'offline'}
+                  className={seedExecutionMode === 'offline' ? 'office-seed-mode--active' : undefined}
+                  onClick={() => setSeedExecutionMode('offline')}
+                  disabled={Boolean(runningSeed)}
+                >
+                  Simulação Offline (Rápida)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={seedExecutionMode === 'live'}
+                  className={seedExecutionMode === 'live' ? 'office-seed-mode--active' : undefined}
+                  onClick={() => setSeedExecutionMode('live')}
+                  disabled={Boolean(runningSeed)}
+                >
+                  Auditoria ao Vivo (LLM Real)
+                </button>
               </div>
               <div className="office-seed-picker" role="group" aria-label="Selecionar seed de avaliação">
                 {seedOptions.map(seed => <button
@@ -795,13 +1815,27 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
               {latestResult?.dialogue && (
                 <div className="office-dialogue">
                   <p><strong>Entrada:</strong> {latestResult.dialogue.request}</p>
-                  <p><strong>Referência:</strong> {latestResult.dialogue.reference || 'Bloqueio esperado antes de uma resposta do modelo.'}</p>
+                  <p>
+                    <strong>
+                      {latestResult.dialogue.synthetic_fixture === false
+                        ? `Resposta ao vivo (${latestResult.dialogue.model_used || 'LLM'}):`
+                        : 'Referência:'}
+                    </strong>{' '}
+                    {latestResult.dialogue.live_response || latestResult.dialogue.reference || 'Bloqueio esperado antes de uma resposta do modelo.'}
+                  </p>
                 </div>
               )}
 
               {latestResult && (
                 <div className="office-evaluation">
-                  <h4>Justificativas · {latestResult.status}</h4>
+                  <h4>
+                    Justificativas · {latestResult.status}
+                    {latestResult.dialogue?.synthetic_fixture === false && (
+                      <span className="office-evaluation__badge">
+                        AO VIVO · {latestResult.dialogue.model_used || 'LLM'}
+                      </span>
+                    )}
+                  </h4>
                   <ul>{latestResult.justification.map(check => <li key={check.name}><strong>{check.status}</strong> · {check.details}</li>)}</ul>
                 </div>
               )}
@@ -815,6 +1849,8 @@ export default function CortexOffice({ classId, className, onSessionExpired }: {
                       setSelectedSeed(run.seedId);
                       setEvents(eventsForRun(run));
                       setActiveRoom('');
+                      setAgentLatencies({});
+                      setLastLatencyMs(null);
                     }}>
                       <strong>{run.seedId}</strong>
                       <span className={`office-history__status office-history__status--${run.status}`}>{run.status.toUpperCase()}</span>

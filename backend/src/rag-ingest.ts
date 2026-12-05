@@ -98,6 +98,31 @@ export function splitRagContent(value: string) {
   return chunks;
 }
 
+export function buildIngestSummary(text: string, title: string): string {
+  const cleanLines = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(line => line.replace(/^#{1,6}\s*/, '').replace(/^[-*]\s+/, '').replace(/\*\*/g, '').trim())
+    .filter(line => line.length >= 12);
+  const joined = cleanLines.slice(0, 4).join(' · ').replace(/\s+/g, ' ').trim();
+  if (!joined) return `Material "${title}" indexado e pronto para consulta no acervo.`;
+  if (joined.length <= 240) return joined;
+  const cut = joined.slice(0, 240);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > 120 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+}
+
+export function buildSuggestedQuestion(title: string, text: string): string {
+  const headingMatch = text.match(/^#{1,3}\s+([^\n#]{4,80})$/m);
+  const topic = headingMatch
+    ? headingMatch[1].replace(/\*\*/g, '').replace(/Página\s*\/\s*Slide\s*\d+\s*[:\-–]?\s*/i, '').trim()
+    : '';
+  if (topic && topic.length >= 4 && !/^(resumo|introducao|introdução|pagina|slide)$/i.test(topic)) {
+    return `Explique o conceito de "${topic}" com base na fonte "${title}".`;
+  }
+  return `Explique os pontos principais de "${title}" com base no acervo.`;
+}
+
 const PT_STOPWORDS = new Set([
   'para', 'com', 'por', 'uma', 'umas', 'uns', 'dos', 'das', 'nos', 'nas',
   'que', 'como', 'sobre', 'qual', 'quais', 'pelo', 'pela', 'pelos', 'pelas',
@@ -105,7 +130,8 @@ const PT_STOPWORDS = new Set([
   'mais', 'muito', 'tambem', 'entre', 'sem', 'ate', 'aos', 'ser', 'sao',
   'foi', 'era', 'tem', 'ter', 'nao', 'sim', 'base', 'material', 'aula',
   'disciplina', 'explique', 'explicar', 'entender', 'ajude', 'ajudar',
-  'voce', 'pode', 'poderia', 'gostaria', 'fale',
+  'voce', 'pode', 'poderia', 'gostaria', 'fale', 'fonte', 'arquivo',
+  'pontos', 'principais', 'conceito', 'acervo', 'segundo', 'texto',
 ]);
 
 function normalizedWords(value: string) {
@@ -128,9 +154,16 @@ export async function searchRagChunks(
   const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
   if (!contentWords.length) return [];
   return records.map(record => {
-    const haystack = normalizedWords(`${record.title} ${record.sourceName} ${record.content}`);
-    const wordSet = new Set(haystack);
-    const score = contentWords.reduce((total, word) => total + (wordSet.has(word) ? 1 : 0), 0);
+    const titleSet = new Set(normalizedWords(`${record.title} ${record.sourceName}`));
+    const contentSet = new Set(normalizedWords(record.content));
+    const allWords = new Set([...titleSet, ...contentSet]);
+    const prefixes = new Set([...allWords].filter(w => w.length >= 5).map(w => w.slice(0, 5)));
+    let score = 0;
+    for (const word of contentWords) {
+      if (titleSet.has(word)) score += 3.5;
+      else if (contentSet.has(word)) score += 2;
+      else if (word.length >= 5 && prefixes.has(word.slice(0, 5))) score += 1;
+    }
     return { record, score };
   }).filter(item => item.score >= 1)
     .sort((left, right) => right.score - left.score || right.record.createdAt.getTime() - left.record.createdAt.getTime())
@@ -179,13 +212,29 @@ export class RagIngestController {
       data: { classId, subjectId: dto.subjectId, title: dto.title, sourceName: dto.sourceName, chunkIndex, content },
       select: { id: true, subjectId: true, title: true, sourceName: true, chunkIndex: true, content: true, createdAt: true },
     })));
+    const summary = buildIngestSummary(dto.content, dto.title);
+    const suggestedQuestion = buildSuggestedQuestion(dto.title, dto.content);
     this.telemetry.publish(classId, {
       type: 'ingest.completed',
       runId,
+      subjectId: dto.subjectId,
       room: 'ingest',
       status: 'COMPLETED',
       details: `${created.length} trecho(s) indexados (extracao rapida)`,
       timestamp: new Date().toISOString(),
+      ingestMeta: {
+        subjectId: dto.subjectId,
+        title: dto.title,
+        sourceName: dto.sourceName,
+        totalChunks: created.length,
+        summary,
+        suggestedQuestion,
+        ingestMode: 'deterministic',
+        sourceMode: 'deterministic_no_ai',
+        modelUsed: 'deterministic',
+        isAiGenerated: false,
+        firstChunkId: created[0]?.id,
+      },
     });
     return created;
   }
@@ -347,18 +396,38 @@ export class RagIngestController {
       data: { classId, subjectId: dto.subjectId, title, sourceName, chunkIndex, content },
       select: { id: true, subjectId: true, title: true, sourceName: true, chunkIndex: true, content: true, createdAt: true },
     })));
+    const summary = buildIngestSummary(boundedText, title);
+    const suggestedQuestion = buildSuggestedQuestion(title, boundedText);
 
     this.telemetry.publish(classId, {
       type: 'ingest.completed',
       runId,
+      subjectId: dto.subjectId,
       room: 'ingest',
       status: 'COMPLETED',
       details: `${saved.length} trecho(s) indexados (${ingestMode})`,
       timestamp: new Date().toISOString(),
+      ingestMeta: {
+        subjectId: dto.subjectId,
+        title,
+        sourceName,
+        totalChunks: saved.length,
+        summary,
+        suggestedQuestion,
+        ingestMode,
+        sourceMode,
+        modelUsed,
+        isAiGenerated,
+        firstChunkId: saved[0]?.id,
+      },
     });
 
     return {
       chunks: saved,
+      title,
+      sourceName,
+      summary,
+      suggestedQuestion,
       totalChunks: saved.length,
       ingestMode,
       sourceMode,

@@ -18,6 +18,10 @@ from ..settings import (
     GEMINI_PRIMARY_MODEL,
     OLLAMA_API_BASE,
     OLLAMA_FALLBACK_MODEL,
+    OLLAMA_KEEP_ALIVE,
+    OLLAMA_NUM_CTX,
+    OLLAMA_NUM_GPU,
+    OLLAMA_TIMEOUT_SECONDS,
     CloudModelsUnavailable,
     _resolve_gemini_client_kwargs,
     is_retryable_model_error,
@@ -95,10 +99,13 @@ async def _condense_with_ollama(extracted_text: str, file_name: str) -> str:
                 {"role": "system", "content": _CONDENSE_PROMPT},
                 {"role": "user", "content": f"Arquivo: {file_name}\n\n{extracted_text[:10000]}"},
             ],
-            max_tokens=768,
+            max_tokens=512,
             temperature=0.1,
+            num_ctx=OLLAMA_NUM_CTX,
+            num_gpu=OLLAMA_NUM_GPU,
+            keep_alive=OLLAMA_KEEP_ALIVE,
         ),
-        timeout=30.0,
+        timeout=float(OLLAMA_TIMEOUT_SECONDS),
     )
     choices = getattr(response, "choices", None) or []
     content = ""
@@ -122,6 +129,39 @@ class IngestAgent(BaseAgent):
         raw_b64 = str(state.get("ingest_file_base64", "") or "")
         extracted_text = str(state.get("ingest_extracted_text", "") or "").strip()
         prefer_local = bool(state.get("ingest_prefer_local", False))
+
+        if state.get("cortex_mode") != "ingest" and not raw_b64 and not extracted_text:
+            subject_name = str(state.get("cortex_subject_name", "") or "esta disciplina")
+            chunk_count = int(state.get("cortex_rag_chunk_count", 0) or 0)
+            query_text = str(state.get("cortex_query", "") or "").lower()
+            state["responding_agent"] = "ingest"
+            state["responding_room"] = "ingest"
+            state["direct_role_card"] = True
+            record_office_trace(state, "ingest", "COMPLETED", "ingest_chat_guidance")
+            if any(term in query_text for term in ("trecho", "fonte", "indexad", "quantos", "acervo")):
+                guidance = (
+                    f"Aqui é o **Receptor Data (Sala 01 · Bancada de Digitalização)**.\n\n"
+                    f"A disciplina **{subject_name}** possui atualmente **{chunk_count} trecho(s) indexado(s)** no acervo RAG. "
+                    "Aceitamos `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp` até **20 MB** "
+                    "(extração determinística de 0 tokens para texto denso ou OCR multimodal quando necessário).\n\n"
+                    "Você pode clicar em **+ Enviar fonte (20 MB)** para indexar um novo material ou pedir ao Professor para resumir os trechos existentes."
+                )
+            else:
+                guidance = (
+                    "Olá! Sou o **Receptor Data (Sala 01 · Bancada de Digitalização)**. "
+                    f"Em **{subject_name}**, temos **{chunk_count} trecho(s)** prontos para consulta. "
+                    "Processamos `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp` (até **20 MB**), "
+                    "usando extração determinística de 0 tokens para documentos textuais densos e OCR/visão multimodal quando há diagramas ou baixa densidade.\n\n"
+                    "Use o botão **+ Enviar fonte (20 MB)** acima do campo de mensagem para enviar o material desta disciplina."
+                )
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=guidance)]),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
 
         record_office_trace(state, "ingest", "WORKING", f"transcribing:{file_name}")
 

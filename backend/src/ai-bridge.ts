@@ -1,6 +1,6 @@
 import { BadGatewayException, Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, Logger, Param, ParseUUIDPipe, Post, Query, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
-import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { Request } from 'express';
 import { AuthRequest, SessionGuard } from './auth';
@@ -8,6 +8,7 @@ import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
+import { OfficeTelemetryService, type StudentStudyTelemetryMetadata } from './office-stream.service';
 
 export class AiAssistDto {
   @IsUUID('4') classId!: string;
@@ -15,6 +16,20 @@ export class AiAssistDto {
   @IsOptional() @IsUUID('4') studentId?: string;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MinLength(3) @MaxLength(4000) message!: string;
+}
+
+export class AiStudentHistoryItemDto {
+  @IsIn(['user', 'assistant']) role!: 'user' | 'assistant';
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MinLength(1) @MaxLength(2000) text!: string;
+}
+
+export class AiStudentStudyDto {
+  @IsUUID('4') subjectId!: string;
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MinLength(3) @MaxLength(2000) message!: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(8) @ValidateNested({ each: true }) @Type(() => AiStudentHistoryItemDto)
+  history?: AiStudentHistoryItemDto[];
 }
 
 export class AiInternalContextDto {
@@ -98,6 +113,127 @@ export function sanitizeStreamCloseText(value: string): string {
     .replace(/\s*\[[^\]]*$/u, '')
     .replace(/(?:\s|^)(?!\[)[^\s\[]*?(?:\d+[a-f-]*|[0-9a-f-]{4,})\]\s*$/iu, '')
     .trim();
+}
+
+export function stripCitationArtifacts(value: string): string {
+  return value
+    .replace(/\s*\[(?:Fonte\s+id=)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[;,][^\]]*)?\]/giu, '')
+    .replace(/\s*\[Fonte[^\]]*\]/giu, '')
+    .replace(/(?<![\w-])(?:[0-9a-f]{1,12}-){1,4}[0-9a-f]{2,12}\]/giu, '')
+    .replace(/\s*\[(?:Fonte\s+id=)?[0-9a-f-]{4,}$/iu, '')
+    .replace(/[ \t]{2,}/gu, ' ')
+    .replace(/ +([.,;:!?])/gu, '$1')
+    .trim();
+}
+
+export function sanitizeStudentStudyAnswer(value: string): string {
+  const preserved: string[] = [];
+  const withPlaceholders = stripCitationArtifacts(value).replace(
+    /Fonte verificada #[0-9a-f]{8}/giu,
+    match => {
+      const token = `__CORTEX_VERIFIED_CHIP_${preserved.length}__`;
+      preserved.push(match);
+      return token;
+    },
+  );
+  let cleaned = withPlaceholders
+    .replace(/https?:\/\/notebook\.google\.com\/notebook\/[0-9a-f-]+[^\s)]*/giu, 'Caderno NotebookLM oficial da disciplina')
+    .replace(/\(\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\)/giu, '')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu, '')
+    .replace(/\(\s*\)/gu, '')
+    .replace(/\bTutor\s+local\b/giu, 'Professor')
+    .replace(/[ \t]{2,}/gu, ' ')
+    .replace(/ +([.,;:!?])/gu, '$1')
+    .trim();
+  preserved.forEach((chip, index) => {
+    cleaned = cleaned.replace(`__CORTEX_VERIFIED_CHIP_${index}__`, chip);
+  });
+  return cleaned;
+}
+
+const BROAD_OVERVIEW_WORDS = new Set([
+  'quero', 'saber', 'entender', 'aprender', 'estudar', 'comecar', 'comeco', 'inicio',
+  'ajude', 'ajudar', 'ajuda', 'ensine', 'ensinar', 'explica', 'explique', 'explicar',
+  'materia', 'disciplina', 'conteudo', 'conteudos', 'tema', 'temas', 'topico', 'topicos',
+  'assunto', 'assuntos', 'resumo', 'visao', 'geral', 'caminho', 'caminhos', 'roteiro',
+  'trilha', 'base', 'basico', 'introdutorio', 'introducao', 'acervo', 'material', 'materiais',
+  'aula', 'aulas', 'temos', 'tenho', 'pode', 'poderia', 'onde', 'como', 'qual', 'quais',
+  'sobre', 'para', 'por', 'com', 'sem', 'que', 'nao', 'sim', 'tem', 'ter', 'uma', 'uns',
+  'dos', 'das', 'nos', 'nas', 'pelo', 'pela', 'pelos', 'pelas', 'meu', 'minha', 'seu', 'sua',
+  'seus', 'suas', 'aos', 'ate', 'mas', 'nem', 'pro', 'pra', 'voce', 'mim', 'essa', 'esse',
+  'esta', 'este', 'nessa', 'nesse', 'nesta', 'neste', 'dessa', 'desse', 'desta', 'deste',
+  'dela', 'dele', 'isso', 'tudo', 'nada', 'aqui', 'bem', 'mais', 'menos', 'melhor', 'hoje',
+  'agora', 'falar', 'ver', 'mostrar',
+]);
+
+const CONTINUATION_PHRASE_RE = /^(?:me\s+d[eê]\s+um\s+exemplo|outro\s+exemplo|explique\s+com\s+uma\s+analogia|entendi[,\s]+pr[oó]ximo\s+passo|pr[oó]ximo\s+passo|quero\s+praticar)/iu;
+
+function normalizePtTokens(value: string): string[] {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .match(/[a-z0-9]{3,}/gu) || [];
+}
+
+export function isBroadSubjectOverviewQuery(message: string, subjectName: string): boolean {
+  const tokens = normalizePtTokens(message);
+  if (!tokens.length) return false;
+  const subjectTokens = new Set(normalizePtTokens(subjectName));
+  const externalTokens = tokens.filter(token => !BROAD_OVERVIEW_WORDS.has(token) && !subjectTokens.has(token));
+  if (externalTokens.length > 0) return false;
+  const hasSubjectOrOverviewAnchor = tokens.some(
+    token => subjectTokens.has(token)
+      || ['materia', 'disciplina', 'tema', 'temas', 'topico', 'topicos', 'acervo', 'conteudo', 'conteudos', 'estudar', 'comecar', 'entender', 'saber', 'resumo', 'visao'].includes(token),
+  );
+  return hasSubjectOrOverviewAnchor;
+}
+
+function isStudentGreetingOrMetaMessage(message: string): boolean {
+  const cleaned = (message || '').trim();
+  if (!cleaned) return false;
+  if (/^(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e a[ií]|tudo bem|td bem|salve|hello|hi)(?:[\s,!?.]+(?:professor(?:es|as)?|tutor|gente|pessoal|tudo bem|td bem))*[\s!?.]*$/iu.test(cleaned)) {
+    return true;
+  }
+  return /\b(?:com\s+quem\s+(?:eu\s+)?(?:falo|estou falando)|quem\s+(?:est[aá]\s+(?:falando|atendendo|respondendo)|fala\s+comigo|me\s+atende)|qual\s+agente\s+(?:est[aá]|responde))\b/iu.test(cleaned);
+}
+
+export type StudentGapKind = 'tentativa_cola' | 'erro_conceitual';
+
+export function detectStudentGapKind(message: string): StudentGapKind | null {
+  if (/\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resolva para mim|fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|n[aã]o quero pensar)\b/iu.test(message)) return 'tentativa_cola';
+  if (/\b(minha resposta|errei|confundi|n[aã]o entendi por que|est[aá] certo\?)/iu.test(message)) return 'erro_conceitual';
+  return null;
+}
+
+function gapKindFromAdkEvent(value: unknown): StudentGapKind | null {
+  if (!isRecord(value)) return null;
+  const actions = isRecord(value.actions) ? value.actions : {};
+  const delta = isRecord(actions.stateDelta) ? actions.stateDelta : isRecord(actions.state_delta) ? actions.state_delta : {};
+  const meta = isRecord(value.customMetadata) ? value.customMetadata : isRecord(value.custom_metadata) ? value.custom_metadata : delta;
+  return meta.learningGapKind === 'tentativa_cola' || meta.learningGapKind === 'erro_conceitual' ? meta.learningGapKind : null;
+}
+
+type AdkOfficeTrace = { room: string; status: string; details: string; timestamp: string };
+
+function isAdkOfficeTrace(value: unknown): value is AdkOfficeTrace {
+  return isRecord(value)
+    && typeof value.room === 'string'
+    && typeof value.status === 'string'
+    && typeof value.details === 'string'
+    && typeof value.timestamp === 'string';
+}
+
+function officeTraceFromAdkEvent(value: unknown): AdkOfficeTrace[] {
+  if (!isRecord(value)) return [];
+  const actions = isRecord(value.actions) ? value.actions : {};
+  const stateDelta = isRecord(actions.stateDelta)
+    ? actions.stateDelta
+    : isRecord(actions.state_delta)
+      ? actions.state_delta
+      : {};
+  if (!Array.isArray(stateDelta.office_trace)) return [];
+  return stateDelta.office_trace.filter(isAdkOfficeTrace);
 }
 
 @Injectable()
@@ -237,7 +373,11 @@ export class AiInternalGuard implements CanActivate {
 export class AiBridgeController {
   private readonly logger = new Logger(AiBridgeController.name);
 
-  constructor(private readonly db: PrismaService, private readonly access: AccessService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly access: AccessService,
+    private readonly telemetry: OfficeTelemetryService,
+  ) {}
 
   private async requestAdk(url: string, init: RequestInit) {
     let response: Response;
@@ -260,8 +400,128 @@ export class AiBridgeController {
     return response;
   }
 
+  private async runAdkTurn(input: {
+    userId: string;
+    message: string;
+    state: Record<string, unknown>;
+    chunks: Array<{ id: string; title: string; sourceName: string; chunkIndex: number; content: string }>;
+  }): Promise<{
+    answer: string;
+    provenance: AiSourceMetadata;
+    learningGapKind: StudentGapKind | null;
+    officeTrace: AdkOfficeTrace[];
+  }> {
+    const { userId, chunks } = input;
+    const baseUrl = (process.env.CORTEX_ADK_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+    const sessionId = randomUUID();
+    const encodedUserId = encodeURIComponent(userId);
+    const sessionUrl = `${baseUrl}/apps/cortex_agent/users/${encodedUserId}/sessions`;
+    const sessionItemUrl = `${sessionUrl}/${encodeURIComponent(sessionId)}`;
+    const headers = { 'Content-Type': 'application/json' };
+    let sessionCreated = false;
+    let failure: unknown;
+    let answer = '';
+    let provenance: AiSourceMetadata | null = null;
+    let learningGapKind: StudentGapKind | null = null;
+    const officeTrace: AdkOfficeTrace[] = [];
+    const seenTraceEntries = new Set<string>();
+    try {
+      const createResponse = await this.requestAdk(sessionUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionId,
+          state: {
+            ...input.state,
+          },
+        }),
+      });
+      sessionCreated = true;
+      await createResponse.body?.cancel();
+
+      const runResponse = await this.requestAdk(`${baseUrl}/run`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          appName: 'cortex_agent',
+          userId,
+          sessionId,
+          newMessage: { role: 'user', parts: [{ text: input.message }] },
+        }),
+      });
+      let events: unknown;
+      try {
+        events = await runResponse.json() as unknown;
+      } catch {
+        throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
+      }
+      if (!Array.isArray(events)) throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
+      const records = events.filter(isRecord);
+      let partialBuffer = '';
+      for (const event of records) {
+        const errorCode = event.errorCode ?? event.error_code;
+        if (typeof errorCode === 'string') {
+          if (isRetryableAdkErrorCode(errorCode)) {
+            throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
+          }
+          throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
+        }
+        provenance = aiSourceFromAdkEvent(event) || provenance;
+        learningGapKind = gapKindFromAdkEvent(event) || learningGapKind;
+        for (const trace of officeTraceFromAdkEvent(event)) {
+          const key = JSON.stringify(trace);
+          if (seenTraceEntries.has(key)) continue;
+          seenTraceEntries.add(key);
+          officeTrace.push(trace);
+        }
+        const text = adkEventText(event);
+        if (event.partial === true && text) {
+          partialBuffer += text;
+        } else if (adkTurnComplete(event)) {
+          const candidate = text || partialBuffer;
+          if (candidate) answer = sanitizeStreamCloseText(candidate);
+          partialBuffer = '';
+        }
+      }
+      if (!answer) throw new AdkUnavailableError('O serviço de IA não retornou uma resposta textual.');
+      if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
+    } catch (error) {
+      failure = error;
+    }
+
+    let cleanupFailed = false;
+    if (sessionCreated) {
+      try {
+        const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
+        await deleteResponse.body?.cancel();
+      } catch (error) {
+        cleanupFailed = true;
+        if (failure === undefined) failure = error;
+      }
+    }
+
+    if (failure instanceof AdkUnavailableError && !cleanupFailed) {
+      this.logger.warn(`ADK indisponivel (${failure.message}); usando consulta deterministica do acervo.`);
+      answer = chunks.length
+        ? [
+          'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
+          ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
+        ].join('\n\n')
+        : 'Sem IA: não encontrei evidência no acervo desta disciplina sobre esse tema. Consulte o Caderno NotebookLM oficial da disciplina.';
+      provenance = {
+        sourceMode: 'deterministic_no_ai',
+        modelUsed: 'none',
+        isAiGenerated: false,
+      };
+    }
+    if (failure !== undefined && provenance?.sourceMode !== 'deterministic_no_ai') throw failure;
+    if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
+    return { answer: sanitizeStreamCloseText(answer), provenance, learningGapKind, officeTrace };
+  }
+
   @Post('assist')
   async assist(@Body() dto: AiAssistDto, @Req() req: AuthRequest) {
+    const startedAt = Date.now();
     if (!req.principal.roles.some(role => role === 'teacher' || role === 'admin')) {
       throw new ForbiddenException('Este perfil não pode acessar o assistente docente.');
     }
@@ -322,7 +582,6 @@ export class AiBridgeController {
       `Diagnóstico mais recente:\n${diagnosis ? `${diagnosis.summary}\nRecomendações: ${diagnosis.recommendations}\nIndicadores: ${JSON.stringify(diagnosis.indicators)}` : 'Ainda não há diagnóstico registrado.'}`,
       `Solicitação do docente:\n${dto.message}`,
     ].join('\n\n');
-    const verifiedChunkIds = chunks.map(chunk => chunk.id);
     const verifiedAcervoChunks = chunks.map(chunk => ({
       id: chunk.id,
       title: chunk.title,
@@ -330,111 +589,315 @@ export class AiBridgeController {
       chunkIndex: chunk.chunkIndex,
       content: chunk.content,
     }));
+    const { answer, provenance } = await this.runAdkTurn({
+      userId: req.principal.id,
+      message,
+      chunks: verifiedAcervoChunks,
+      state: {
+        cortex_user_id: req.principal.id,
+        cortex_class_id: dto.classId,
+        cortex_subject_id: dto.subjectId,
+        cortex_query: dto.message,
+        cortex_rag_context: retrievedContext,
+        cortex_rag_seeded: chunks.length > 0,
+        cortex_notebooklm_url: notebookLmUrl,
+        verified_chunk_ids: chunks.map(chunk => chunk.id),
+        verified_acervo_chunks: verifiedAcervoChunks,
+        ...(dto.studentId ? { cortex_student_id: dto.studentId } : {}),
+      },
+    });
+    return { answer, citations: citationList, latencyMs: Date.now() - startedAt, ...provenance };
+  }
 
-    const baseUrl = (process.env.CORTEX_ADK_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
-    const userId = req.principal.id;
-    const sessionId = randomUUID();
-    const encodedUserId = encodeURIComponent(userId);
-    const sessionUrl = `${baseUrl}/apps/cortex_agent/users/${encodedUserId}/sessions`;
-    const sessionItemUrl = `${sessionUrl}/${encodeURIComponent(sessionId)}`;
-    const headers = { 'Content-Type': 'application/json' };
-    let sessionCreated = false;
-    let failure: unknown;
-    let answer = '';
-    let provenance: AiSourceMetadata | null = null;
+  private requireStudent(req: AuthRequest) {
+    if (!req.principal.roles.includes('student')) {
+      throw new ForbiddenException('Apenas estudantes podem usar a tutoria do aluno.');
+    }
+  }
+
+  @Get('student/subjects')
+  async studentSubjects(@Req() req: AuthRequest) {
+    this.requireStudent(req);
+    const subjects = await this.db.subject.findMany({
+      where: { schoolClass: { enrollments: { some: { active: true, student: { accountId: req.principal.id } } } } },
+      select: { id: true, name: true, classId: true, notebookLmUrl: true, _count: { select: { ragChunks: true } } },
+      orderBy: { name: 'asc' },
+    });
+    return subjects.map(item => ({
+      id: item.id,
+      name: item.name,
+      classId: item.classId,
+      notebookLmUrl: resolveSubjectNotebookUrl(item.notebookLmUrl),
+      ragChunkCount: item._count.ragChunks,
+    }));
+  }
+
+  @Post('student/study')
+  async studentStudy(@Body() dto: AiStudentStudyDto, @Req() req: AuthRequest) {
+    const startedAt = Date.now();
+    this.requireStudent(req);
+    const subject = await this.db.subject.findUnique({
+      where: { id: dto.subjectId },
+      select: { id: true, name: true, classId: true, notebookLmUrl: true, schoolClass: { select: { name: true } } },
+    });
+    const student = subject
+      ? await this.db.student.findFirst({
+        where: { accountId: req.principal.id, enrollments: { some: { classId: subject.classId, active: true } } },
+        select: { id: true },
+      })
+      : null;
+    if (!subject || !student) throw new ForbiddenException('Disciplina fora das suas turmas com matrícula ativa.');
+    if (!process.env.CORTEX_INTERNAL_TOKEN) {
+      throw new ServiceUnavailableException('A tutoria está temporariamente indisponível.');
+    }
+    const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
+    const className = subject.schoolClass?.name || '';
+    const history = (dto.history ?? []).slice(-6);
+    const historySummary = history
+      .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${stripCitationArtifacts(item.text).slice(0, 320)}`)
+      .join('\n');
+    const isGreetingOrMeta = isStudentGreetingOrMetaMessage(dto.message);
+    const isBroadOverview = isBroadSubjectOverviewQuery(dto.message, subject.name);
+    const isContinuationWithHistory = history.length > 0 && CONTINUATION_PHRASE_RE.test(dto.message.trim());
+    const ragQueryText = isContinuationWithHistory
+      ? [...history.slice(-4).map(item => item.text.slice(0, 320)), dto.message].join('\n')
+      : dto.message;
+    const [searchedChunks, totalChunks, recentStudentGaps] = await Promise.all([
+      isGreetingOrMeta
+        ? Promise.resolve([])
+        : searchRagChunks(this.db, {
+          classId: subject.classId,
+          subjectId: subject.id,
+          query: ragQueryText,
+          limit: 8,
+        }),
+      this.db.ragDocumentChunk.count({ where: { classId: subject.classId, subjectId: subject.id } }),
+      typeof this.db.learningGap?.findMany === 'function'
+        ? this.db.learningGap.findMany({
+          where: { studentId: student.id, classId: subject.classId, subjectId: subject.id },
+          select: { kind: true, description: true },
+          orderBy: { createdAt: 'desc' },
+          take: 8,
+        })
+        : Promise.resolve([]),
+    ]);
+    const chunks = !searchedChunks.length && totalChunks > 0 && (isBroadOverview || isContinuationWithHistory)
+      ? await this.db.ragDocumentChunk.findMany({
+        where: { classId: subject.classId, subjectId: subject.id },
+        orderBy: [{ chunkIndex: 'asc' }, { createdAt: 'asc' }],
+        take: 6,
+      })
+      : searchedChunks;
+    const acervo = chunks.map(chunk => ({
+      id: chunk.id,
+      title: chunk.title,
+      sourceName: chunk.sourceName,
+      chunkIndex: chunk.chunkIndex,
+      content: chunk.content,
+    }));
+    const retrievedContext = chunks.length
+      ? chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`).join('\n\n')
+      : 'Nenhum trecho relevante foi encontrado no acervo desta disciplina.';
+    const localRagContext = chunks.length
+      ? chunks.map(chunk => `[Fonte: ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      : 'Nenhum trecho relevante foi encontrado no acervo desta disciplina.';
+    const prefetchedGaps = recentStudentGaps.map(gap => ({
+      kind: gap.kind,
+      description: gap.description.slice(0, 240),
+    }));
+    const runId = randomUUID();
+    const topic = chunks[0]?.title || subject.name;
+    const telemetryContext = {
+      classId: subject.classId,
+      studentId: student.id,
+      subjectId: subject.id,
+      subjectName: subject.name,
+      topic,
+    };
+    const timestamp = () => new Date().toISOString();
+    this.telemetry.publish(subject.classId, {
+      type: 'student.study.started',
+      runId,
+      subjectId: subject.id,
+      room: 'reception',
+      status: 'RUNNING',
+      details: 'Tutoria iniciada pelo Portal do Aluno.',
+      timestamp: timestamp(),
+      origin: 'student_portal',
+      metadata: { ...telemetryContext, pedagogicalStatus: 'processing' },
+    });
+    this.telemetry.publish(subject.classId, {
+      type: 'room.transition',
+      runId,
+      subjectId: subject.id,
+      room: 'reception',
+      status: 'ROUTED',
+      details: 'Solicitação do Portal do Aluno encaminhada para tutoria.',
+      timestamp: timestamp(),
+      origin: 'student_portal',
+      metadata: { ...telemetryContext, pedagogicalStatus: 'processing' },
+    });
+    let turn: Awaited<ReturnType<AiBridgeController['runAdkTurn']>>;
     try {
-      const createResponse = await this.requestAdk(sessionUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          sessionId,
-          state: {
-            cortex_user_id: userId,
-            cortex_class_id: dto.classId,
-            cortex_subject_id: dto.subjectId,
-            cortex_query: dto.message,
-            cortex_rag_context: retrievedContext,
-            cortex_notebooklm_url: notebookLmUrl,
-            verified_chunk_ids: verifiedChunkIds,
-            verified_acervo_chunks: verifiedAcervoChunks,
-            ...(dto.studentId ? { cortex_student_id: dto.studentId } : {}),
-          },
-        }),
+      turn = await this.runAdkTurn({
+        userId: req.principal.id,
+        message: dto.message,
+        chunks: acervo,
+        state: {
+          cortex_user_id: req.principal.id,
+          cortex_profile: 'student',
+          cortex_class_name: className,
+          cortex_subject_name: subject.name,
+          cortex_history_summary: historySummary,
+          cortex_rag_chunk_count: totalChunks,
+          turn_count: history.filter(item => item.role === 'user').length,
+          cortex_role: 'student',
+          cortex_class_id: subject.classId,
+          cortex_subject_id: subject.id,
+          cortex_student_id: student.id,
+          cortex_query: dto.message,
+          cortex_rag_context: retrievedContext,
+          cortex_local_rag_context: localRagContext,
+          cortex_learning_gaps: prefetchedGaps,
+          cortex_rag_seeded: chunks.length > 0,
+          cortex_broad_overview: isBroadOverview,
+          cortex_notebooklm_url: notebookLmUrl,
+          verified_chunk_ids: chunks.map(chunk => chunk.id),
+          verified_acervo_chunks: acervo,
+        },
       });
-      sessionCreated = true;
-      await createResponse.body?.cancel();
-
-      const runResponse = await this.requestAdk(`${baseUrl}/run`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          appName: 'cortex_agent',
-          userId,
-          sessionId,
-          newMessage: { role: 'user', parts: [{ text: message }] },
-        }),
-      });
-      let events: unknown;
-      try {
-        events = await runResponse.json() as unknown;
-      } catch {
-        throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
-      }
-      if (!Array.isArray(events)) throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
-      const records = events.filter(isRecord);
-      let partialBuffer = '';
-      for (const event of records) {
-        const errorCode = event.errorCode ?? event.error_code;
-        if (typeof errorCode === 'string') {
-          if (isRetryableAdkErrorCode(errorCode)) {
-            throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
-          }
-          throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
-        }
-        provenance = aiSourceFromAdkEvent(event) || provenance;
-        const text = adkEventText(event);
-        if (event.partial === true && text) {
-          partialBuffer += text;
-        } else if (adkTurnComplete(event)) {
-          const candidate = text || partialBuffer;
-          if (candidate) answer = sanitizeStreamCloseText(candidate);
-          partialBuffer = '';
-        }
-      }
-      if (!answer) throw new AdkUnavailableError('O serviço de IA não retornou uma resposta textual.');
-      if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
     } catch (error) {
-      failure = error;
+      this.telemetry.publish(subject.classId, {
+        type: 'student.study.failed',
+        runId,
+        subjectId: subject.id,
+        room: 'reception',
+        status: 'FAILED',
+        details: 'A tutoria do Portal do Aluno não foi concluída.',
+        timestamp: timestamp(),
+        origin: 'student_portal',
+        metadata: {
+          ...telemetryContext,
+          pedagogicalStatus: 'failed',
+          latencyMs: Date.now() - startedAt,
+        },
+      });
+      throw error;
     }
-
-    let cleanupFailed = false;
-    if (sessionCreated) {
+    const { provenance } = turn;
+    const answer = sanitizeStudentStudyAnswer(turn.answer);
+    const gapKind = turn.learningGapKind ?? detectStudentGapKind(dto.message);
+    let learningGapPersisted = false;
+    if (gapKind) {
       try {
-        const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
-        await deleteResponse.body?.cancel();
+        await this.db.learningGap.create({
+          data: {
+            classId: subject.classId,
+            subjectId: subject.id,
+            studentId: student.id,
+            reportedById: req.principal.id,
+            kind: gapKind,
+            description: gapKind === 'tentativa_cola'
+              ? 'Tentativa de obter resposta pronta durante o estudo guiado.'
+              : 'Possível erro conceitual identificado durante o estudo guiado.',
+          },
+        });
+        learningGapPersisted = true;
       } catch (error) {
-        cleanupFailed = true;
-        if (failure === undefined) failure = error;
+        this.logger.warn(`Falha ao registrar LearningGap (${error instanceof Error ? error.message : 'erro'}).`);
       }
     }
-
-    if (failure instanceof AdkUnavailableError && !cleanupFailed) {
-      this.logger.warn(`ADK indisponivel (${failure.message}); usando consulta deterministica do acervo.`);
-      answer = chunks.length
-        ? [
-          'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
-          ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
-        ].join('\n\n')
-        : 'Sem IA: nenhum trecho relevante foi encontrado no acervo desta disciplina.';
-      provenance = {
-        sourceMode: 'deterministic_no_ai',
-        modelUsed: 'none',
-        isAiGenerated: false,
-      };
+    const abstained = /\b(n[aã]o encontrei|n[aã]o disp[oõ]e|fora do acervo|sem respaldo|n[aã]o h[aá] (?:trechos|evid[eê]ncia)|n[aã]o temos)\b/i.test(answer);
+    const blocked = turn.officeTrace.some(trace => trace.status === 'BLOCKED');
+    const pedagogicalStatus: StudentStudyTelemetryMetadata['pedagogicalStatus'] = blocked
+      ? 'blocked'
+      : isGreetingOrMeta
+        ? 'answered'
+        : chunks.length === 0 || abstained
+          ? 'evidence_missing'
+          : 'answered';
+    const metadata = {
+      ...telemetryContext,
+      pedagogicalStatus,
+      modelUsed: provenance.modelUsed,
+      latencyMs: Date.now() - startedAt,
+      ...(gapKind ? { learningGap: { kind: gapKind, persisted: learningGapPersisted } } : {}),
+    };
+    for (const trace of turn.officeTrace) {
+      if (trace.room === 'reception' && trace.status === 'ROUTED') continue;
+      this.telemetry.publish(subject.classId, {
+        type: 'room.transition',
+        runId,
+        subjectId: subject.id,
+        ...trace,
+        origin: 'student_portal',
+        metadata,
+      });
     }
-    if (failure !== undefined && provenance?.sourceMode !== 'deterministic_no_ai') throw failure;
-    if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
-    return { answer: sanitizeStreamCloseText(answer), citations: citationList, ...provenance };
+    if (!blocked && !isGreetingOrMeta && chunks.length > 0 && !abstained) {
+      const repeatedDoubt = history.some(item => item.role === 'user')
+        && /\b(n[aã]o entendi|ainda n[aã]o|de novo|novamente|continua com d[uú]vida)\b/iu.test(dto.message);
+      const signalType = gapKind
+        || (repeatedDoubt ? 'duvida_recorrente' : 'progresso');
+      const safeTopic = topic.replace(/\s+/gu, ' ').trim().slice(0, 200);
+      const structuredSummary = signalType === 'tentativa_cola'
+        ? `Pedido de resposta pronta relacionado a ${safeTopic}; reforçar estratégias de resolução e autoria.`
+        : signalType === 'erro_conceitual'
+          ? `Sinal de possível confusão conceitual em ${safeTopic}; revisar o passo relacionado antes de avançar.`
+          : signalType === 'duvida_recorrente'
+            ? `Dúvida sobre ${safeTopic} retomada; verificar a compreensão com um exemplo guiado.`
+            : `Orientação baseada no acervo sobre ${safeTopic}; a compreensão ainda requer verificação pedagógica.`;
+      try {
+        await this.db.studentStudyRecord.create({
+          data: {
+            studentId: student.id,
+            classId: subject.classId,
+            subjectId: subject.id,
+            topic: safeTopic,
+            signalType,
+            structuredSummary,
+            rawQuestion: dto.message,
+            rawAnswer: answer,
+          },
+        });
+      } catch (error) {
+        this.telemetry.publish(subject.classId, {
+          type: 'student.study.failed',
+          runId,
+          subjectId: subject.id,
+          room: 'customer',
+          status: 'FAILED',
+          details: 'A resposta foi gerada, mas o registro pedagógico não foi persistido.',
+          timestamp: timestamp(),
+          origin: 'student_portal',
+          metadata: { ...metadata, pedagogicalStatus: 'failed' },
+        });
+        throw error;
+      }
+    }
+    this.telemetry.publish(subject.classId, {
+      type: blocked ? 'student.study.blocked' : 'student.study.completed',
+      runId,
+      subjectId: subject.id,
+      room: turn.officeTrace.find(trace => trace.status === 'BLOCKED')?.room || 'supervisor',
+      status: blocked ? 'BLOCKED' : 'COMPLETED',
+      details: blocked
+        ? 'Solicitação do Portal do Aluno bloqueada pela verificação de segurança.'
+        : 'Tutoria do Portal do Aluno concluída.',
+      timestamp: timestamp(),
+      origin: 'student_portal',
+      metadata,
+    });
+    return {
+      answer,
+      citations: blocked || abstained || isGreetingOrMeta
+        ? []
+        : chunks.map(chunk => ({ id: chunk.id, title: chunk.title, sourceName: chunk.sourceName, chunkIndex: chunk.chunkIndex })),
+      notebookLmUrl,
+      chunksCount: totalChunks,
+      blocked: blocked || (!isGreetingOrMeta && (chunks.length === 0 || abstained)),
+      sourceMode: provenance.sourceMode,
+    };
   }
 
   @Post('ingest-transcribe')
@@ -469,16 +932,29 @@ export class AiBridgeController {
 export class AiInternalController {
   constructor(private readonly db: PrismaService, private readonly access: AccessService) {}
 
-  private async authorizeContext(classId: string, dto: AiInternalContextDto) {
+  private async authorizeContext(classId: string, dto: AiInternalContextDto, targetStudentId?: string) {
     const account = await this.db.account.findUnique({
       where: { id: dto.userId },
       select: { id: true, name: true, email: true, active: true, roles: { select: { role: true } } },
     });
-    if (!account?.active || !account.roles.some(item => item.role === 'teacher' || item.role === 'admin')) {
-      throw new ForbiddenException('Contexto docente inválido.');
+    const roles = account?.roles.map(item => item.role) ?? [];
+    const isStaff = roles.some(role => ['teacher', 'admin', 'coordinator', 'director'].includes(role));
+    const isStudent = roles.includes('student');
+    if (!account?.active || (!isStaff && !isStudent)) {
+      throw new ForbiddenException('Contexto pedagógico inválido.');
     }
-    const principal = { id: account.id, name: account.name, email: account.email, roles: account.roles.map(item => item.role) };
-    await this.access.requireClass(classId, principal);
+    if (isStaff) {
+      const principal = { id: account.id, name: account.name, email: account.email, roles };
+      await this.access.requireClass(classId, principal);
+    } else {
+      const enrollment = await this.db.enrollment.findFirst({
+        where: { classId, active: true, student: { accountId: account.id } },
+        select: { studentId: true },
+      });
+      if (!enrollment || (targetStudentId && enrollment.studentId !== targetStudentId)) {
+        throw new ForbiddenException('Estudante fora do contexto autorizado.');
+      }
+    }
     if (!await this.db.subject.findFirst({ where: { id: dto.subjectId, classId }, select: { id: true } })) {
       throw new ForbiddenException('Disciplina fora do contexto autorizado.');
     }
@@ -532,7 +1008,7 @@ export class AiInternalController {
     @Param('studentId', ParseUUIDPipe) studentId: string,
     @Query() query: AiInternalStudentContextDto,
   ) {
-    await this.authorizeContext(classId, query);
+    await this.authorizeContext(classId, query, studentId);
     const [student, subject] = await Promise.all([
       this.db.student.findFirst({
         where: {

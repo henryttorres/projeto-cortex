@@ -25,15 +25,18 @@ academicos escolhem um estudante.
 |---|---|---|
 | `agenda` | Agenda | Perfis academicos; secao inicial dos demais perfis |
 | `communications` | Comunicados | Perfis academicos |
-| `teacher-dashboard` | Painel docente | Professor ou administrador |
-| `ai-panel` | Acervo e IA | Professor ou administrador |
-| `cortex-office` | Escritório IA | Professor ou administrador |
+| `teacher-dashboard` | Painel docente | Professor nas turmas vinculadas ou administrador |
+| `management-dashboard` | Gestão pedagógica | Coordenador, diretor ou administrador |
+| `ai-panel` | Acervo e IA | Professor nas turmas vinculadas ou administrador |
+| `cortex-office` | Escritório IA | Somente administrador |
+| `guardian-progress` | Acompanhamento Pedagógico | Responsável com vínculo ativo; somente registros liberados |
 | `support` | Atendimento | Disponivel no menu do portal |
 | `metrics` | Indicadores | Suporte, supervisor, coordenador, diretor ou administrador |
-| `service` | Secretaria e equipes | Disponivel no menu do portal |
+| `service` | Secretaria e equipes | Administrador, suporte ou supervisor |
 
-O perfil de professor abre inicialmente `teacher-dashboard`; suporte,
-supervisao, coordenacao e direcao abrem `support`; os demais comecam em
+Professor abre inicialmente `teacher-dashboard`; coordenador e diretor abrem
+`management-dashboard`; administrador abre `cortex-office`; suporte e
+supervisao abrem `support`; estudante abre `student-study`; responsavel abre
 `agenda`. A navegacao e desabilitada enquanto um componente filho mantem um
 rascunho ativo. O menu tambem oferece sair da conta.
 
@@ -41,7 +44,9 @@ rascunho ativo. O menu tambem oferece sair da conta.
 
 [`TeacherDashboard.tsx`](../frontend/src/TeacherDashboard.tsx) recebe `classId`
 e `className` do portal. Ao abrir ou atualizar, busca disciplinas, perguntas e
-rascunhos da turma.
+rascunhos da turma. O resumo pedagogico consolidado nao inclui transcricao
+bruta. A secao **Planos de Ação** permite criar, acompanhar e atualizar planos
+somente nas turmas vinculadas ao docente.
 
 | Area | Seletores e acoes | Estados e resultado |
 |---|---|---|
@@ -53,6 +58,29 @@ rascunhos da turma.
 
 Erros de sessao expirada encerram a sessao; demais erros sao apresentados no
 painel. As operacoes de gravacao mostram estado ocupado e aviso de sucesso.
+
+## Gestão pedagógica e Planos de Ação
+
+[`PedagogicalManagementDashboard.tsx`](../frontend/src/PedagogicalManagementDashboard.tsx)
+e aberto para coordenacao, direcao e administracao. Reune indicadores da turma,
+inteligencia estruturada da Sala 03 (`Customer`), revisao e liberacao de
+feedback para responsaveis, e Planos de Ação vinculados a turma e disciplina.
+Coordenacao e direcao nao recebem controles de infraestrutura, seeds de QA ou
+transcricoes brutas; a consulta de interacao completa permanece restrita a
+administradores. Docentes veem e alteram apenas planos nas proprias turmas.
+Estudantes e responsaveis nao tem acesso aos planos.
+
+### Acompanhamento Pedagógico do Responsável
+
+[`GuardianProgressView.tsx`](../frontend/src/GuardianProgressView.tsx) é exibida
+para o perfil responsável e usa o seletor `#real-context` para alternar entre
+dependentes. A tela consulta `GET /guardian/students/:studentId/feedback` e
+renderiza cartões agrupados por disciplina com tema, data, evolução/ponto de
+atenção, resumo estruturado e orientação aprovada. O backend valida o vínculo
+verificado e a matrícula ativa e retorna somente registros
+`liberado_responsavel`; perguntas e respostas brutas de auditoria nunca chegam
+ao portal da família. Sem registros liberados, a tela apresenta um estado vazio
+informativo.
 
 ## Acervo e IA
 
@@ -69,12 +97,12 @@ Os estados visíveis incluem carregamento, salvamento, erro, aviso, resposta com
 
 [`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) implementa a seção `cortex-office` para professores e administradores em tema Dark Navy AI-First com layout em 3 painéis e acesso rápido a `<NotebookLmSpace variant="compact" />`:
 
-- **Barra superior compacta:** exibe turma, seletor `#office-chat-subject`, status do SSE (`Stream conectado/reconectando/indisponível`), selo do modelo ativo na cascata, veredito do Supervisor (`APPROVED`, `BLOCKED`, `REVISION_REQUIRED`) e botão de modo foco (`Expandir Palco` / `Restaurar Barra`).
-- **Roster lateral esquerdo recolhível (`8 Agentes`):** lista cada agente com sprite pixelado (`/office/agents/<id>-pixel.png`), incluindo o 8º agente `Receptor Data` (`ingest` na sala `01 Recepção / Bancada de Digitalização`), sala atribuída, estado ao vivo (atualizado via SSE incluindo eventos `ingest.*`) e latência registrada; clicar seleciona o agente/sala no HUD.
-- **Palco 2D pixelado estilo Habblaud ([`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx)):** `<canvas>` (`1480×900`, `imageSmoothingEnabled = false`) na paleta `#0A192F` + `#00F0FF` + `#FFFFFF`, com campus arborizado, rua com shuttle animado, corredor central com realce dinâmico de rota (`activeRoute`), 6 salas numeradas (`01 Recepção` com bancada ótica ciano `SCAN` do `Receptor Data` .. `06 Oficina Bugger`), Copa com vapor animado, Lounge com ping-pong animado e spritesheets de 5 frames (`*-sprite.png`). Inclui barra de câmera (`Enquadrar`, zoom `−`/`+`, pan por arraste/scroll, `Seguir`, toggles de Roster/Atividade/Inspetor/`Tela Cheia`), card flutuante ao passar ou selecionar agente e gaveta inferior recolhível **Atividades ao vivo**.
-- **HUD lateral direito recolhível:** card do agente/sala selecionada e duas abas:
-  - **Chat ao Vivo:** **Recepção Guiada** inicializada pelo `Coordinator · 01 Recepção` com 4 atalhos de intenção, botão `Nova Sessão · Recepção`, reset automático ao trocar de disciplina, histórico multiturno (`history` enviado para `POST /api/ai/office/chat`) com `#office-chat-prompt`, identificação explícita do especialista que respondeu no balão, formatação via [`FormattedChatText.tsx`](../frontend/src/FormattedChatText.tsx) (pílulas `Fonte verificada #<shortId>`) e selo obrigatório de transparência em 100% das respostas (`IA Cloud · gemini-flash-latest`, `IA Cloud · gemini-flash-lite-latest`, `IA Local · qwen2.5:3b` ou `Sem IA · Consulta determinística do acervo (modelos indisponíveis)`).
-  - **Inspetor & Seeds:** metadados da sala, linha do tempo `office_trace` em tempo real, seletor `#teste1` a `#teste5`, fixture sintética, justificativas `PASS`/`FAIL` e histórico persistido no PostgreSQL.
+- **Barra superior compacta:** exibe turma, seletor `#office-chat-subject` (quando fora do header unificado), botão `Recepção Guiada`, links `NotebookLM` / `Institucional`, seletor `#office-model-override` (`Auto (Cascata)`, `Gemini Flash`, `Gemini Flash Lite`, `Ollama Local (qwen2.5:3b)`), status do SSE (`Ao vivo/Conectando/Reconectando/Offline`), selo do modelo ativo na cascata e veredito do Supervisor (`APPROVED`, `BLOCKED`, `REVISION_REQUIRED`).
+- **Roster lateral esquerdo recolhível (`8 Agentes`):** lista cada agente com sprite pixelado (`/office/agents/<id>-idle.webp`), incluindo o 8º agente `Receptor Data` (`ingest` na sala `01 Recepção`), sala atribuída, estado ao vivo e latência registrada; clicar seleciona o agente/sala no HUD e define o roteamento direto opcional (`targetAgent`, com pílula `Direto: <Agente>` no compositor do chat). Se **Chat ao Vivo** já estiver aberto, selecionar um agente mantém essa aba ativa.
+- **Palco 2D pixelado estilo Habblaud ([`OfficePixelCanvas.tsx`](../frontend/src/OfficePixelCanvas.tsx)):** `<canvas>` (`1480×900`, `imageSmoothingEnabled = false` reaplicado após qualquer resize) na paleta `#0A192F` + `#00F0FF` + `#FFFFFF`, com `fitToViewport()` calibrado em piso `48%` (`FIT_ZOOM_MIN = 0.48`) para evitar encolhimento após `F5`, campus arborizado, rua com shuttle animado, corredor central com realce dinâmico de rota (`activeRoute`), 6 salas numeradas (`01 Recepção` com bancada ótica ciano `SCAN` do `Receptor Data` .. `06 Oficina Bugger`), Copa com vapor animado, Lounge com ping-pong animado e atlas pixel-art articulado (`34×46` px/quadro). Exibe **no máximo 1 balão ativo** (`data-active-bubbles <= 1`) sobre o agente em execução com anti-colisão contra placas/crachás, enquanto agentes em espera/segundo plano exibem micro-badges compactos (`...`, `⚡`, `✓`, `!`). Inclui barra de câmera (`Enquadrar`, zoom `−`/`+`, pan por arraste/scroll, `Seguir`, `▶ Hora do Trabalho` ↔ `☕ Intervalo`, toggles `Equipe`/`Logs`/`Painel`), card flutuante ao passar ou selecionar agente e gaveta inferior recolhível **Atividades ao vivo**.
+- **HUD lateral direito recolhível:** card do agente/sala selecionada, painel `.office-telemetry-panel` (alimentado por `GET /api/ai/office/models-health` com latência Ollama, percentual `GPU (VRAM)` / `ctx 2048`, tokens do último turno, `tok/s` e cota acumulada da sessão sobre `32.000`) e duas abas:
+  - **Chat ao Vivo:** **Recepção Guiada** inicializada pelo `Coordinator · 01 Recepção` com grade compacta 2×2 de atalhos (`.office-reception__intents`), botão `Recepção Guiada`, reset automático ao trocar de disciplina, histórico multiturno de até `12` mensagens (`history` e `modelOverride` enviados para `POST /api/ai/office/chat`) com `#office-chat-prompt`, identificação explícita do especialista que respondeu no balão, formatação via [`FormattedChatText.tsx`](../frontend/src/FormattedChatText.tsx) (pílulas `Fonte verificada #<shortId>`) e selo obrigatório de transparência em 100% das respostas (`IA Cloud · ...`, `IA Local · qwen2.5:3b` ou `Sem IA · Ficha do agente (determinística)` / `role_card` de `0` tokens). Gerencia balões guiados dinâmicos em [`office-knowledge-bubbles.ts`](../frontend/src/office-knowledge-bubbles.ts) com opções pré-configuradas para os 8 agentes (`coordinator`, `ingest`, `security`, `supervisor`, `customer`, `professor`, `personas`, `bugger`), progressão por estágio socrático do Professor e silêncio higiênico (`0` balões) em bloqueios de segurança, consultas de status do NotebookLM e abstenções sem fonte. Respostas locais diretas não são rotuladas como auditadas pelo Supervisor.
+  - **Inspetor & Seeds:** metadados da sala, linha do tempo `office_trace` em tempo real, toggle de execução **`Simulação Offline (Rápida)`** vs. **`Auditoria ao Vivo (LLM Real)`** (enviando `executionMode: 'offline' | 'live'` e `modelOverride` para `POST /api/ai/office/run-seed`), seletor `#teste1` a `#teste5`, entrada + resposta ao vivo (ou fixture), justificativas técnicas `PASS`/`FAIL` e histórico persistido no PostgreSQL.
 
 O escritorio divide a planta em duas alas:
 
@@ -92,7 +120,7 @@ O escritorio divide a planta em duas alas:
 - Planta de seis salas com sala selecionada, sala ativa no turno e conectores
   SVG; a responsividade adapta o grid para telas menores.
 - Inspetor com papel, modelo/mecanismo e eventos recentes; estados distinguem
-  conexao, reconexao e indisponibilidade do stream.
+  conexao (`Ao vivo`), reconexao automatica (`Reconectando...` / `Conectando...`) e indisponibilidade do stream, sustentado por heartbeat periodico (`streamWithHeartbeat`).
 - SSE de transicoes e veredito do supervisor: `APPROVED`, `BLOCKED` ou
   `REVISION_REQUIRED`.
 - Console para `#teste1` a `#teste5`, com fixture sintetica, justificativas,
@@ -115,6 +143,13 @@ O escritorio divide a planta em duas alas:
    resultado persistido.
 
 O frontend usa somente a API autenticada do NestJS: `POST /api/ai/office/run-seed`,
-`GET /api/ai/office/state` e `GET /api/ai/office/stream`. O frontend nao acessa
-PostgreSQL. Os testes de seed sao fixtures deterministicas locais e nao gravam
-lacunas pedagogicas.
+`POST /api/ai/office/chat`, `GET /api/ai/office/models-health`, `GET /api/ai/office/state`
+e `GET /api/ai/office/stream`. O frontend nao acessa PostgreSQL. No modo offline as seeds
+usam fixtures deterministicas locais sem gravar lacunas; no modo `Auditoria ao Vivo (LLM Real)`
+o backend executa o pipeline real do ADK sobre o cenário selecionado (`#teste1`–`#teste5`).
+
+## Visão do aluno — `StudentStudyView` (aba "Estudar com IA")
+- **Acesso e shell mobile-first (PWA):** perfil `student` (sem `teacher`/`admin`) abre `ConnectedPortal` em `Estudar com IA`, ao lado de Agenda/Comunicados/Atendimento; Escritório IA, Painel docente e Acervo e IA ficam ocultos. Em viewports `< 768px`, a navegação migra para barra inferior fixa (`.connected-mobile-nav`) + gaveta de extras (`.connected-mobile-drawer`) com `env(safe-area-inset-*)`, `manifest.webmanifest` (`display: standalone`, `#0A192F`) e ícones dedicados.
+- **Fluxo:** `GET /api/ai/student/subjects` (disciplinas das turmas com matrícula ativa) → `POST /api/ai/student/study {subjectId, message}` (valida `Enrollment` ativa; retorna só `answer`, `citations`, `notebookLmUrl`, `chunksCount`, `blocked`, `sourceMode`).
+- **UI:** seletor de disciplina, pílula de fontes, link Caderno NotebookLM, chat socrático com `Fonte verificada #id` (sanitizado contra UUIDs crus), composer fixo no rodapé com alvos `>= 44px`, balões do Professor (`office-knowledge-bubbles.ts` com rolagem horizontal suave no mobile; 0 em bloqueios) e "Enviar dúvida ao professor" (`POST /api/classes/:classId/questions`).
+- **Palco do aluno:** `OfficePixelCanvas` em modo compacto/retratil mostra apenas Recepcao e Sala de Aula Socratica; o estado do Professor acompanha consulta ao acervo, preparacao de pista, transição imediata para `"Pronto para o próximo passo!"` ao concluir e retorno a `"Aguardando sua dúvida"` ao trocar de disciplina. Salas tecnicas, atividades ao vivo, tokens, modelo, seeds e controles avancados de camera nao fazem parte desta visao.

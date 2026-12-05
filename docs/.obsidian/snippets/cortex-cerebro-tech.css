@@ -1,0 +1,57 @@
+/* Cérebro Tech · Paleta Dark Tech Institucional Zero-Warm (Projeto Cortéx) */
+
+.graph-view.color-fill {
+  color: #142E4C;
+}
+
+.graph-view.color-fill-focused {
+  color: #00F0FF;
+}
+
+.graph-view.color-fill-tag {
+  color: #8FE3E8;
+}
+
+.graph-view.color-fill-attachment {
+  color: #16666B;
+}
+
+.graph-view.color-fill-unresolved {
+  color: #20323D;
+}
+
+.graph-view.color-line {
+  color: #58CDD2;
+  opacity: 0.42;
+}
+
+.graph-view.color-arrow {
+  color: #00F0FF;
+}
+
+.graph-view.color-fill-highlight {
+  color: #00F0FF;
+}
+
+.graph-view.color-line-highlight {
+  color: #00F0FF;
+}
+
+.graph-view.color-text {
+  color: #EEF6FC;
+}
+
+.workspace-leaf-content[data-type="graph"] .view-content {
+  background: radial-gradient(circle at 50% 45%, #0F274A 0%, #0A192F 58%, #071324 100%);
+}
+
+/* Realce Cérebro Tech nos grupos do Advanced Canvas */
+.canvas-wrapper {
+  background-color: #071324;
+}
+
+.canvas-node.is-group .canvas-node-label {
+  color: #00F0FF;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}

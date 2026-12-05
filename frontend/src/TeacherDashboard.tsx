@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from './api';
 import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
+import PedagogicalActionPlans from './PedagogicalActionPlans';
 
 type Subject = {
   id: string;
@@ -30,6 +31,19 @@ type LessonDraft = {
   reviewer: { name: string } | null;
   publishedAt: string | null;
 };
+type PedagogicalSummary = {
+  subjectId: string;
+  subjectName: string;
+  recordCount: number;
+  mainTopics: { topic: string; count: number }[];
+  topDifficulties: { topic: string; signalType: 'duvida_recorrente' | 'erro_conceitual'; count: number }[];
+  studentSummaries: {
+    studentId: string;
+    studentName: string;
+    summaries: { topic: string; signalType: string; summary: string; createdAt: string }[];
+  }[];
+  nextLessonFocus: string;
+};
 
 export default function TeacherDashboard({ classId, className, onSessionExpired }: {
   classId: string;
@@ -46,6 +60,9 @@ export default function TeacherDashboard({ classId, className, onSessionExpired 
   const [notice, setNotice] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [reviewConfirmations, setReviewConfirmations] = useState<string[]>([]);
+  const [pedagogicalSummary, setPedagogicalSummary] = useState<PedagogicalSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState('');
 
   const handleError = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 401) {
@@ -76,6 +93,27 @@ export default function TeacherDashboard({ classId, className, onSessionExpired 
     });
     return () => { active = false; };
   }, [classId, refresh, handleError]);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedSubject) {
+      setPedagogicalSummary(null);
+      setSummaryError('');
+      setSummaryLoading(false);
+      return () => { active = false; };
+    }
+    setSummaryLoading(true);
+    setSummaryError('');
+    api<PedagogicalSummary>(`/subjects/${selectedSubject}/pedagogical-summary`)
+      .then(summary => { if (active) setPedagogicalSummary(summary); })
+      .catch(err => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) onSessionExpired();
+        setSummaryError(err instanceof Error ? err.message : 'Não foi possível carregar o resumo pedagógico.');
+      })
+      .finally(() => { if (active) setSummaryLoading(false); });
+    return () => { active = false; };
+  }, [selectedSubject, refresh, onSessionExpired]);
 
   async function submitForm(event: FormEvent<HTMLFormElement>, endpoint: string, success: string) {
     event.preventDefault();
@@ -147,6 +185,41 @@ export default function TeacherDashboard({ classId, className, onSessionExpired 
       <article><span>Aguardando resposta</span><strong>{feed.counts.awaitingResponse}</strong></article>
       <article><span>Respondidas</span><strong>{feed.counts.answered}</strong></article>
     </div>
+
+    <section className="teacher-card teacher-pedagogical-summary" aria-labelledby="pedagogical-summary-title">
+      <h3 id="pedagogical-summary-title">Resumo Pedagógico da Turma (IA)</h3>
+      <p className="teacher-note">Consolidação dos registros pedagógicos estruturados, sem transcrições brutas do chat.</p>
+      {summaryLoading ? <p role="status">Consolidando os registros da disciplina…</p>
+        : summaryError ? <p className="field__error" role="alert">{summaryError}</p>
+          : !pedagogicalSummary || pedagogicalSummary.recordCount === 0
+            ? <p>Ainda não há registros pedagógicos para esta disciplina.</p>
+            : <>
+              <p><strong>Foco sugerido para a próxima aula:</strong> {pedagogicalSummary.nextLessonFocus}</p>
+              <div className="teacher-summary-grid">
+                <div>
+                  <h4>Temas principais</h4>
+                  {pedagogicalSummary.mainTopics.length
+                    ? <ul>{pedagogicalSummary.mainTopics.map(item => <li key={item.topic}>{item.topic} · {item.count} registro(s)</li>)}</ul>
+                    : <p>Sem temas consolidados.</p>}
+                </div>
+                <div>
+                  <h4>Dificuldades recorrentes</h4>
+                  {pedagogicalSummary.topDifficulties.length
+                    ? <ul>{pedagogicalSummary.topDifficulties.map(item => <li key={`${item.topic}-${item.signalType}`}>{item.topic} · {item.count} sinal(is)</li>)}</ul>
+                    : <p>Nenhuma dificuldade recorrente registrada.</p>}
+                </div>
+              </div>
+              <div className="teacher-summary-students">
+                <h4>Resumo por estudante</h4>
+                {pedagogicalSummary.studentSummaries.map(student => <article key={student.studentId}>
+                  <strong>{student.studentName}</strong>
+                  <ul>{student.summaries.map((item, index) => <li key={`${item.createdAt}-${index}`}>{item.topic}: {item.summary}</li>)}</ul>
+                </article>)}
+              </div>
+            </>}
+    </section>
+
+    <PedagogicalActionPlans classId={classId} subjects={subjects} onSessionExpired={onSessionExpired} />
 
     <section className="teacher-card" aria-labelledby="subjects-title">
       <h3 id="subjects-title">Disciplinas e caderno de referência</h3>

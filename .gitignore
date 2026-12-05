@@ -47,4 +47,11 @@ Thumbs.db
 .local-data/
 .worktrees/
 .adk/
-referencias/
+/referencias/
+
+# Obsidian (ignorar estado local, caches e binários de plugins)
+docs/.obsidian/workspace.json
+docs/.obsidian/workspace-mobile.json
+docs/.obsidian/cache/
+docs/.obsidian/plugins/
+docs/.obsidian/graph.json

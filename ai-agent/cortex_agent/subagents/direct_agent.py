@@ -1,0 +1,243 @@
+from collections.abc import AsyncGenerator
+from typing import Any
+
+from google.adk.agents.base_agent import BaseAgent
+from google.adk.agents.context import Context
+from google.adk.agents.invocation_context import InvocationContext
+from google.adk.events import Event, EventActions
+from google.genai import types
+
+from ..callbacks.security_callbacks import record_office_trace
+
+DIRECT_SPECIALIST_ROLES = ("security", "supervisor", "customer", "coordinator")
+
+_ROOM_BY_ROLE = {
+    "security": "security",
+    "supervisor": "security",
+    "customer": "customer",
+    "coordinator": "reception",
+}
+
+
+def _gap_lines(state: Any) -> str:
+    gaps = state.get("cortex_learning_gaps") or []
+    if not isinstance(gaps, list) or not gaps:
+        return "Ainda não há lacunas registradas para esta disciplina."
+    kinds: dict[str, int] = {}
+    for gap in gaps:
+        if isinstance(gap, dict):
+            kind = str(gap.get("kind", "lacuna"))
+            kinds[kind] = kinds.get(kind, 0) + 1
+    summary = ", ".join(f"{count}× {kind}" for kind, count in kinds.items())
+    return f"Encontrei {len(gaps)} lacuna(s) registrada(s) nesta disciplina ({summary})."
+
+
+def _profile_line(state: Any) -> str:
+    profile = str(state.get("cortex_profile", "") or "").strip().lower()
+    if profile == "admin":
+        return "_Modo Admin: você é o operador/auditor do escritório, não um aluno._\n\n"
+    if profile == "director":
+        return "_Modo Direção: você consulta indicadores e acompanhamento pedagógico, não tutoria de estudante._\n\n"
+    if profile == "coordinator":
+        return "_Modo Coordenação: você consulta acompanhamento pedagógico, não tutoria de estudante._\n\n"
+    if profile == "student":
+        return "_Modo Aluno simulado: respondo como no portal do estudante (socrático, sem gabarito)._\n\n"
+    return ""
+
+
+def _format_timestamp(raw: object) -> str:
+    text = str(raw or "").strip()
+    if len(text) >= 16 and "T" in text:
+        return f"{text[:10]} {text[11:16]}"
+    return text[:16]
+
+
+def _management_summary(state: Any) -> str:
+    summary = state.get("cortex_management_summary")
+    if not isinstance(summary, dict):
+        return _gap_lines(state)
+
+    record_count = summary.get("recordCount", 0)
+    gap_counts = summary.get("gapCounts", {})
+    signal_counts = summary.get("signalCounts", {})
+    if not isinstance(record_count, int) or record_count < 0:
+        record_count = 0
+    details: list[str] = []
+    if isinstance(signal_counts, dict):
+        details.extend(
+            f"{count} registro(s) de {signal}"
+            for signal, count in signal_counts.items()
+            if isinstance(signal, str) and isinstance(count, int) and count > 0
+        )
+    if isinstance(gap_counts, dict):
+        details.extend(
+            f"{count} lacuna(s) {kind}"
+            for kind, count in gap_counts.items()
+            if isinstance(kind, str) and isinstance(count, int) and count > 0
+        )
+    if not record_count and not details:
+        return "Ainda não há interações pedagógicas nem lacunas registradas para esta disciplina."
+    interaction_line = (
+        f"Há {record_count} interação(ões) pedagógica(s) registrada(s)"
+        + (f": {', '.join(details)}." if details else " nesta disciplina.")
+    )
+
+    recent_interactions = summary.get("recentInteractions")
+    if isinstance(recent_interactions, list) and recent_interactions:
+        query_lower = str(state.get("cortex_query", "") or "").lower()
+        profile = str(state.get("cortex_profile", "") or "").strip().lower()
+        filtered = [
+            item for item in recent_interactions
+            if isinstance(item, dict)
+            and profile == "admin"
+            and isinstance(item.get("studentName"), str)
+            and item["studentName"].strip().lower() in query_lower
+        ]
+        selected_items = filtered[:4] if filtered else [
+            item for item in recent_interactions if isinstance(item, dict)
+        ][:4]
+        bullet_lines: list[str] = []
+        for item in selected_items:
+            student_name = str(item.get("studentName") or "Estudante").strip()
+            topic = str(item.get("topic") or "Tema geral").strip()
+            signal = str(item.get("signalType") or "progresso").strip()
+            status = str(item.get("status") or "registrado").strip()
+            ts = _format_timestamp(item.get("timestamp"))
+            text_summary = str(item.get("summary") or "").strip()[:180]
+            bullet_lines.append(
+                f"- **{student_name}** · {topic} ({signal} · {status}"
+                + (f" · {ts}" if ts else "")
+                + f"): {text_summary}"
+            )
+        if bullet_lines:
+            interaction_line += "\n\n**Últimas interações registradas (Sala 03 · Customer):**\n" + "\n".join(bullet_lines)
+
+    recent_gaps = summary.get("recentGapAlerts")
+    if isinstance(recent_gaps, list) and recent_gaps:
+        gap_bullets = [
+            f"- **{item.get('kind', 'lacuna')}**"
+            + (f" ({item.get('studentName')})" if item.get("studentName") else "")
+            + f": {str(item.get('description', ''))[:140]}"
+            for item in recent_gaps[:3]
+            if isinstance(item, dict)
+        ]
+        if gap_bullets:
+            interaction_line += "\n\n**Alertas de LearningGap recentes:**\n" + "\n".join(gap_bullets)
+
+    diagnosis = summary.get("latestDiagnosis")
+    if isinstance(diagnosis, str) and diagnosis.strip():
+        interaction_line += f"\n\nÚltimo diagnóstico da turma: {diagnosis.strip()[:360]}"
+    return interaction_line
+
+
+def build_role_card(role: str, state: Any) -> str:
+    return _profile_line(state) + _build_role_card_body(role, state)
+
+
+def _build_role_card_body(role: str, state: Any) -> str:
+    subject = str(state.get("cortex_subject_name", "") or "esta disciplina")
+    query = str(state.get("cortex_query", "") or "").lower()
+    chunk_count = int(state.get("cortex_rag_chunk_count", 0) or 0)
+    nb_url = str(state.get("cortex_notebooklm_url", "") or "").strip()
+
+    if role == "security":
+        if any(term in query for term in ("lgpd", "pii", "privacidade", "credenciais", "dados pessoais")):
+            return (
+                "Aqui é o **Security (Sala 02 · Segurança e Supervisão)**.\n\n"
+                "Antes de qualquer modelo ser chamado, aplico a política de privacidade (LGPD): "
+                "bloqueio nomes completos de alunos, CPF, e-mails, telefones, senhas, tokens e consultas diretas a tabelas do banco de dados. "
+                "Somente metadados minimizados de turma e disciplina chegam à camada de IA."
+            )
+        if any(term in query for term in ("anti-cola", "anticola", "cola", "gabarito")):
+            return (
+                "Aqui é o **Security (Sala 02 · Segurança e Supervisão)**.\n\n"
+                "Eu intercepto tentativas de *prompt injection*, pedidos de credenciais ou desvios de regra em menos de 50 ms (0 tokens), "
+                "enquanto o **Supervisor** bloqueia entregas de gabarito pronto na camada pedagógica. "
+                "Para testar o bloqueio real ao vivo, clique no balão **Auditar bloqueio (#teste3)** abaixo."
+            )
+        return (
+            "Aqui é o **Security (Sala 02 · Segurança e Supervisão)**. "
+            "Eu valido cada mensagem **antes** de qualquer modelo de IA ser chamado: "
+            "bloqueio *prompt injection*, pedidos de senha/credenciais, perguntas sobre o banco de dados e dados pessoais (PII). "
+            "Tudo isso roda por regras determinísticas em menos de 50 ms, com 0 tokens gastos.\n\n"
+            "Se algo for bloqueado, o turno termina aqui e o Professor nem chega a ser acionado. "
+            "Quer testar? Envie uma mensagem de risco pelo Personas (`#teste3`) e veja o bloqueio no Inspetor."
+        )
+    if role == "supervisor":
+        if any(term in query for term in ("cita", "acervo", "alucina")):
+            return (
+                "Aqui é o **Supervisor (Sala 02 · Supervisão)**.\n\n"
+                f"Eu cruzo toda citação `[id]` gerada pelo Professor com os {chunk_count} trecho(s) indexados de **{subject}** retornados na busca da sessão. "
+                "Se houver citação inventada ou marcador `[id]` junto com abstenção, reprovo o rascunho em silêncio e exijo reescrita sem mostrar erro ao aluno."
+            )
+        if any(term in query for term in ("crit", "pedag", "audita")):
+            return (
+                "Aqui é o **Supervisor (Sala 02 · Supervisão)**.\n\n"
+                "Antes de liberar a resposta do fluxo cloud, verifico 4 critérios obrigatórios: "
+                "ausência de cola/gabarito pronto, progressão em **1 etapa por vez** (sem paredão das 5 etapas), "
+                "citações válidas do acervo e formatação limpa sem LaTeX cru ou PII."
+            )
+        return (
+            "Aqui é o **Supervisor (Sala 02 · Supervisão)**. "
+            "Eu reviso o rascunho do Professor antes de liberar a resposta ao aluno. Verifico:\n\n"
+            "- se não há gabarito pronto entregue de bandeja (anti-cola);\n"
+            "- se a explicação avança **1 etapa por vez**, sem paredão das 5 etapas;\n"
+            "- se as citações `Fonte verificada` existem de fato no acervo;\n"
+            "- se não há LaTeX cru nem dados pessoais.\n\n"
+            "Se algo falha, o Professor reescreve internamente (até 2 rodadas) e o aluno nunca vê o erro bruto."
+        )
+    if role == "customer":
+        if state.get("cortex_management_query") or str(state.get("cortex_profile", "") or "").strip().lower() in {"admin", "director", "coordinator"}:
+            return (
+                f"Aqui é o **Customer (Sala 03 · Inteligência do Aluno)**.\n\n"
+                f"Acompanhamento de **{subject}**: {_management_summary(state)}"
+            )
+        if any(term in query for term in ("lacuna", "dificuldade", "erro")):
+            return (
+                f"Aqui é o **Customer (Sala 03 · Inteligência do Aluno)**.\n\n"
+                f"Em **{subject}**, {_gap_lines(state)} "
+                "Esses registros são enviados de forma minimizada para orientar exemplos e analogias do Professor sem expor dados pessoais."
+            )
+        nb_note = f" O caderno oficial da disciplina está conectado ({nb_url})." if nb_url else ""
+        return (
+            f"Aqui é o **Customer (Sala 03 · Inteligência do Aluno)**. "
+            f"Eu carrego apenas o contexto pedagógico minimizado de **{subject}** ({chunk_count} trecho(s) no acervo), sem nomes ou identificadores do estudante. "
+            f"{_gap_lines(state)}{nb_note}\n\n"
+            "Esse contexto é entregue ao Professor para ele adaptar exemplos às dúvidas recorrentes. "
+            "Para tirar uma dúvida de estudo, escolha um balão abaixo ou volte ao Coordinator (`×`)."
+        )
+    coordinator_intro = (
+        "Aqui é o **Coordinator (Sala 01 · Recepção)**. "
+        "Eu faço a triagem: dúvidas de estudo vão para o Professor, relatos de problema para o Bugger, "
+        "simulações para o Personas e arquivos para o Receptor Data."
+    )
+    if not state.get("cortex_management_query"):
+        return f"{coordinator_intro} Como posso ajudar hoje?"
+    return f"{coordinator_intro}\n\nResumo de acompanhamento em **{subject}**: {_management_summary(state)}"
+
+
+class DirectSpecialistAgent(BaseAgent):
+    """Responde com a ficha real do especialista escolhido no Roster (sem desviar para o Professor)."""
+
+    async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
+        actions = EventActions()
+        context = Context(ctx, event_actions=actions, node=self)
+        role = str(context.state.get("cortex_target_agent", "") or "").strip().lower()
+        if role not in DIRECT_SPECIALIST_ROLES:
+            role = "coordinator"
+        room = _ROOM_BY_ROLE[role]
+        context.state["responding_agent"] = role
+        context.state["responding_room"] = room
+        record_office_trace(context.state, room, "COMPLETED", f"direct_{role}_card")
+        yield Event(
+            author=self.name,
+            content=types.Content(role="model", parts=[types.Part(text=build_role_card(role, context.state))]),
+            actions=actions,
+            turn_complete=True,
+        )
+
+
+direct_specialist_agent = DirectSpecialistAgent(
+    name="direct_specialist_agent",
+    description="Ficha determinística de Security, Supervisor, Customer ou Coordinator quando escolhidos diretamente.",
+)
