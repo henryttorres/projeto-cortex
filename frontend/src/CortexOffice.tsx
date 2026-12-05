@@ -195,12 +195,12 @@ function isPedagogicalExplanation(message?: ChatMessage): boolean {
 
   const text = message.text.trim();
   if (
-    text.length < 80
-    || /^(?:oi|ol[aá]|opa|bom dia|boa tarde|boa noite|ol[aá],?\s+sou)\b/i.test(text)
-    || /(?:solicita[cç][aã]o foi bloqueada|n[aã]o posso processar|n[aã]o encontrei evid[eê]ncia|nota:.*acervo|notebooklm.*(?:online|indispon[ií]vel))/i.test(text)
+    text.length < 95
+    || (text.length < 150 && /^(?:oi|ol[aá]|opa|bom dia|boa tarde|boa noite|tud[oa]\s+bem)\b/i.test(text))
+    || /(?:solicita[cç][aã]o foi bloqueada|n[aã]o posso processar|n[aã]o encontrei evid[eê]ncia|nota:.*acervo|notebooklm.{0,45}(?:funcionando|online|indispon[ií]vel|acess[ií]vel)|caderno notebooklm oficial|n[aã]o posso (?:entregar|fornecer|dar|resolver) o gabarito)/i.test(text)
   ) return false;
 
-  return /(?:por exemplo|porque|isso significa|em outras palavras|na prática|portanto|assim|representa|consiste|caracteriza|durante|acontece|quando|é a forma|são aqueles)/i.test(text);
+  return text.includes('\n') || text.includes('?') || text.includes('Fonte verificada') || text.length >= 130;
 }
 
 const seedOptions = [
