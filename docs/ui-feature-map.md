@@ -120,7 +120,7 @@ O escritorio divide a planta em duas alas:
 - Planta de seis salas com sala selecionada, sala ativa no turno e conectores
   SVG; a responsividade adapta o grid para telas menores.
 - Inspetor com papel, modelo/mecanismo e eventos recentes; estados distinguem
-  conexao, reconexao e indisponibilidade do stream.
+  conexao (`Ao vivo`), reconexao automatica (`Reconectando...` / `Conectando...`) e indisponibilidade do stream, sustentado por heartbeat periodico (`streamWithHeartbeat`).
 - SSE de transicoes e veredito do supervisor: `APPROVED`, `BLOCKED` ou
   `REVISION_REQUIRED`.
 - Console para `#teste1` a `#teste5`, com fixture sintetica, justificativas,
@@ -149,7 +149,7 @@ usam fixtures deterministicas locais sem gravar lacunas; no modo `Auditoria ao V
 o backend executa o pipeline real do ADK sobre o cenário selecionado (`#teste1`–`#teste5`).
 
 ## Visão do aluno — `StudentStudyView` (aba "Estudar com IA")
-- **Acesso:** perfil `student` (sem `teacher`/`admin`) abre `ConnectedPortal` em `Estudar com IA`, ao lado de Agenda/Comunicados/Atendimento; Escritório IA, Painel docente e Acervo e IA ficam ocultos.
+- **Acesso e shell mobile-first (PWA):** perfil `student` (sem `teacher`/`admin`) abre `ConnectedPortal` em `Estudar com IA`, ao lado de Agenda/Comunicados/Atendimento; Escritório IA, Painel docente e Acervo e IA ficam ocultos. Em viewports `< 768px`, a navegação migra para barra inferior fixa (`.connected-mobile-nav`) + gaveta de extras (`.connected-mobile-drawer`) com `env(safe-area-inset-*)`, `manifest.webmanifest` (`display: standalone`, `#0A192F`) e ícones dedicados.
 - **Fluxo:** `GET /api/ai/student/subjects` (disciplinas das turmas com matrícula ativa) → `POST /api/ai/student/study {subjectId, message}` (valida `Enrollment` ativa; retorna só `answer`, `citations`, `notebookLmUrl`, `chunksCount`, `blocked`, `sourceMode`).
-- **UI:** seletor de disciplina, pílula de fontes, link Caderno NotebookLM, chat socrático com `Fonte verificada #id`, balões do Professor (`office-knowledge-bubbles.ts`; 0 em bloqueios) e "Enviar dúvida ao professor" (`POST /api/classes/:classId/questions`).
-- **Palco do aluno:** `OfficePixelCanvas` em modo compacto/retratil mostra apenas Recepcao e Sala de Aula Socratica; o estado do Professor acompanha consulta ao acervo, preparacao de pista e conclusao. Salas tecnicas, atividades ao vivo, tokens, modelo, seeds e controles avancados de camera nao fazem parte desta visao.
+- **UI:** seletor de disciplina, pílula de fontes, link Caderno NotebookLM, chat socrático com `Fonte verificada #id` (sanitizado contra UUIDs crus), composer fixo no rodapé com alvos `>= 44px`, balões do Professor (`office-knowledge-bubbles.ts` com rolagem horizontal suave no mobile; 0 em bloqueios) e "Enviar dúvida ao professor" (`POST /api/classes/:classId/questions`).
+- **Palco do aluno:** `OfficePixelCanvas` em modo compacto/retratil mostra apenas Recepcao e Sala de Aula Socratica; o estado do Professor acompanha consulta ao acervo, preparacao de pista, transição imediata para `"Pronto para o próximo passo!"` ao concluir e retorno a `"Aguardando sua dúvida"` ao trocar de disciplina. Salas tecnicas, atividades ao vivo, tokens, modelo, seeds e controles avancados de camera nao fazem parte desta visao.
