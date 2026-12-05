@@ -3,50 +3,50 @@
     {
       "id": "group-frontend",
       "type": "group",
-      "x": -640,
+      "x": -1160,
       "y": -80,
-      "width": 660,
-      "height": 1220,
+      "width": 820,
+      "height": 1380,
       "color": "#58CDD2",
       "label": "01 · LÓBULO SENSORIAL — FRONTEND REACT, PIXEL 2D & PWA"
     },
     {
       "id": "group-backend",
       "type": "group",
-      "x": 120,
+      "x": -180,
       "y": -80,
-      "width": 620,
-      "height": 1220,
+      "width": 700,
+      "height": 1380,
       "color": "#16666B",
       "label": "02 · TRONCO SINÁPTICO — BACKEND NESTJS, SEGURANÇA & SSE"
     },
     {
       "id": "group-adk",
       "type": "group",
-      "x": 840,
+      "x": 680,
       "y": -80,
-      "width": 980,
-      "height": 1220,
+      "width": 1180,
+      "height": 1380,
       "color": "#00F0FF",
       "label": "03 · CÓRTEX NEURAL — ORQUESTRAÇÃO PYTHON ADK (AGENTES REAIS)"
     },
     {
       "id": "group-data",
       "type": "group",
-      "x": 1920,
-      "y": -80,
-      "width": 680,
-      "height": 1220,
+      "x": -180,
+      "y": 1460,
+      "width": 2040,
+      "height": 640,
       "color": "#16666B",
       "label": "04 · MEMÓRIA DURÁVEL — POSTGRESQL/PRISMA & GOVERNANÇA"
     },
     {
       "id": "node-brain-hub",
       "type": "text",
-      "x": 780,
-      "y": -340,
-      "width": 760,
-      "height": 160,
+      "x": -120,
+      "y": -360,
+      "width": 820,
+      "height": 180,
       "color": "#00F0FF",
       "styleAttributes": {
         "shape": "pill",
@@ -58,274 +58,272 @@
       "id": "file-moc",
       "type": "file",
       "file": "00-Cortex-Brain-MOC.md",
-      "x": 1600,
-      "y": -340,
-      "width": 380,
-      "height": 160,
+      "x": 760,
+      "y": -360,
+      "width": 420,
+      "height": 180,
       "color": "#00F0FF"
     },
     {
       "id": "fe-portal",
       "type": "text",
-      "x": -600,
-      "y": -10,
-      "width": 580,
-      "height": 150,
+      "x": -1120,
+      "y": 0,
+      "width": 740,
+      "height": 170,
       "color": "#58CDD2",
       "styleAttributes": {
         "shape": "pill",
         "textAlign": "center"
       },
-      "text": "### `ConnectedPortal.tsx` · App Shell & PWA\n- Barra inferior mobile (`< 768px`) + gaveta com `safe-area-inset-*`\n- `manifest.webmanifest` (`#0A192F`, `display: standalone`), RBAC na UI & Zero Cores Quentes"
+      "text": "### `ConnectedPortal.tsx` · App Shell Mobile-First & PWA\nBarra inferior `< 768px` + gaveta `safe-area-inset-*` · `manifest.webmanifest` (`#0A192F`, `display: standalone`)\nSegregação de UI por perfil (`admin`, `director`, `coordinator`, `teacher`, `student`, `guardian`) · **Zero Cores Quentes**"
     },
     {
       "id": "fe-student",
       "type": "text",
-      "x": -600,
-      "y": 180,
-      "width": 275,
-      "height": 210,
+      "x": -1120,
+      "y": 210,
+      "width": 350,
+      "height": 260,
       "color": "#00F0FF",
-      "text": "### `StudentStudyView.tsx`\n**Visão do Aluno (Socrática)**\n- Palco compacto 2D (Recepção + Sala 04)\n- Status vivo: `Pronto para o próximo passo!` / `Aguardando sua dúvida`\n- Chips `Fonte verificada #id`, zero UUID/infra e envio de dúvida ao docente"
+      "text": "### `StudentStudyView.tsx`\n**Visão do Aluno (Tutoria Socrática)**\n- Palco compacto 2D (Recepção + Sala 04)\n- Status vivo: `Pronto para o próximo passo!` e `Aguardando sua dúvida` ao trocar disciplina\n- Chips `Fonte verificada #id` sem UUIDs crus e botão de dúvida ao docente"
     },
     {
       "id": "fe-office",
       "type": "text",
-      "x": -295,
-      "y": 180,
-      "width": 275,
-      "height": 210,
+      "x": -730,
+      "y": 210,
+      "width": 350,
+      "height": 260,
       "color": "#00F0FF",
-      "text": "### `CortexOffice.tsx` + `OfficePixelCanvas.tsx`\n**Escritório Virtual 2D (60 FPS)**\n- 8 agentes em pixel-art `34×46` + Átrio\n- Indicador SSE `Ao vivo` / `Reconectando...`\n- Modo Admin real, Simular Aluno e Seeds"
+      "text": "### `CortexOffice.tsx` + `OfficePixelCanvas.tsx`\n**Escritório Virtual 2D (60 FPS)**\n- 8 agentes pixel-art `34×46` + Átrio Central\n- Stream SSE com indicador `Ao vivo` / `Reconectando...` e backoff automático\n- `Modo Admin` real, `Simular Aluno` e Console `#teste1`–`#teste5`"
     },
     {
       "id": "fe-teacher",
       "type": "text",
-      "x": -600,
-      "y": 430,
-      "width": 275,
-      "height": 200,
+      "x": -1120,
+      "y": 510,
+      "width": 350,
+      "height": 250,
       "color": "#58CDD2",
-      "text": "### `TeacherDashboard.tsx` & Gestão\n**Docente, Coordenação & Direção**\n- Resumo Pedagógico da Turma (IA) sem chat bruto\n- CRUD de `PedagogicalActionPlan`\n- Aprovação de registros na Sala 03"
+      "text": "### `TeacherDashboard.tsx` & Gestão\n**Docente, Coordenação & Direção**\n- Resumo Pedagógico da Turma (IA) sem expor chat bruto\n- CRUD de `PedagogicalActionPlan`\n- Auditoria e aprovação na Sala 03 Customer (`liberado_responsavel`)"
     },
     {
       "id": "fe-guardian",
       "type": "text",
-      "x": -295,
-      "y": 430,
-      "width": 275,
-      "height": 200,
+      "x": -730,
+      "y": 510,
+      "width": 350,
+      "height": 250,
       "color": "#58CDD2",
-      "text": "### `GuardianProgressView.tsx`\n**Painel do Responsável**\n- Cards fluidos 1 coluna no mobile\n- Exibe apenas `liberado_responsavel` dos dependentes vinculados\n- Isolamento rígido contra transcrição bruta"
+      "text": "### `GuardianProgressView.tsx`\n**Painel do Responsável**\n- Cards fluidos 1 coluna no celular (`390×844` sem overflow)\n- Lista somente registros `liberado_responsavel` dos dependentes vinculados\n- Isolamento rígido contra transcrição bruta"
     },
     {
       "id": "fe-file-uimap",
       "type": "file",
       "file": "ui-feature-map.md",
-      "x": -600,
-      "y": 680,
-      "width": 580,
-      "height": 410,
+      "x": -1120,
+      "y": 810,
+      "width": 740,
+      "height": 440,
       "color": "#58CDD2"
     },
     {
       "id": "be-rbac",
       "type": "text",
-      "x": 160,
-      "y": -10,
-      "width": 540,
-      "height": 190,
+      "x": -140,
+      "y": 0,
+      "width": 620,
+      "height": 200,
       "color": "#00F0FF",
       "styleAttributes": {
-        "shape": "diamond",
+        "shape": "pill",
         "textAlign": "center"
       },
-      "text": "### `auth.ts` & `access.service.ts` — Gatekeeper RBAC & CSRF\nCookie `httpOnly` + `X-CSRF-Token` + `Origin` estrito\nPerfis segregados: `admin`, `director`, `coordinator`, `teacher`, `student`, `guardian`"
+      "text": "### `auth.ts` & `access.service.ts` — Gatekeeper RBAC & CSRF\nCookie `httpOnly` (`cortex_session`) + `X-CSRF-Token` + `Origin` estrito\nIsolamento estrito entre `admin`, `director`, `coordinator`, `teacher`, `student` e `guardian`"
     },
     {
       "id": "be-bridge",
       "type": "text",
-      "x": 160,
-      "y": 230,
-      "width": 540,
-      "height": 220,
+      "x": -140,
+      "y": 250,
+      "width": 620,
+      "height": 250,
       "color": "#16666B",
       "styleAttributes": {
         "shape": "predefined-process"
       },
-      "text": "### `ai-bridge.ts` — Ponte HTTP Segura (`POST /api/ai/student/study`)\n- Valida matrícula ativa (`Enrollment`) e isola `ragQueryText` em tópico novo\n- Roteia `/internal/ai/*` com token interno exclusivo do ADK\n- Blindagem anti-UUID na saída do aluno e Contingência Nível 4 (determinística)"
+      "text": "### `ai-bridge.ts` — Ponte HTTP Segura (`POST /api/ai/student/study`)\n- Valida matrícula ativa (`Enrollment`) e isola `ragQueryText` em tópico novo fora do acervo\n- Autentica `/internal/ai/*` com token interno exclusivo do ADK\n- Blindagem anti-UUID na saída do aluno + Contingência Nível 4 determinística"
     },
     {
       "id": "be-sse",
       "type": "text",
-      "x": 160,
-      "y": 500,
-      "width": 540,
-      "height": 200,
+      "x": -140,
+      "y": 550,
+      "width": 620,
+      "height": 230,
       "color": "#00F0FF",
       "styleAttributes": {
         "shape": "parallelogram"
       },
-      "text": "### `office-telemetry.ts` & `office-stream.service.ts`\n**Telemetria SSE & `Modo Admin` Vivo**\n- `streamWithHeartbeat` (`15s` keep-alive) + eventos `origin: \"student_portal\"`\n- Injeta `cortex_management_summary` real (`StudentStudyRecord` + `LearningGap`)"
+      "text": "### `office-telemetry.ts` & `office-stream.service.ts`\n**Telemetria SSE ao Vivo & `Modo Admin`**\n- `streamWithHeartbeat` (`15s` keep-alive) + eventos `origin: \"student_portal\"`\n- Injeta `cortex_management_summary` vivo (`StudentStudyRecord` + `LearningGap`)"
     },
     {
       "id": "be-rag",
       "type": "text",
-      "x": 160,
-      "y": 750,
-      "width": 540,
-      "height": 200,
+      "x": -140,
+      "y": 830,
+      "width": 620,
+      "height": 230,
       "color": "#8FE3E8",
       "styleAttributes": {
         "shape": "predefined-process"
       },
-      "text": "### `rag-ingest.ts` — Ingestão Multimodal (`20 MB`)\n- Upload com `express.raw` + detecção MIME e fatiamento `900–1200 chars`\n- Sonda cacheada NotebookLM (`< 1s`) sem bloqueio de escrita\n- Busca léxica/vetorial restrita à disciplina ativa (`subjectId`)"
+      "text": "### `rag-ingest.ts` — Ingestão Multimodal (`20 MB`)\n- Upload com `express.raw`, detecção MIME e fatiamento `900–1200 chars`\n- Sonda cacheada NotebookLM (`< 1s`) sem bloquear escrita\n- Busca léxica restrita à disciplina ativa (`subjectId`)"
     },
     {
       "id": "be-pedagogical",
       "type": "text",
-      "x": 160,
-      "y": 990,
-      "width": 540,
-      "height": 120,
+      "x": -140,
+      "y": 1110,
+      "width": 620,
+      "height": 150,
       "color": "#58CDD2",
-      "text": "### `student-insights.ts` & `pedagogical-action-plans.ts`\nRevisão humana na Sala 03 (`approve`), resumos docentes sem chat bruto, endpoint de responsáveis e CRUD `PedagogicalActionPlan`"
+      "text": "### `student-insights.ts` & `pedagogical-action-plans.ts`\nRevisão humana na Sala 03 (`approve`), resumos docentes sem chat bruto, feedback de responsáveis e CRUD `PedagogicalActionPlan`"
     },
     {
       "id": "adk-security",
       "type": "text",
-      "x": 880,
-      "y": -10,
-      "width": 430,
-      "height": 190,
+      "x": 720,
+      "y": 0,
+      "width": 530,
+      "height": 210,
       "color": "#00F0FF",
       "styleAttributes": {
-        "shape": "diamond",
-        "textAlign": "center"
+        "shape": "parallelogram"
       },
       "text": "### `security_agent` + `security_callbacks.py`\n**Sala 02 · Guardrail Pré-LLM Universal**\nBloqueia prompt injection, credenciais e PII antes de qualquer LLM; libera consultas nominais de gestão para `admin`"
     },
     {
       "id": "adk-root",
       "type": "text",
-      "x": 1350,
-      "y": -10,
-      "width": 430,
-      "height": 190,
+      "x": 1290,
+      "y": 0,
+      "width": 530,
+      "height": 210,
       "color": "#00F0FF",
       "styleAttributes": {
         "shape": "pill",
         "textAlign": "center"
       },
-      "text": "### `root_agent` (`CoordinatorAgent`)\n**Sala 01 · Recepção & `context_memory_hub`**\nRoteia por perfil/intenção: gestão (`admin`/`coordinator`/`director`) vs tutoria (`student`), mantendo memória de até 12 mensagens"
+      "text": "### `root_agent` (`CoordinatorAgent`)\n**Sala 01 · Recepção & `context_memory_hub`**\nRoteia gestão (`admin`/`coordinator`/`director`) vs tutoria (`student`) mantendo histórico recente de até 12 mensagens"
     },
     {
       "id": "adk-customer",
       "type": "text",
-      "x": 880,
-      "y": 230,
-      "width": 280,
-      "height": 220,
+      "x": 720,
+      "y": 260,
+      "width": 340,
+      "height": 250,
       "color": "#58CDD2",
       "styleAttributes": {
         "shape": "predefined-process"
       },
-      "text": "### `customer_agent` (`ala1_tutoria_flow`)\n**Sala 03 · Inteligência do Aluno**\nLê `cortex_learning_gaps` pré-carregados ou contexto pedagógico minimizado; sem acesso direto ao Postgres"
+      "text": "### `customer_agent` (`ala1_tutoria_flow`)\n**Sala 03 · Inteligência do Aluno**\nReaproveita `cortex_learning_gaps` pré-carregados e contexto minimizado via NestJS (`/internal/ai/*`)"
     },
     {
       "id": "adk-professor",
       "type": "text",
-      "x": 1190,
-      "y": 230,
-      "width": 280,
-      "height": 220,
+      "x": 1100,
+      "y": 260,
+      "width": 340,
+      "height": 250,
       "color": "#00F0FF",
-      "text": "### `professor_agent` + `tutor_socratico.py`\n**Sala 04 · Tutoria Socrática**\nGera pistas passo a passo ancoradas no acervo RAG, propõe caminhos em perguntas amplas e recusa entrega de gabarito"
+      "text": "### `professor_agent` + `tutor_socratico.py`\n**Sala 04 · Tutoria Socrática**\nGera pistas passo a passo ancoradas no acervo RAG, propõe caminhos concretos em perguntas amplas e recusa cola"
     },
     {
       "id": "adk-supervisor",
       "type": "text",
-      "x": 1500,
-      "y": 230,
-      "width": 280,
-      "height": 220,
+      "x": 1480,
+      "y": 260,
+      "width": 340,
+      "height": 250,
       "color": "#58CDD2",
       "styleAttributes": {
-        "shape": "diamond",
-        "textAlign": "center"
+        "shape": "predefined-process"
       },
-      "text": "### `supervisor_agent` (`ProfessorSupervisorLoop`)\n**Sala 05 · Auditoria Pedagógica**\nValida citações, trava cola/LaTeX cru e emite veredito (`APPROVED`, `BLOCKED`, `REVISION_REQUIRED`)"
+      "text": "### `supervisor_agent` (`ProfessorSupervisorLoop`)\n**Sala 05 · Auditoria Pedagógica**\nValida citações do acervo, bloqueia gabarito/LaTeX cru e emite `APPROVED`, `BLOCKED` ou `REVISION_REQUIRED`"
     },
     {
       "id": "adk-direct",
       "type": "text",
-      "x": 880,
-      "y": 500,
-      "width": 280,
-      "height": 220,
+      "x": 720,
+      "y": 560,
+      "width": 340,
+      "height": 250,
       "color": "#16666B",
-      "text": "### `direct_specialist_agent` (`direct_agent.py`)\n**Atendimento Direto & `Modo Admin`**\nResponde consultas operacionais (`Coordinator`/`Customer`) com registros reais e fichas `role_card` (`0` tokens)"
+      "text": "### `direct_specialist_agent` (`direct_agent.py`)\n**Atendimento Direto & `Modo Admin`**\nResponde consultas operacionais (`Coordinator`/`Customer`) com `StudentStudyRecord` reais e fichas `role_card` (`0` tokens)"
     },
     {
       "id": "adk-ingest-personas",
       "type": "text",
-      "x": 1190,
-      "y": 500,
-      "width": 280,
-      "height": 220,
+      "x": 1100,
+      "y": 560,
+      "width": 340,
+      "height": 250,
       "color": "#8FE3E8",
-      "text": "### `ingest_agent` & `personas_agent`\n**Salas 06 & 07 · Receptor Data e QA**\n- `ingest_agent`: OCR/transcrição multimodal para o acervo\n- `personas_agent`: seeds `#teste1`–`#teste5` e replay controlado"
+      "text": "### `ingest_agent` & `personas_agent`\n**Salas 06 & 07 · Receptor Data e QA**\n- `ingest_agent`: OCR e transcrição multimodal\n- `personas_agent`: seeds `#teste1`–`#teste5` e bateria comportamental"
     },
     {
       "id": "adk-ollama",
       "type": "text",
-      "x": 1500,
-      "y": 500,
-      "width": 280,
-      "height": 220,
+      "x": 1480,
+      "y": 560,
+      "width": 340,
+      "height": 250,
       "color": "#8FE3E8",
       "styleAttributes": {
         "border": "dashed"
       },
-      "text": "### `local_ollama_agent`\n**Contingência Offline Nível 3**\nExecuta agente único em GPU local (`Ollama`) sem UUIDs na saída ao aluno e com histórico real (`_before_local_model`)"
+      "text": "### `local_ollama_agent`\n**Contingência Offline Nível 3**\nAgente único em GPU local (`Ollama`) sem vazamento de UUIDs para o aluno e com memória multiturno (`_before_local_model`)"
     },
     {
       "id": "adk-bugger",
       "type": "text",
-      "x": 880,
-      "y": 770,
-      "width": 280,
-      "height": 210,
+      "x": 720,
+      "y": 860,
+      "width": 340,
+      "height": 230,
       "color": "#142E4C",
-      "text": "### `bugger_agent`\n**Sala 08 · Oficina de Engenharia**\nAnalisa traces técnicos, diagnóstico estrutural de falhas de roteamento e saúde dos níveis de inferência"
+      "text": "### `bugger_agent`\n**Sala 08 · Oficina de Engenharia**\nAnalisa traces técnicos, falhas de roteamento, estado dos callbacks e saúde dos níveis de inferência"
     },
     {
       "id": "adk-acervo-plano",
       "type": "text",
-      "x": 1190,
-      "y": 770,
-      "width": 280,
-      "height": 210,
+      "x": 1100,
+      "y": 860,
+      "width": 340,
+      "height": 230,
       "color": "#142E4C",
-      "text": "### `acervo_agent` & `plano_aula_agent`\n**Especialistas de Curadoria & Aula**\nApoio à consulta de trechos RAG verificados (`acervo_tool.py`) e estruturação pedagógica de planos de aula"
+      "text": "### `acervo_agent` & `plano_aula_agent`\n**Curadoria RAG & Planos de Aula**\nConsulta segura de trechos verificados (`acervo_tool.py`) e apoio estruturado à montagem de planos de aula"
     },
     {
       "id": "adk-diag-lacuna",
       "type": "text",
-      "x": 1500,
-      "y": 770,
-      "width": 280,
-      "height": 210,
+      "x": 1480,
+      "y": 860,
+      "width": 340,
+      "height": 230,
       "color": "#142E4C",
-      "text": "### `diagnostico_agent` & `lacuna_agent`\n**Especialistas de Diagnóstico**\nClassificação de sinais pedagógicos (`tentativa_cola`, `erro_conceitual`) e síntese de atendimento"
+      "text": "### `diagnostico_agent` & `lacuna_agent`\n**Diagnóstico & Sinais de Lacuna**\nClassificação minimizada (`tentativa_cola`, `erro_conceitual`) e síntese pedagógica para revisão humana"
     },
     {
       "id": "adk-cascade",
       "type": "text",
-      "x": 880,
-      "y": 1015,
-      "width": 900,
-      "height": 95,
+      "x": 720,
+      "y": 1140,
+      "width": 1100,
+      "height": 115,
       "color": "#16666B",
       "styleAttributes": {
         "shape": "pill",
@@ -336,10 +334,10 @@
     {
       "id": "db-rag",
       "type": "text",
-      "x": 1960,
-      "y": -10,
-      "width": 285,
-      "height": 200,
+      "x": -140,
+      "y": 1540,
+      "width": 300,
+      "height": 220,
       "color": "#00F0FF",
       "styleAttributes": {
         "shape": "database"
@@ -349,60 +347,74 @@
     {
       "id": "db-records",
       "type": "text",
-      "x": 2275,
-      "y": -10,
-      "width": 285,
-      "height": 200,
+      "x": 200,
+      "y": 1540,
+      "width": 300,
+      "height": 220,
       "color": "#58CDD2",
       "styleAttributes": {
         "shape": "database"
       },
-      "text": "### `StudentStudyRecord`\nHistórico estruturado + transcrição de auditoria; fluxo de revisão humana `pendente_revisao` → `liberado_responsavel`"
+      "text": "### `StudentStudyRecord`\nResumo estruturado + auditoria; fluxo de revisão humana `pendente_revisao` → `liberado_responsavel`"
     },
     {
       "id": "db-gaps",
       "type": "text",
-      "x": 1960,
-      "y": 230,
-      "width": 285,
-      "height": 200,
+      "x": 540,
+      "y": 1540,
+      "width": 300,
+      "height": 220,
       "color": "#8FE3E8",
       "styleAttributes": {
         "shape": "database"
       },
-      "text": "### `LearningGap` & `AiSeedRun`\nLacunas pedagógicas minimizadas (sem PII/chat bruto) e execuções auditadas das seeds `#teste1`–`#teste5`"
+      "text": "### `LearningGap` & `AiSeedRun`\nSinais pedagógicos minimizados (sem PII/chat bruto) e execuções auditadas das seeds `#teste1`–`#teste5`"
     },
     {
       "id": "db-plans",
       "type": "text",
-      "x": 2275,
-      "y": 230,
-      "width": 285,
-      "height": 200,
+      "x": 880,
+      "y": 1540,
+      "width": 300,
+      "height": 220,
       "color": "#16666B",
       "styleAttributes": {
         "shape": "database"
       },
-      "text": "### `PedagogicalActionPlan` & RBAC\nPlanos pedagógicos por turma, vínculos `Enrollment` e responsáveis verificados `StudentGuardian`"
+      "text": "### `PedagogicalActionPlan` & RBAC\nPlanos pedagógicos por turma, matrículas `Enrollment` e vínculos verificados `StudentGuardian`"
+    },
+    {
+      "id": "db-writer-rule",
+      "type": "text",
+      "x": -140,
+      "y": 1800,
+      "width": 1320,
+      "height": 110,
+      "color": "#16666B",
+      "styleAttributes": {
+        "shape": "pill",
+        "textAlign": "center"
+      },
+      "text": "**Regra de Fronteira (LGPD & Prisma):** somente o **Backend NestJS** grava no PostgreSQL. O agente Python ADK nunca acessa o banco diretamente — toda leitura/gravação passa por `/internal/ai/*`."
     },
     {
       "id": "file-arch-brain",
       "type": "file",
       "file": "ARCHITECTURE_BRAIN.md",
-      "x": 1960,
-      "y": 480,
+      "x": 1220,
+      "y": 1540,
       "width": 600,
-      "height": 290,
+      "height": 240,
       "color": "#00F0FF"
     },
     {
       "id": "file-office-progress",
       "type": "file",
       "file": "OFFICE_PROGRESS.md",
-      "x": 1960,
-      "y": 810,
+      "x": 1220,
+      "y": 1810,
       "width": 600,
-      "height": 300,
+      "height": 240,
       "color": "#16666B"
     }
   ],
@@ -414,22 +426,25 @@
       "toNode": "fe-portal",
       "toSide": "top",
       "color": "#58CDD2",
-      "label": "App Shell Mobile-First",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "App Shell Mobile-First"
+    },
+    {
+      "id": "edge-hub-be",
+      "fromNode": "node-brain-hub",
+      "fromSide": "bottom",
+      "toNode": "be-rbac",
+      "toSide": "top",
+      "color": "#16666B",
+      "label": "Fronteira Auth & API"
     },
     {
       "id": "edge-hub-adk",
       "fromNode": "node-brain-hub",
-      "fromSide": "bottom",
+      "fromSide": "right",
       "toNode": "adk-root",
       "toSide": "top",
       "color": "#00F0FF",
-      "label": "Orquestração Multiagente",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "Orquestração ADK"
     },
     {
       "id": "edge-hub-moc",
@@ -460,16 +475,13 @@
       "color": "#00F0FF"
     },
     {
-      "id": "edge-student-be-rbac",
-      "fromNode": "fe-student",
+      "id": "edge-portal-be-rbac",
+      "fromNode": "fe-portal",
       "fromSide": "right",
       "toNode": "be-rbac",
       "toSide": "left",
       "color": "#00F0FF",
-      "label": "Cookie + CSRF + Origin",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "Cookie + CSRF + Origin"
     },
     {
       "id": "edge-student-be-bridge",
@@ -478,10 +490,7 @@
       "toNode": "be-bridge",
       "toSide": "left",
       "color": "#00F0FF",
-      "label": "POST /api/ai/student/study",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "POST /api/ai/student/study"
     },
     {
       "id": "edge-be-sse-fe-office",
@@ -490,9 +499,8 @@
       "toNode": "fe-office",
       "toSide": "right",
       "color": "#00F0FF",
-      "label": "SSE Heartbeat 15s + student_portal",
+      "label": "SSE 15s + student_portal",
       "styleAttributes": {
-        "pathfindingMethod": "square",
         "path": "short-dashed"
       }
     },
@@ -503,10 +511,7 @@
       "toNode": "be-pedagogical",
       "toSide": "left",
       "color": "#58CDD2",
-      "label": "Planos & Aprovação",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "Planos & Sala 03"
     },
     {
       "id": "edge-be-ped-guardian",
@@ -515,10 +520,7 @@
       "toNode": "fe-guardian",
       "toSide": "right",
       "color": "#58CDD2",
-      "label": "liberado_responsavel",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "liberado_responsavel"
     },
     {
       "id": "edge-be-rbac-bridge",
@@ -536,10 +538,7 @@
       "toNode": "adk-security",
       "toSide": "left",
       "color": "#00F0FF",
-      "label": "Run ADK + Token Interno",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "ADK + Token Interno"
     },
     {
       "id": "edge-be-sse-adk-direct",
@@ -548,10 +547,7 @@
       "toNode": "adk-direct",
       "toSide": "left",
       "color": "#16666B",
-      "label": "Modo Admin (summary)",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "Modo Admin (summary)"
     },
     {
       "id": "edge-be-rag-adk-ingest",
@@ -560,9 +556,8 @@
       "toNode": "adk-ingest-personas",
       "toSide": "left",
       "color": "#8FE3E8",
-      "label": "Ingestão 20MB",
+      "label": "Ingestão 20 MB",
       "styleAttributes": {
-        "pathfindingMethod": "square",
         "path": "short-dashed"
       }
     },
@@ -573,7 +568,7 @@
       "toNode": "adk-root",
       "toSide": "left",
       "color": "#00F0FF",
-      "label": "Passa guardrail",
+      "label": "Guardrail OK",
       "styleAttributes": {
         "arrow": "diamond"
       }
@@ -615,7 +610,7 @@
       "toNode": "adk-direct",
       "toSide": "top",
       "color": "#16666B",
-      "label": "Modo Admin / Direto"
+      "label": "Gestão / Direto"
     },
     {
       "id": "edge-adk-root-ingest",
@@ -672,52 +667,42 @@
       }
     },
     {
-      "id": "edge-be-rag-db-rag",
-      "fromNode": "be-rag",
-      "fromSide": "right",
+      "id": "edge-be-ped-db-rag",
+      "fromNode": "be-pedagogical",
+      "fromSide": "bottom",
       "toNode": "db-rag",
-      "toSide": "left",
+      "toSide": "top",
       "color": "#00F0FF",
-      "label": "NestJS Único Escritor",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "NestJS Único Escritor"
     },
     {
-      "id": "edge-be-bridge-db-records",
-      "fromNode": "be-bridge",
-      "fromSide": "right",
+      "id": "edge-be-ped-db-records",
+      "fromNode": "be-pedagogical",
+      "fromSide": "bottom",
       "toNode": "db-records",
-      "toSide": "left",
+      "toSide": "top",
       "color": "#58CDD2",
-      "label": "Persiste StudentStudyRecord",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "StudentStudyRecord"
     },
     {
       "id": "edge-be-ped-db-plans",
       "fromNode": "be-pedagogical",
-      "fromSide": "right",
+      "fromSide": "bottom",
       "toNode": "db-plans",
-      "toSide": "left",
+      "toSide": "top",
       "color": "#16666B",
-      "label": "Persiste ActionPlans",
-      "styleAttributes": {
-        "pathfindingMethod": "square"
-      }
+      "label": "ActionPlans & RBAC"
     },
     {
       "id": "edge-adk-diag-db-gaps",
       "fromNode": "adk-diag-lacuna",
-      "fromSide": "right",
+      "fromSide": "bottom",
       "toNode": "db-gaps",
-      "toSide": "bottom",
+      "toSide": "top",
       "color": "#8FE3E8",
       "label": "Via /internal/ai/* → Prisma",
       "styleAttributes": {
-        "path": "short-dashed",
-        "pathfindingMethod": "square"
+        "path": "short-dashed"
       }
     }
   ]

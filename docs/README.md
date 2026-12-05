@@ -1,5 +1,7 @@
 # Documentação do Cortéx
 
+> **Navegação Visual Cérebro Tech (Obsidian):** [[00-Cortex-Brain-MOC]] · [[Mapa-Arquitetura-Cortex.canvas]] · [[ARCHITECTURE_BRAIN]] · [[ui-feature-map]] · [[OFFICE_PROGRESS]]
+
 Atualização: 26/11/2026. Inclui o estado e o planejamento da base de IA; as etapas futuras ainda não foram implementadas.
 
 ## Ordem de leitura

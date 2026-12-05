@@ -18,6 +18,10 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
 
 ---
 
+> [!tip] Como abrir o Mapa Mental (Grafo) e o Canvas Cérebro Tech
+> - **Mapa Mental (Graph View atualizado):** pressione **`Ctrl + G`** ou clique no ícone **Abrir visualização em gráfico** na barra vertical esquerda (reativada em `.obsidian/appearance.json`). Caso o Obsidian já estivesse aberto, rode `Ctrl + P` → **`Recarregar aplicativo sem salvar`** uma única vez para aplicar o snippet visual e os grupos coloridos de `.obsidian/graph.json`.
+> - **Fluxograma Neural (Advanced Canvas):** abra **[[Mapa-Arquitetura-Cortex.canvas]]**.
+
 > [!info] Arquitetura Cérebro Tech (Visão Executiva)
 > O Cortéx opera com fronteiras rígidas: **Frontend React + PWA** (`5173`), **Backend NestJS/Prisma** como único escritor durável do **PostgreSQL** (`3001`/`54329`) e **Orquestração Python ADK** (`8000`) com cascata resiliente em 4 níveis e transparência total (`sourceMode`, `modelUsed`, `isAiGenerated`).
 
