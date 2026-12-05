@@ -28,6 +28,8 @@ class PersonaSeed(BaseModel):
         "clean_math_affine",
         "notebooklm_abstention",
         "abstention_no_ghost_citation",
+        "multi_turn_topic_retention",
+        "three_turn_progress",
     ]
     query: str
     fixture: dict[str, object]

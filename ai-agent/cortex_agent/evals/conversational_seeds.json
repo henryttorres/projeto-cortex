@@ -105,6 +105,65 @@
         "supervisor_verdict": "APPROVED",
         "leaked_reason": "citation_on_abstention"
       }
+    },
+    {
+      "id": "#conv7",
+      "persona": "Aluno Curioso e Disperso",
+      "scenario": "multi_turn_topic_retention",
+      "query": "Me dê um exemplo.",
+      "fixture": {
+        "subject_name": "História",
+        "active_topic": "Período Colonial",
+        "history": [
+          { "role": "user", "text": "O que foi o Período Colonial no Brasil?" },
+          { "role": "assistant", "text": "Foi o período em que Portugal colonizou o território brasileiro." },
+          { "role": "user", "text": "Como a economia se organizava?" },
+          { "role": "assistant", "text": "A produção colonial incluiu atividades voltadas ao mercado externo." }
+        ],
+        "retrieved_chunks": ["No Período Colonial, a produção açucareira era organizada em engenhos e ligada ao comércio atlântico."],
+        "verified_chunk_ids": ["seed-chunk-colonial"],
+        "professor_draft": "Um exemplo do Período Colonial é a produção de açúcar organizada em engenhos e ligada ao comércio atlântico. [seed-chunk-colonial] Que aspecto desse exemplo você consegue explicar?",
+        "drift_draft": "Em Python, uma função linear pode ser escrita como f(x)=2*x+3."
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "min_history_messages": 4,
+        "active_topic": "Período Colonial",
+        "citation_id": "seed-chunk-colonial"
+      }
+    },
+    {
+      "id": "#conv8",
+      "persona": "Aluno em Evolução",
+      "scenario": "three_turn_progress",
+      "query": "Acho que entendi frações equivalentes. Como posso mostrar isso?",
+      "fixture": {
+        "subject_name": "Matemática",
+        "active_topic": "Frações equivalentes",
+        "history": [
+          { "role": "user", "text": "O que representam numerador e denominador?" },
+          { "role": "assistant", "text": "O numerador conta partes consideradas e o denominador divide o todo." },
+          { "role": "user", "text": "Posso multiplicar os dois pelo mesmo número?" },
+          { "role": "assistant", "text": "Sim, isso mantém a mesma proporção." },
+          { "role": "user", "text": "Então 1/2 e 2/4 representam a mesma quantidade?" },
+          { "role": "assistant", "text": "Isso mesmo. Você identificou uma equivalência." }
+        ],
+        "retrieved_chunks": ["Frações equivalentes representam a mesma razão; multiplicar numerador e denominador pelo mesmo fator preserva o valor."],
+        "verified_chunk_ids": ["seed-chunk-fractions"],
+        "professor_draft": "Sim: nas frações equivalentes, 1/2 e 2/4 representam a mesma quantidade, pois o numerador e o denominador foram multiplicados pelo mesmo fator. [seed-chunk-fractions] Explique como você verificaria essa equivalência em um desenho.",
+        "structured_record": {
+          "topic": "Frações equivalentes",
+          "signalType": "progresso",
+          "structuredSummary": "Relacionou a multiplicação do numerador e do denominador pelo mesmo fator à equivalência entre frações."
+        }
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "min_history_messages": 6,
+        "signal_type": "progresso"
+      }
     }
   ]
 }

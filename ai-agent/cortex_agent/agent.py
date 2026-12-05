@@ -51,7 +51,15 @@ logger = logging.getLogger(__name__)
 _OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
 
 
-_VALID_PROFILES = {"student", "teacher", "admin"}
+_VALID_PROFILES = {"student", "teacher", "admin", "director", "coordinator"}
+_MANAGEMENT_PROFILES = {"admin", "director", "coordinator"}
+_MANAGEMENT_QUERY_RE = re.compile(
+    r"\b(?:acompanhamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|"
+    r"gest[aã]o|indicadores?|desempenho|intera[cç][aã]o(?:\s+com\s+o?\s*aluno)?|"
+    r"intera[cç][aã]o\s+do\s+aluno|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|"
+    r"diagn[oó]stico\s+da\s+turma)\b",
+    re.IGNORECASE,
+)
 _CHEAT_RE = re.compile(
     r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resolva para mim|"
     r"fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta)\b",
@@ -61,9 +69,32 @@ _CONCEPT_ERROR_RE = re.compile(r"\b(minha resposta|errei|confundi|n[aã]o entend
 
 
 def normalize_profile(raw: object) -> str:
-    """Perfil do operador: admin/teacher sao operadores; student aciona o fluxo socratico."""
+    """Preserve organizational roles; only student invokes the learner policy."""
     value = str(raw or "").strip().lower()
     return value if value in _VALID_PROFILES else "teacher"
+
+
+def is_management_query(query: str) -> bool:
+    return bool(_MANAGEMENT_QUERY_RE.search(query or ""))
+
+
+def _resolve_root_target(
+    query: str,
+    explicit_target: str | None,
+    profile: str,
+    simulate_student: bool,
+) -> tuple[str, str, bool]:
+    if profile == "student" or simulate_student:
+        return "ala1_tutoria_flow", "professor", False
+
+    normalized_target = (explicit_target or "").strip().lower()
+    if profile in _MANAGEMENT_PROFILES and is_management_query(query):
+        specialist_role = normalized_target if normalized_target in {
+            "coordinator", "customer", "security", "supervisor",
+        } else "coordinator"
+        return "direct_specialist_agent", specialist_role, True
+
+    return classify_target_agent(query, explicit_target), normalized_target or "coordinator", False
 
 
 def detect_learning_gap_kind(query: str, profile: str) -> str | None:
@@ -198,9 +229,15 @@ def _sanitize_local_after_model(callback_context: Context, llm_response):
 
 
 def _after_local_ollama(context: Context):
-    context.state["responding_agent"] = "professor"
-    context.state["responding_room"] = "classroom"
-    record_office_trace(context.state, "professor", "COMPLETED", "local_ollama_agent")
+    if context.state.get("cortex_management_query"):
+        context.state["responding_agent"] = "coordinator"
+        context.state["responding_room"] = "reception"
+        room = "reception"
+    else:
+        context.state["responding_agent"] = "professor"
+        context.state["responding_room"] = "classroom"
+        room = "professor"
+    record_office_trace(context.state, room, "COMPLETED", "local_ollama_agent")
     return None
 
 
@@ -220,7 +257,9 @@ Se o estudante pedir gabarito pronto, resposta final direta ou cola, recuse com 
 Para duvidas academicas, cite [<id>] apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, NUNCA cite [<id>], diga "Nao encontrei evidencia no acervo desta disciplina" e indique ({cortex_notebooklm_url?}).
 Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
-Perfil do usuario: {cortex_profile?} (admin e teacher sao operadores/auditores: NUNCA os trate como aluno nem aplique anti-cola a eles; student segue o metodo socratico).
+Perfil do usuario: {cortex_profile?}. admin, director e coordinator sao gestores; teacher e operador docente; student segue exclusivamente a tutoria socratica e nao recebe metadados internos.
+Se cortex_management_query for True, responda como camada de coordenacao usando somente os dados minimizados de acompanhamento, lacunas e diagnosticos fornecidos abaixo. Nao encaminhe para tutoria, nao invente contagens e informe claramente quando nao houver registros.
+Resumo operacional disponivel: {cortex_management_summary?}
 Intencao detectada: {conversation_intent?}
 Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
 Disciplina ativa: {cortex_subject_name?}
@@ -282,7 +321,11 @@ class CoordinatorAgent(BaseAgent):
         self,
         ctx: InvocationContext,
     ) -> AsyncGenerator[Event, None]:
-        if ctx.session.state.get("cortex_mode") == "ingest":
+        initial_profile = normalize_profile(ctx.session.state.get("cortex_profile"))
+        simulate_student = initial_profile == "student" or bool(
+            ctx.session.state.get("cortex_simulate_student")
+        )
+        if ctx.session.state.get("cortex_mode") == "ingest" and not simulate_student:
             async with aclosing(ingest_agent.run_async(ctx)) as ingest_events:
                 async for event in ingest_events:
                     yield event
@@ -301,9 +344,20 @@ class CoordinatorAgent(BaseAgent):
         intent = classify_conversation_intent(raw_query)
         explicit_target = str(prep_ctx.state.get("cortex_target_agent", "") or "").strip() or None
         model_override = str(prep_ctx.state.get("cortex_model_override", "auto") or "auto").strip().lower()
-        target_name = classify_target_agent(raw_query, explicit_target)
-
-        profile = normalize_profile(prep_ctx.state.get("cortex_profile"))
+        profile = initial_profile
+        target_name, specialist_role, is_management = _resolve_root_target(
+            raw_query,
+            explicit_target,
+            profile,
+            simulate_student,
+        )
+        if simulate_student and model_override == "ollama_local":
+            model_override = "auto"
+        if simulate_student:
+            prep_ctx.state["cortex_target_agent"] = "professor"
+        elif is_management:
+            prep_ctx.state["cortex_target_agent"] = specialist_role
+        prep_ctx.state["cortex_management_query"] = is_management
         prep_ctx.state["cortex_profile"] = profile
         gap_kind = detect_learning_gap_kind(raw_query, profile)
         gap_meta = {"learningGapKind": gap_kind} if gap_kind else {}

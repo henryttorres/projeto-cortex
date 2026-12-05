@@ -36,9 +36,48 @@ def _profile_line(state: Any) -> str:
     profile = str(state.get("cortex_profile", "") or "").strip().lower()
     if profile == "admin":
         return "_Modo Admin: você é o operador/auditor do escritório, não um aluno._\n\n"
+    if profile == "director":
+        return "_Modo Direção: você consulta indicadores e acompanhamento pedagógico, não tutoria de estudante._\n\n"
+    if profile == "coordinator":
+        return "_Modo Coordenação: você consulta acompanhamento pedagógico, não tutoria de estudante._\n\n"
     if profile == "student":
         return "_Modo Aluno simulado: respondo como no portal do estudante (socrático, sem gabarito)._\n\n"
     return ""
+
+
+def _management_summary(state: Any) -> str:
+    summary = state.get("cortex_management_summary")
+    if not isinstance(summary, dict):
+        return _gap_lines(state)
+
+    record_count = summary.get("recordCount", 0)
+    gap_counts = summary.get("gapCounts", {})
+    signal_counts = summary.get("signalCounts", {})
+    if not isinstance(record_count, int) or record_count < 0:
+        record_count = 0
+    details: list[str] = []
+    if isinstance(signal_counts, dict):
+        details.extend(
+            f"{count} registro(s) de {signal}"
+            for signal, count in signal_counts.items()
+            if isinstance(signal, str) and isinstance(count, int) and count > 0
+        )
+    if isinstance(gap_counts, dict):
+        details.extend(
+            f"{count} lacuna(s) {kind}"
+            for kind, count in gap_counts.items()
+            if isinstance(kind, str) and isinstance(count, int) and count > 0
+        )
+    if not record_count and not details:
+        return "Ainda não há interações pedagógicas nem lacunas registradas para esta disciplina."
+    interaction_line = (
+        f"Há {record_count} interação(ões) pedagógica(s) registrada(s)"
+        + (f": {', '.join(details)}." if details else " nesta disciplina.")
+    )
+    diagnosis = summary.get("latestDiagnosis")
+    if isinstance(diagnosis, str) and diagnosis.strip():
+        interaction_line += f" Último diagnóstico da turma: {diagnosis.strip()[:360]}"
+    return interaction_line
 
 
 def build_role_card(role: str, state: Any) -> str:
@@ -112,11 +151,14 @@ def _build_role_card_body(role: str, state: Any) -> str:
             "Esse contexto é entregue ao Professor para ele adaptar exemplos às dúvidas recorrentes. "
             "Para tirar uma dúvida de estudo, escolha um balão abaixo ou volte ao Coordinator (`×`)."
         )
-    return (
+    coordinator_intro = (
         "Aqui é o **Coordinator (Sala 01 · Recepção)**. "
         "Eu faço a triagem: dúvidas de estudo vão para o Professor, relatos de problema para o Bugger, "
-        "simulações para o Personas e arquivos para o Receptor Data. Como posso ajudar hoje?"
+        "simulações para o Personas e arquivos para o Receptor Data."
     )
+    if not state.get("cortex_management_query"):
+        return f"{coordinator_intro} Como posso ajudar hoje?"
+    return f"{coordinator_intro}\n\nResumo de acompanhamento em **{subject}**: {_management_summary(state)}"
 
 
 class DirectSpecialistAgent(BaseAgent):

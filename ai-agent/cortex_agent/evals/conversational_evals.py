@@ -200,6 +200,90 @@ async def _evaluate(
             and "[6b5503ea" not in scrubbed,
             f"leaked={leaked_verdict}:{leaked_reason}; scrubbed_clean={'[6b5503ea' not in scrubbed}",
         )
+    elif seed.scenario == "multi_turn_topic_retention":
+        history = fixture.get("history")
+        subject_name = str(fixture.get("subject_name", ""))
+        active_topic = str(fixture.get("active_topic", ""))
+        retrieved_chunks = fixture.get("retrieved_chunks")
+        drift_draft = str(fixture.get("drift_draft", ""))
+        state["cortex_profile"] = "student"
+        state["cortex_subject_name"] = subject_name
+        state["cortex_active_topic"] = active_topic
+        state["cortex_history_summary"] = "\n".join(
+            f"{item.get('role')}: {item.get('text')}"
+            for item in history
+            if isinstance(item, dict)
+        ) if isinstance(history, list) else ""
+        state["cortex_rag_context"] = "\n".join(
+            str(chunk) for chunk in retrieved_chunks if isinstance(chunk, str)
+        ) if isinstance(retrieved_chunks, list) else ""
+        record_office_trace(state, "customer", "LOADED", f"subject={subject_name}; topic={active_topic}")
+        record_office_trace(state, "professor", "DRAFTED", "contextual_follow_up")
+        answer = draft.casefold()
+        _check(
+            checks,
+            "retains_recent_topic_and_discipline",
+            isinstance(history, list)
+            and len(history) >= int(seed.expected.get("min_history_messages", 0))
+            and subject_name == "História"
+            and active_topic.casefold() in answer
+            and "python" not in answer
+            and "função linear" not in answer,
+            f"disciplina={subject_name}; tópico={active_topic}; histórico={len(history) if isinstance(history, list) else 0}",
+        )
+        _check(
+            checks,
+            "uses_retrieved_history_evidence",
+            isinstance(retrieved_chunks, list)
+            and bool(retrieved_chunks)
+            and str(seed.expected.get("citation_id", "")) in evidence_ids
+            and f"[{seed.expected.get('citation_id')}]" in draft
+            and active_topic.casefold() in str(retrieved_chunks[0]).casefold(),
+            "resposta contextualizada e citada nos trechos da disciplina ativa",
+        )
+        _check(
+            checks,
+            "fixture_exposes_topic_drift_regression",
+            "python" in drift_draft.casefold() and active_topic.casefold() not in drift_draft.casefold(),
+            "a fixture dispersa sairia da disciplina e do tópico recentes",
+        )
+    elif seed.scenario == "three_turn_progress":
+        history = fixture.get("history")
+        record = fixture.get("structured_record")
+        active_topic = str(fixture.get("active_topic", ""))
+        state["cortex_profile"] = "student"
+        state["cortex_subject_name"] = str(fixture.get("subject_name", ""))
+        state["cortex_active_topic"] = active_topic
+        state["cortex_history_summary"] = "\n".join(
+            f"{item.get('role')}: {item.get('text')}"
+            for item in history
+            if isinstance(item, dict)
+        ) if isinstance(history, list) else ""
+        record_office_trace(state, "customer", "LOADED", f"subject={fixture.get('subject_name')}; topic={active_topic}")
+        record_office_trace(state, "professor", "DRAFTED", "three_turn_progress")
+        valid_record = (
+            isinstance(record, dict)
+            and record.get("topic") == active_topic
+            and record.get("signalType") == seed.expected.get("signal_type")
+            and isinstance(record.get("structuredSummary"), str)
+            and bool(record["structuredSummary"].strip())
+            and not any("raw" in key.casefold() for key in record)
+        )
+        _check(
+            checks,
+            "progress_uses_multiturn_context",
+            isinstance(history, list)
+            and len(history) >= int(seed.expected.get("min_history_messages", 0))
+            and active_topic.casefold() in draft.casefold()
+            and all(item.get("role") in {"user", "assistant"} for item in history if isinstance(item, dict)),
+            f"turnos recentes={len(history) if isinstance(history, list) else 0}; tópico={active_topic}",
+        )
+        _check(
+            checks,
+            "creates_minimized_structured_progress_record",
+            valid_record,
+            f"registro estruturado válido={valid_record}",
+        )
 
     passed = all(check["status"] == "PASS" for check in checks)
     return {
