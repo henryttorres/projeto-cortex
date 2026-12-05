@@ -2,16 +2,26 @@
 
 Plataforma acadêmica e de atendimento. Equipe: **Henry, Eduardo, Joelly, Eduarda, Danilo e Luna**.
 
-## Estado atual do repositório — 26/11/2026
+## Estado atual do repositório — 05/12/2026
 
-Este resumo fica no topo para apresentar a continuidade do projeto. Ele separa o que está em desenvolvimento do que já foi validado; os itens em `dev` não são funcionalidades disponíveis em `main`.
+Este resumo fica no topo para apresentar a continuidade do projeto. Ele separa o que está em desenvolvimento e validação do que já foi promovido para `main`; os itens em `dev` e `prod` não são funcionalidades disponíveis em `main`.
 
-- **`dev` — desenvolvimento:** contém a automação local do menu e a base inicial do agente Google ADK. O teste live do agente não foi validado: a API Gemini retornou erros 503 e 429. Veja o [README de desenvolvimento em `dev`](https://github.com/henryttorres/projeto-cortex/blob/dev/README.md).
-- **`prod` — validação:** recebe mudanças de `dev` para revisão e testes. Neste momento, as entregas recentes de `dev` ainda não foram integradas em `prod`.
-- **`main` — estado estável:** contém a versão validada descrita abaixo. A atualização deste panorama em `main` é somente documental; não promove código ou funcionalidades.
-- **`feat/integracao-ia-institucional`:** protótipo antigo e separado de IA/RAG, mantido como referência, não como implementação atual.
+- **`dev` — desenvolvimento (`8cd7313`):** base completa integrada com Frontend React/Vite (Dark Tech zero-warm + Mobile-First PWA), Backend NestJS/Prisma/PostgreSQL (Single Writer, RBAC/CSRF, upload multimodal `20 MB`, SSE `15s` heartbeat), Python Google ADK em cascata de 4 níveis (`Gemini` → `Gemini Lite` → `Ollama` → `Determinístico`), Portal do Aluno, Escritório 2D, Painel Docente/Gestão, Responsáveis, coleção Postman e Obsidian Vault (`00-Cortex-Brain-MOC` + `Mapa-Arquitetura-Cortex.canvas`). Veja o [README de desenvolvimento em `dev`](https://github.com/henryttorres/projeto-cortex/blob/dev/README.md).
+- **`prod` — validação com usuários & Trust Score (`5b890c0`):** recebeu a promoção completa de `dev` em **05/12/2026** após aprovação dos portões automatizados (`ai-agent` `32/32` unittest + `9/9` conversational_evals + `5/5` seed evals; `backend` `28/28` PASS; `frontend` build OK + zero cores quentes; estresse SSE `6/6`, `p50 = 7.45s`, `p95 = 18.52s`; bateria Chromium sem mocks `Personas A–G` `7/7` PASS). É a branch ativa para **piloto com usuários reais** (alunos 2º EM, professores, coordenação e responsáveis) e **aprimoramento de Trust Score** (coerência socrática, abstenção honesta, transparência de proveniência, revisão humana Sala 03, isolamento RBAC/LGPD e redução do `p95`). Veja o [README em `prod`](https://github.com/henryttorres/projeto-cortex/blob/prod/README.md).
+- **`main` — estado estável (`11/10/2026`):** contém a versão validada descrita abaixo. A atualização deste panorama em `main` é **somente documental**; não promove código nem funcionalidades até o encerramento da validação em `prod`.
+- **`feat/integracao-ia-institucional`:** protótipo antigo e separado de IA/RAG, mantido como referência histórica.
 
-**Próximas etapas planejadas, ainda não implementadas:** Etapa A com `Subject` por turma, perguntas docentes e rascunhos de planos de aula, incluindo `notebookLmUrl` opcional e revisão humana obrigatória antes de publicar; depois, Etapa B com painel integrado, ferramentas/subagentes ADK e ponte NestJS. O RAG começará com `content` e `embeddingJson`, sem exigir pgvector/HNSW. A ingestão do NotebookLM permanece pausada.
+### Linha do tempo por data de commit
+
+| Data | Commits-Chave | Marco Consolidado | Branch |
+|---|---|---|---|
+| `11/10/2026` | `6a9b758`, `03b15d5` | Portal escolar integrado (React/Vite + NestJS/Prisma/PostgreSQL), agenda, comunicados, chamados SLA/CSAT, equipes Centro/Norte e secretaria | `main` (estável) |
+| `26/11/2026` | `9f2d8b1`..`f301c00` | Base do agente Google ADK, painel docente (`Subject`, acervo RAG inicial, planos rascunho), automação local e fluxo Git `dev → prod → main` | `dev` |
+| `28/11/2026` | `745e47a`..`1523a53` | Escritório Virtual 2D em pixel-art, telemetria SSE, cascata IA em 4 níveis com proveniência explícita e 1ª promoção `dev → prod` | `dev` → `prod` |
+| `04/12/2026` | `6e0bf51`..`10d7938` | Portal do Aluno (`StudentStudyView`), ponte SSE ao vivo (`student_portal`), registros Sala 03 Customer, resumo docente e Painel do Responsável | `dev` |
+| `05/12/2026` | `946411b`..`5b890c0` | RBAC pedagógico (`PedagogicalActionPlan`), Ondas 1–4 de blindagem (anti-UUID, anti-cola, isolamento RAG, retry `503`), Postman + stress SSE, Mobile-First PWA, bateria `Personas A–G`, Obsidian Vault e promoção `dev → prod` para piloto de usuários e Trust Score | `dev` → `prod` |
+
+**Próxima etapa:** executar o piloto guiado em `prod`, registrar evidências em `docs/evidencias/` no Obsidian e iterar em **P1 Lógica → P2 Latência (`p95`) → P3 Design/UX**; somente após validação aprovada abrir PR `prod` → `main`.
 
 **Fluxo de código:** `dev` → `prod` (revisão e validação) → `main`. Somente este panorama pode receber atualização documental direta em `main`; isso não libera código. Consulte o [fluxo Git](docs/fluxo-git.md).
 
