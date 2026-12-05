@@ -4,6 +4,10 @@ import FormattedChatText from './FormattedChatText';
 import { NotebookLmSpaceData, OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 import OfficePixelCanvas from './OfficePixelCanvas';
 import {
+  type KnowledgeBubbleItem,
+  resolveKnowledgeBubbles,
+} from './office-knowledge-bubbles';
+import {
   AvailableOfficeAssets,
   OfficeAgentId,
   OfficeWing,
@@ -326,6 +330,7 @@ export default function CortexOffice({
   const [activeRoute, setActiveRoute] = useState<ActiveRoute | null>(null);
   const [pendingIntentHint, setPendingIntentHint] = useState<'lesson_plan' | null>(null);
   const [chatTargetAgent, setChatTargetAgent] = useState<OfficeAgentId | null>(null);
+  const [targetSelectedAfterTurn, setTargetSelectedAfterTurn] = useState(false);
   const [seedExecutionMode, setSeedExecutionMode] = useState<'offline' | 'live'>('offline');
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [chatExpanded, setChatExpanded] = useState(false);
@@ -597,9 +602,15 @@ export default function CortexOffice({
     return merged;
   }, [agentLatencies, currentSessionEvents]);
 
-  async function runSeed() {
+  async function runSeed(overrideSeedId?: string, overrideMode?: 'offline' | 'live') {
+    const activeSeedId = overrideSeedId || selectedSeed;
+    const activeMode = overrideMode || seedExecutionMode;
+    const activeSeedInfo = seedOptions.find(seed => seed.id === activeSeedId) || selectedSeedInfo;
+    if (overrideSeedId) setSelectedSeed(overrideSeedId);
+    if (overrideMode) setSeedExecutionMode(overrideMode);
+    setTargetSelectedAfterTurn(false);
     const startedAt = performance.now();
-    setRunningSeed(selectedSeed);
+    setRunningSeed(activeSeedId);
     setError('');
     setNotice('');
     try {
@@ -622,9 +633,9 @@ export default function CortexOffice({
         method: 'POST',
         body: JSON.stringify({
           classId,
-          seedId: selectedSeed,
-          executionMode: seedExecutionMode,
-          ...(seedExecutionMode === 'live'
+          seedId: activeSeedId,
+          executionMode: activeMode,
+          ...(activeMode === 'live'
             ? {
               ...(selectedSubjectId ? { subjectId: selectedSubjectId } : {}),
               modelOverride,
@@ -647,7 +658,7 @@ export default function CortexOffice({
         }
         setChatMessages(previous => [
           ...previous,
-          { role: 'user', text: `[Auditoria ${selectedSeed} · ${selectedSeedInfo.persona}] ${liveTurn.question}` },
+          { role: 'user', text: `[Auditoria ${activeSeedId} · ${activeSeedInfo.persona}] ${liveTurn.question}` },
           {
             role: 'assistant',
             text: liveTurn.answer,
@@ -666,8 +677,8 @@ export default function CortexOffice({
       }
       setSelectedRunId(result.id);
       setNotice(result.status === 'passed'
-        ? `${selectedSeed} (${seedExecutionMode === 'live' ? 'Auditoria ao Vivo' : 'Offline'}) concluída: PASS.`
-        : `${selectedSeed} concluída com falhas; confira as justificativas.`);
+        ? `${activeSeedId} (${activeMode === 'live' ? 'Auditoria ao Vivo' : 'Offline'}) concluída: PASS.`
+        : `${activeSeedId} concluída com falhas; confira as justificativas.`);
       await refreshState();
     } catch (err) {
       setRunningSeed('');
@@ -675,10 +686,24 @@ export default function CortexOffice({
     }
   }
 
-  const dispatchOfficeMessage = useCallback(async (rawText: string) => {
+  const dispatchOfficeMessage = useCallback(async (
+    rawText: string,
+    opts?: { targetAgent?: OfficeAgentId | null; hint?: 'lesson_plan' | null },
+  ) => {
     const message = rawText.trim();
     if (!selectedSubjectId || !message || chatPending || runningSeed) return;
-    const outboundMessage = pendingIntentHint === 'lesson_plan' && !/plano de aula/i.test(message)
+    const effectiveTarget = opts?.targetAgent !== undefined ? opts.targetAgent : chatTargetAgent;
+    if (opts?.targetAgent !== undefined) {
+      setChatTargetAgent(opts.targetAgent);
+      if (opts.targetAgent) {
+        const targetRoom = rooms.find(item => item.agents.includes(opts.targetAgent!))?.id || 'reception';
+        setSelectedAgentId(opts.targetAgent);
+        setSelectedRoom(targetRoom);
+      }
+    }
+    setTargetSelectedAfterTurn(false);
+    const activeHint = opts?.hint !== undefined ? opts.hint : pendingIntentHint;
+    const outboundMessage = activeHint === 'lesson_plan' && !/plano de aula/i.test(message)
       ? `Plano de aula: ${message}`
       : message;
     const history = chatMessages
@@ -697,7 +722,7 @@ export default function CortexOffice({
     setNotice('');
     setActiveRoute({
       fromRoomId: 'reception',
-      toRoomId: chatTargetAgent ? (rooms.find(item => item.agents.includes(chatTargetAgent))?.id || 'classroom') : 'classroom',
+      toRoomId: effectiveTarget ? (rooms.find(item => item.agents.includes(effectiveTarget))?.id || 'classroom') : 'classroom',
       key: `chat-${Date.now()}`,
       startedAt: performance.now(),
     });
@@ -719,7 +744,7 @@ export default function CortexOffice({
           classId,
           subjectId: selectedSubjectId,
           message: outboundMessage,
-          ...(chatTargetAgent && chatTargetAgent !== 'coordinator' ? { targetAgent: chatTargetAgent } : {}),
+          ...(effectiveTarget && effectiveTarget !== 'coordinator' ? { targetAgent: effectiveTarget } : {}),
           modelOverride,
           history,
         }),
@@ -871,6 +896,7 @@ export default function CortexOffice({
     setSelectedRoom(roomId);
     // Bug V-01: a pílula 'Direto' sempre acompanha o agente clicado (Roster ou Canvas).
     setChatTargetAgent(agentId === 'coordinator' ? null : agentId);
+    setTargetSelectedAfterTurn(true);
     setHudTab(openTab === 'inspector' && hudTab === 'chat' ? 'chat' : openTab);
     setShowHud(true);
   }
@@ -885,6 +911,7 @@ export default function CortexOffice({
     });
     selectAgent(agentId, toRoomId, openTab);
     if (agentId === 'customer') setChatTargetAgent(null);
+    setTargetSelectedAfterTurn(false);
     window.setTimeout(() => {
       setActiveRoute(current => (current?.key === key ? null : current));
     }, 4000);
@@ -905,6 +932,7 @@ export default function CortexOffice({
     setNotice('');
     setError('');
     selectAgent('coordinator', 'reception', 'chat');
+    setTargetSelectedAfterTurn(false);
   }
 
   async function handleReceptionShortcut(intent: 'study' | 'lesson_plan' | 'notebooklm' | 'personas') {
@@ -962,6 +990,42 @@ export default function CortexOffice({
   const hasOwnNotebook = Boolean(activeCustomUrl) && activeCustomUrl !== OFFICIAL_NOTEBOOKLM_URL;
   const sourceCount = notebookSpace?.ragChunkCount ?? currentSubject?.ragChunkCount ?? 0;
   const nbUnreachable = notebookSpace?.availability?.state === 'unreachable';
+
+  const knowledgeBubbles = useMemo(
+    () =>
+      resolveKnowledgeBubbles({
+        subjectName: currentSubject?.name || 'sua disciplina',
+        chunksCount: sourceCount,
+        chatTargetAgent,
+        targetSelectedAfterTurn,
+        chatMessages,
+        isPedagogicalExplanation,
+      }),
+    [currentSubject?.name, sourceCount, chatTargetAgent, targetSelectedAfterTurn, chatMessages],
+  );
+
+  function executeKnowledgeBubble(item: KnowledgeBubbleItem) {
+    if (chatPending || uploadingFile || Boolean(runningSeed)) return;
+    const act = item.action;
+    if (act.kind === 'prompt') {
+      void dispatchOfficeMessage(act.prompt, {
+        ...(act.targetAgent !== undefined ? { targetAgent: act.targetAgent } : {}),
+        ...(act.hint !== undefined ? { hint: act.hint } : {}),
+      });
+      return;
+    }
+    if (act.kind === 'reception_shortcut') {
+      void handleReceptionShortcut(act.shortcut);
+      return;
+    }
+    if (act.kind === 'upload_source') {
+      uploadInputRef.current?.click();
+      return;
+    }
+    if (act.kind === 'run_live_seed') {
+      void runSeed(act.seedId, 'live');
+    }
+  }
 
   return <section className="cortex-office" aria-labelledby="cortex-office-title">
     <header className="office-command-bar">
@@ -1336,20 +1400,21 @@ export default function CortexOffice({
                   {uploadingFile ? 'Receptor Data analisando e indexando a fonte…' : pendingStageLabel}
                 </p>
               )}
-              {(() => {
-                const lastMessage = chatMessages[chatMessages.length - 1];
-                const showChips = !chatPending && !uploadingFile && isPedagogicalExplanation(lastMessage);
-                if (!showChips) return null;
-                return (
-                  <div className="office-chat__chips" role="group" aria-label="Sugestões rápidas">
-                    {['Me dê um exemplo', 'Entendi, próximo passo', 'Quero praticar com uma questão'].map(chip => (
-                      <button key={chip} type="button" className="office-chat__chip" onClick={() => void dispatchOfficeMessage(chip)}>
-                        {chip}
-                      </button>
-                    ))}
-                  </div>
-                );
-              })()}
+              {knowledgeBubbles.length > 0 && !chatPending && !uploadingFile && !runningSeed && (
+                <div className="office-chat__chips office-knowledge-bubbles" role="group" aria-label="Balões de conhecimento guiados">
+                  {knowledgeBubbles.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="office-chat__chip"
+                      data-bubble-id={item.id}
+                      onClick={() => executeKnowledgeBubble(item)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <form className="office-chat__form" onSubmit={event => void sendOfficeMessage(event)}>
@@ -1358,7 +1423,16 @@ export default function CortexOffice({
                 {chatTargetAgent && chatTargetAgent !== 'coordinator' && (
                   <span className="office-chat__target-pill">
                     Direto: {agentLabels[chatTargetAgent]}
-                    <button type="button" onClick={() => setChatTargetAgent(null)} title="Voltar para triagem automática">×</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatTargetAgent(null);
+                        setTargetSelectedAfterTurn(false);
+                      }}
+                      title="Voltar para triagem automática"
+                    >
+                      ×
+                    </button>
                   </span>
                 )}
                 <input

@@ -723,6 +723,43 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         self.assertIn("período colonial", req.contents[0].parts[0].text)
         self.assertIn("História", req.contents[2].parts[0].text)
 
+    async def test_contextual_role_cards_and_ingest_guidance_surface_metadata(self) -> None:
+        from cortex_agent.subagents.direct_agent import build_role_card
+        from cortex_agent.subagents.ingest_agent import ingest_agent
+
+        sec_pii = build_role_card("security", {"cortex_query": "Quais dados pessoais (PII) LGPD voce bloqueia?"})
+        self.assertIn("LGPD", sec_pii)
+        sup_cit = build_role_card(
+            "supervisor",
+            {"cortex_subject_name": "História", "cortex_rag_chunk_count": 4, "cortex_query": "Como valida citacoes?"},
+        )
+        self.assertIn("4 trecho(s)", sup_cit)
+
+        session_service = InMemorySessionService()
+        session = await session_service.create_session(
+            app_name="ingest-guidance-test",
+            user_id=_USER_ID,
+            state={
+                "cortex_subject_name": "História",
+                "cortex_rag_chunk_count": 4,
+                "cortex_query": "Quantos trechos e formatos estao indexados no acervo?",
+            },
+        )
+        runner = Runner(agent=ingest_agent, app_name="ingest-guidance-test", session_service=session_service)
+        events = [
+            ev
+            async for ev in runner.run_async(
+                user_id=session.user_id,
+                session_id=session.id,
+                new_message=types.Content(role="user", parts=[types.Part(text="Quantos trechos?")]),
+            )
+        ]
+        updated = await session_service.get_session(app_name="ingest-guidance-test", user_id=_USER_ID, session_id=session.id)
+        self.assertIsNotNone(updated)
+        self.assertTrue(updated.state["direct_role_card"])
+        text = " ".join(p.text or "" for ev in events if ev.content for p in (ev.content.parts or []))
+        self.assertIn("4 trecho(s) indexado(s)", text)
+
 
 if __name__ == "__main__":
     import unittest

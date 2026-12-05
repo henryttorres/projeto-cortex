@@ -131,15 +131,29 @@ class IngestAgent(BaseAgent):
         prefer_local = bool(state.get("ingest_prefer_local", False))
 
         if state.get("cortex_mode") != "ingest" and not raw_b64 and not extracted_text:
+            subject_name = str(state.get("cortex_subject_name", "") or "esta disciplina")
+            chunk_count = int(state.get("cortex_rag_chunk_count", 0) or 0)
+            query_text = str(state.get("cortex_query", "") or "").lower()
             state["responding_agent"] = "ingest"
             state["responding_room"] = "ingest"
+            state["direct_role_card"] = True
             record_office_trace(state, "ingest", "COMPLETED", "ingest_chat_guidance")
-            guidance = (
-                "Olá! Sou o **Receptor Data (Sala 01 · Bancada de Digitalização)**. "
-                "Processamos arquivos `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp` (até **20 MB**), "
-                "usando extração determinística de 0 tokens para documentos textuais densos e OCR/visão multimodal quando há diagramas ou baixa densidade.\n\n"
-                "Use o botão **+ Enviar fonte (20 MB)** acima do campo de mensagem para enviar o material desta disciplina."
-            )
+            if any(term in query_text for term in ("trecho", "fonte", "indexad", "quantos", "acervo")):
+                guidance = (
+                    f"Aqui é o **Receptor Data (Sala 01 · Bancada de Digitalização)**.\n\n"
+                    f"A disciplina **{subject_name}** possui atualmente **{chunk_count} trecho(s) indexado(s)** no acervo RAG. "
+                    "Aceitamos `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp` até **20 MB** "
+                    "(extração determinística de 0 tokens para texto denso ou OCR multimodal quando necessário).\n\n"
+                    "Você pode clicar em **+ Enviar fonte (20 MB)** para indexar um novo material ou pedir ao Professor para resumir os trechos existentes."
+                )
+            else:
+                guidance = (
+                    "Olá! Sou o **Receptor Data (Sala 01 · Bancada de Digitalização)**. "
+                    f"Em **{subject_name}**, temos **{chunk_count} trecho(s)** prontos para consulta. "
+                    "Processamos `.pdf`, `.docx`, `.txt`, `.md`, `.png`, `.jpg`, `.jpeg` e `.webp` (até **20 MB**), "
+                    "usando extração determinística de 0 tokens para documentos textuais densos e OCR/visão multimodal quando há diagramas ou baixa densidade.\n\n"
+                    "Use o botão **+ Enviar fonte (20 MB)** acima do campo de mensagem para enviar o material desta disciplina."
+                )
             yield Event(
                 invocation_id=ctx.invocation_id,
                 author=self.name,

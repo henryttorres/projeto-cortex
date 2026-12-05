@@ -493,7 +493,7 @@ class CoordinatorAgent(BaseAgent):
                     "respondingRoom": str(ctx.session.state.get("responding_room") or _default_agent_meta(target_name, False)["respondingRoom"]),
                 }
                 metadata = {**source_metadata(usage), **agent_meta}
-                if target_name in {"direct_specialist_agent", "personas_agent"}:
+                if target_name in {"direct_specialist_agent", "personas_agent"} or ctx.session.state.get("direct_role_card") is True:
                     metadata.update({
                         "sourceMode": "deterministic_no_ai",
                         "modelUsed": "role_card",

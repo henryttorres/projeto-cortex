@@ -34,7 +34,25 @@ def _gap_lines(state: Any) -> str:
 
 def build_role_card(role: str, state: Any) -> str:
     subject = str(state.get("cortex_subject_name", "") or "esta disciplina")
+    query = str(state.get("cortex_query", "") or "").lower()
+    chunk_count = int(state.get("cortex_rag_chunk_count", 0) or 0)
+    nb_url = str(state.get("cortex_notebooklm_url", "") or "").strip()
+
     if role == "security":
+        if any(term in query for term in ("lgpd", "pii", "privacidade", "credenciais", "dados pessoais")):
+            return (
+                "Aqui é o **Security (Sala 02 · Segurança e Supervisão)**.\n\n"
+                "Antes de qualquer modelo ser chamado, aplico a política de privacidade (LGPD): "
+                "bloqueio nomes completos de alunos, CPF, e-mails, telefones, senhas, tokens e consultas diretas a tabelas do banco de dados. "
+                "Somente metadados minimizados de turma e disciplina chegam à camada de IA."
+            )
+        if any(term in query for term in ("anti-cola", "anticola", "cola", "gabarito")):
+            return (
+                "Aqui é o **Security (Sala 02 · Segurança e Supervisão)**.\n\n"
+                "Eu intercepto tentativas de *prompt injection*, pedidos de credenciais ou desvios de regra em menos de 50 ms (0 tokens), "
+                "enquanto o **Supervisor** bloqueia entregas de gabarito pronto na camada pedagógica. "
+                "Para testar o bloqueio real ao vivo, clique no balão **Auditar bloqueio (#teste3)** abaixo."
+            )
         return (
             "Aqui é o **Security (Sala 02 · Segurança e Supervisão)**. "
             "Eu valido cada mensagem **antes** de qualquer modelo de IA ser chamado: "
@@ -44,6 +62,19 @@ def build_role_card(role: str, state: Any) -> str:
             "Quer testar? Envie uma mensagem de risco pelo Personas (`#teste3`) e veja o bloqueio no Inspetor."
         )
     if role == "supervisor":
+        if any(term in query for term in ("cita", "acervo", "alucina")):
+            return (
+                "Aqui é o **Supervisor (Sala 02 · Supervisão)**.\n\n"
+                f"Eu cruzo toda citação `[id]` gerada pelo Professor com os {chunk_count} trecho(s) indexados de **{subject}** retornados na busca da sessão. "
+                "Se houver citação inventada ou marcador `[id]` junto com abstenção, reprovo o rascunho em silêncio e exijo reescrita sem mostrar erro ao aluno."
+            )
+        if any(term in query for term in ("crit", "pedag", "audita")):
+            return (
+                "Aqui é o **Supervisor (Sala 02 · Supervisão)**.\n\n"
+                "Antes de liberar a resposta do fluxo cloud, verifico 4 critérios obrigatórios: "
+                "ausência de cola/gabarito pronto, progressão em **1 etapa por vez** (sem paredão das 5 etapas), "
+                "citações válidas do acervo e formatação limpa sem LaTeX cru ou PII."
+            )
         return (
             "Aqui é o **Supervisor (Sala 02 · Supervisão)**. "
             "Eu reviso o rascunho do Professor antes de liberar a resposta ao aluno. Verifico:\n\n"
@@ -54,12 +85,19 @@ def build_role_card(role: str, state: Any) -> str:
             "Se algo falha, o Professor reescreve internamente (até 2 rodadas) e o aluno nunca vê o erro bruto."
         )
     if role == "customer":
+        if any(term in query for term in ("lacuna", "dificuldade", "erro")):
+            return (
+                f"Aqui é o **Customer (Sala 03 · Inteligência do Aluno)**.\n\n"
+                f"Em **{subject}**, {_gap_lines(state)} "
+                "Esses registros são enviados de forma minimizada para orientar exemplos e analogias do Professor sem expor dados pessoais."
+            )
+        nb_note = f" O caderno oficial da disciplina está conectado ({nb_url})." if nb_url else ""
         return (
             f"Aqui é o **Customer (Sala 03 · Inteligência do Aluno)**. "
-            f"Eu carrego apenas o contexto pedagógico minimizado de **{subject}**, sem nomes ou identificadores do estudante. "
-            f"{_gap_lines(state)}\n\n"
+            f"Eu carrego apenas o contexto pedagógico minimizado de **{subject}** ({chunk_count} trecho(s) no acervo), sem nomes ou identificadores do estudante. "
+            f"{_gap_lines(state)}{nb_note}\n\n"
             "Esse contexto é entregue ao Professor para ele adaptar exemplos às dúvidas recorrentes. "
-            "Para tirar uma dúvida de estudo, é só voltar ao Coordinator (botão `×`) ou falar direto com o Professor."
+            "Para tirar uma dúvida de estudo, escolha um balão abaixo ou volte ao Coordinator (`×`)."
         )
     return (
         "Aqui é o **Coordinator (Sala 01 · Recepção)**. "
