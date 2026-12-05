@@ -286,10 +286,11 @@ type StudentStudyAudit = {
   createdAt: string;
 };
 
-function StudentStudyInsightsPanel({ classId, subjectId, onSessionExpired }: {
+export function StudentStudyInsightsPanel({ classId, subjectId, onSessionExpired, canAudit = true }: {
   classId: string;
   subjectId: string;
   onSessionExpired: () => void;
+  canAudit?: boolean;
 }) {
   const [records, setRecords] = useState<StudentStudyRecordSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -392,13 +393,13 @@ function StudentStudyInsightsPanel({ classId, subjectId, onSessionExpired }: {
             </div>
             <p>{record.structuredSummary}</p>
             <div className="office-study-insights__actions">
-              <button type="button" onClick={() => {
+              {canAudit && <button type="button" onClick={() => {
                 setError('');
                 setExpandedId(current => current === record.id ? '' : record.id);
                 setAudit(null);
               }}>
                 {expandedId === record.id ? 'Ocultar auditoria' : 'Ver interação completa'}
-              </button>
+              </button>}
               {record.status !== 'liberado_responsavel' && (
                 <button type="button" onClick={() => void approveRecord(record.id)} disabled={Boolean(busyId)}>
                   {busyId === record.id ? 'Aprovando…' : 'Aprovar para Responsáveis'}

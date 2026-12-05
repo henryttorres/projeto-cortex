@@ -18,7 +18,8 @@ type OfficePixelEvent = {
   timestamp: string;
 };
 
-type Props = {
+type AdminProps = {
+  mode?: 'admin';
   rooms: readonly OfficePixelRoom[];
   agentLabels: Record<OfficeAgentId, string>;
   events: readonly OfficePixelEvent[];
@@ -35,6 +36,27 @@ type Props = {
   onToggleActivity?: () => void;
   onToggleHud?: () => void;
   onAgentSelect: (agentId: OfficeAgentId, roomId: string) => void;
+};
+type StudentProps = {
+  mode: 'student';
+  studentStatus: string;
+  subjectName: string;
+};
+type Props = AdminProps | StudentProps;
+
+const STUDENT_ROOMS: readonly OfficePixelRoom[] = [
+  { id: 'reception', title: 'Recepção', agents: ['coordinator'] },
+  { id: 'classroom', title: 'Sala de Aula Socrática', agents: ['professor'] },
+];
+const STUDENT_AGENT_LABELS: Record<OfficeAgentId, string> = {
+  coordinator: 'Recepção',
+  ingest: 'Recepção',
+  security: 'Segurança',
+  supervisor: 'Supervisor',
+  customer: 'Acervo',
+  professor: 'Professor',
+  personas: 'Personas',
+  bugger: 'Bugger',
 };
 
 type Point = { x: number; y: number };
@@ -1264,23 +1286,26 @@ function resolveLabelCollisions(
   );
 }
 
-export default function OfficePixelCanvas({
-  rooms,
-  agentLabels,
-  events,
-  selectedAgentId,
-  busyMode = 'idle',
-  activeRoute = null,
-  agentLatencies = {},
-  lastLatencyMs = null,
-  showRoster = true,
-  showActivity = true,
-  showHud = true,
-  onToggleRoster,
-  onToggleActivity,
-  onToggleHud,
-  onAgentSelect,
-}: Props) {
+export default function OfficePixelCanvas(props: Props) {
+  const isStudentMode = props.mode === 'student';
+  const adminProps = isStudentMode ? null : props;
+  const rooms = adminProps?.rooms || STUDENT_ROOMS;
+  const agentLabels = adminProps?.agentLabels || STUDENT_AGENT_LABELS;
+  const events = adminProps?.events || [];
+  const selectedAgentId = adminProps?.selectedAgentId || 'professor';
+  const busyMode = adminProps?.busyMode || 'idle';
+  const activeRoute = adminProps?.activeRoute ?? null;
+  const agentLatencies = adminProps?.agentLatencies || {};
+  const lastLatencyMs = adminProps?.lastLatencyMs ?? null;
+  const showRoster = adminProps?.showRoster ?? true;
+  const showActivity = adminProps?.showActivity ?? true;
+  const showHud = adminProps?.showHud ?? true;
+  const onToggleRoster = adminProps?.onToggleRoster;
+  const onToggleActivity = adminProps?.onToggleActivity;
+  const onToggleHud = adminProps?.onToggleHud;
+  const onAgentSelect = adminProps?.onAgentSelect || (() => {});
+  const studentStatus = isStudentMode ? props.studentStatus : '';
+  const subjectName = isStudentMode ? props.subjectName : '';
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1301,6 +1326,7 @@ export default function OfficePixelCanvas({
   });
 
   const [shiftMode, setShiftMode] = useState<'break' | 'work'>('break');
+  const [studentRoom, setStudentRoom] = useState<'reception' | 'classroom'>('classroom');
 
   const stateRef = useRef({
     rooms,
@@ -1429,6 +1455,7 @@ export default function OfficePixelCanvas({
 
   // One-time setup: offscreen sprites, 2.5D/3D char sprites, tileset, ResizeObserver & decoupled 60 FPS animation loop
   useEffect(() => {
+    if (isStudentMode) return;
     let cancelled = false;
     spriteAtlasRef.current = buildAgentSpriteAtlas();
     baseCanvasRef.current = buildStaticWorldCanvas(tileCacheRef.current);
@@ -2138,7 +2165,7 @@ export default function OfficePixelCanvas({
       ro.disconnect();
       if (frameId) window.cancelAnimationFrame(frameId);
     };
-  }, [fitToViewport]);
+  }, [fitToViewport, isStudentMode]);
 
   function pointerToCanvas(clientX: number, clientY: number): Point | null {
     const canvas = canvasRef.current;
@@ -2311,6 +2338,37 @@ export default function OfficePixelCanvas({
     ? agentLatencies[activeFloating.agentId] ?? lastLatencyMs
     : null;
   const activeRoomTitle = rooms.find(rm => rm.id === activeFloating?.roomId)?.title || activeFloating?.roomId || '';
+
+  if (isStudentMode) {
+    return <section className="student-office-stage" aria-label="Ambiente de estudo">
+      <header className="student-office-stage__heading">
+        <div><p className="eyebrow">Seu espaço de aprendizagem</p><h3>Recepção e Sala de Aula Socrática</h3></div>
+        <span className="student-office-stage__subject">{subjectName || 'Sua disciplina'}</span>
+      </header>
+      <div className="student-office-stage__rooms">
+        {STUDENT_ROOMS.map(room => {
+          const isSelected = studentRoom === room.id;
+          const isClassroom = room.id === 'classroom';
+          const professorIsWorking = isClassroom && /Consultando|Preparando/.test(studentStatus);
+          return <button
+            key={room.id}
+            type="button"
+            className={`student-office-stage__room${isSelected ? ' student-office-stage__room--selected' : ''}${professorIsWorking ? ' student-office-stage__room--working' : ''}`}
+            aria-pressed={isSelected}
+            onClick={() => setStudentRoom(room.id as 'reception' | 'classroom')}
+          >
+            <img src={`/office/agents/${isClassroom ? 'professor' : 'coordinator'}-idle.webp`} alt="" aria-hidden="true" />
+            <span className="student-office-stage__room-copy">
+              <strong>{room.title}</strong>
+              {isClassroom
+                ? <span role="status" aria-live="polite">{studentStatus}</span>
+                : <span>Um lugar acolhedor para começar e organizar sua dúvida.</span>}
+            </span>
+          </button>;
+        })}
+      </div>
+    </section>;
+  }
 
   return <div className="office-pixel-scene">
     <div ref={containerRef} className="office-pixel-scene__viewport">

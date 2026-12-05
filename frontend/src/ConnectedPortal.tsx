@@ -12,6 +12,7 @@ import CortexOffice from './CortexOffice';
 import GuardianProgressView from './GuardianProgressView';
 import type { NotebookLmSpaceData } from './NotebookLmSpace';
 import Operations, { Availability } from './Operations';
+import PedagogicalManagementDashboard from './PedagogicalManagementDashboard';
 import StudentStudyView from './StudentStudyView';
 import TeacherDashboard from './TeacherDashboard';
 import Tickets from './Tickets';
@@ -62,23 +63,33 @@ export default function ConnectedPortal({
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [focusMode, setFocusMode] = useState(false);
-  const [section, setSection] = useState<'agenda' | 'communications' | 'support' | 'metrics' | 'service' | 'teacher-dashboard' | 'ai-panel' | 'cortex-office' | 'student-study' | 'guardian-progress'>(
-    user.roles.some(r => r === 'teacher' || r === 'admin')
+  const [section, setSection] = useState<'agenda' | 'communications' | 'support' | 'metrics' | 'service' | 'teacher-dashboard' | 'management-dashboard' | 'ai-panel' | 'cortex-office' | 'student-study' | 'guardian-progress'>(
+    user.roles.includes('admin')
       ? 'cortex-office'
-      : user.roles.includes('student')
-        ? 'student-study'
-        : user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director'].includes(r))
-        ? 'support'
-        : 'agenda',
+      : user.roles.includes('teacher')
+        ? 'teacher-dashboard'
+        : user.roles.some(r => ['coordinator', 'director'].includes(r))
+          ? 'management-dashboard'
+          : user.roles.includes('student')
+            ? 'student-study'
+            : user.roles.some(r => ['support', 'supervisor'].includes(r))
+              ? 'support'
+              : 'agenda',
   );
   const [draftActive, setDraftActive] = useState(false);
   const requestId = useRef(0);
   const shellRef = useRef<HTMLDivElement>(null);
-  const canWrite = user.roles.some(r => r === 'teacher' || r === 'admin');
-  const isStudent = !canWrite && user.roles.includes('student');
-  const isGuardian = !canWrite && user.roles.includes('guardian');
-  const academicAccess = user.roles.some(r => ['student', 'guardian', 'teacher', 'admin'].includes(r));
-  const contextOptions = canWrite ? classes : students;
+  const isAdmin = user.roles.includes('admin');
+  const isManager = !isAdmin && user.roles.some(r => r === 'coordinator' || r === 'director');
+  const isTeacher = !isAdmin && !isManager && user.roles.includes('teacher');
+  const canWrite = isAdmin || isTeacher;
+  const hasClassAccess = isAdmin || isManager || isTeacher;
+  const isStudent = !hasClassAccess && user.roles.includes('student');
+  const isGuardian = !hasClassAccess && user.roles.includes('guardian');
+  const academicAccess = hasClassAccess || isStudent || isGuardian;
+  const canSeeOperations = isAdmin || user.roles.some(r => r === 'support' || r === 'supervisor');
+  const canUseServiceDesk = isAdmin || user.roles.some(r => r === 'support' || r === 'supervisor');
+  const contextOptions = hasClassAccess ? classes : students;
   const context = contextOptions.find(item => item.id === selected);
   const showSubjectInHeader = canWrite && ['cortex-office', 'ai-panel', 'teacher-dashboard'].includes(section);
 
@@ -93,12 +104,12 @@ export default function ConnectedPortal({
     Promise.all([api<Student[]>('/students'), api<SchoolClass[]>('/classes')]).then(([s, c]) => {
       if (!active) return;
       const availableStudents = isGuardian ? s.filter(student => student.enrollments.length > 0) : s;
-      const options = canWrite ? c : availableStudents;
+      const options = hasClassAccess ? c : availableStudents;
       setStudents(availableStudents); setClasses(c);
       setSelected(previous => options.some(x => x.id === previous) ? previous : options[0]?.id || '');
     }).catch(err => { if (active) handleError(err); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user.id, refresh, canWrite, isGuardian, handleError]);
+  }, [user.id, refresh, hasClassAccess, isGuardian, handleError]);
 
   const loadSubjects = useCallback(async () => {
     if (!canWrite || !selected) {
@@ -145,11 +156,11 @@ export default function ConnectedPortal({
     setEvents([]); setError('');
     if (!selected) return;
     setLoading(true);
-    api<AgendaItem[]>(`/${canWrite ? 'classes' : 'students'}/${selected}/agenda`).then(items => {
+    api<AgendaItem[]>(`/${hasClassAccess ? 'classes' : 'students'}/${selected}/agenda`).then(items => {
       if (current === requestId.current) setEvents(items);
     }).catch(err => { if (current === requestId.current) handleError(err); }).finally(() => { if (current === requestId.current) setLoading(false); });
     return () => { requestId.current++; };
-  }, [selected, refresh, canWrite, handleError]);
+  }, [selected, refresh, hasClassAccess, handleError]);
 
   async function logout() {
     try { await endSession(); onLogout(); }
@@ -195,9 +206,9 @@ export default function ConnectedPortal({
       </div>
 
       <div className="connected-header__actions">
-        {['agenda', 'communications', 'teacher-dashboard', 'ai-panel', 'cortex-office', 'guardian-progress'].includes(section) && contextOptions.length > 0 && (
+        {['agenda', 'communications', 'teacher-dashboard', 'management-dashboard', 'ai-panel', 'cortex-office', 'guardian-progress'].includes(section) && contextOptions.length > 0 && (
           <div className="connected-context-unified" aria-label="Contexto acadêmico unificado">
-            <label className="connected-context-unified__label" htmlFor="real-context">{canWrite ? 'Turma' : 'Estudante'}</label>
+            <label className="connected-context-unified__label" htmlFor="real-context">{hasClassAccess ? 'Turma' : 'Estudante'}</label>
             <select id="real-context" disabled={draftActive} value={selected} onChange={event => { setSelected(event.target.value); setNotice(''); }}>
               {contextOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
@@ -229,7 +240,7 @@ export default function ConnectedPortal({
           </div>
         )}
 
-        {canWrite && section !== 'cortex-office' && (
+        {isAdmin && section !== 'cortex-office' && (
           <button
             type="button"
             className="button connected-nav__office-cta"
@@ -272,11 +283,12 @@ export default function ConnectedPortal({
           {academicAccess && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'communications' ? 'page' : undefined} onClick={() => setSection('communications')}>Comunicados</button>}
           {isGuardian && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'guardian-progress' ? 'page' : undefined} onClick={() => setSection('guardian-progress')}>Acompanhamento Pedagógico</button>}
           {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'teacher-dashboard' ? 'page' : undefined} onClick={() => setSection('teacher-dashboard')}>Painel docente</button>}
+          {(isManager || isAdmin) && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'management-dashboard' ? 'page' : undefined} onClick={() => setSection('management-dashboard')}>Gestão pedagógica</button>}
           {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'ai-panel' ? 'page' : undefined} onClick={() => setSection('ai-panel')}>Acervo e IA</button>}
-          {canWrite && <button className="button button--secondary connected-nav__office-tab" disabled={draftActive} aria-current={section === 'cortex-office' ? 'page' : undefined} onClick={() => setSection('cortex-office')}>Escritório IA</button>}
+          {isAdmin && <button className="button button--secondary connected-nav__office-tab" disabled={draftActive} aria-current={section === 'cortex-office' ? 'page' : undefined} onClick={() => setSection('cortex-office')}>Escritório IA</button>}
           <button className="button button--secondary" disabled={draftActive} aria-current={section === 'support' ? 'page' : undefined} onClick={() => setSection('support')}>Atendimento</button>
-          {user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director', 'admin'].includes(r)) && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'metrics' ? 'page' : undefined} onClick={() => setSection('metrics')}>Indicadores</button>}
-          {!isStudent && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'service' ? 'page' : undefined} onClick={() => setSection('service')}>Secretaria e equipes</button>}
+          {canSeeOperations && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'metrics' ? 'page' : undefined} onClick={() => setSection('metrics')}>Indicadores operacionais</button>}
+          {canUseServiceDesk && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'service' ? 'page' : undefined} onClick={() => setSection('service')}>Secretaria e equipes</button>}
         </nav>
         <p className="connected-note">{academicAccess ? 'Rotina acadêmica e agentes pedagógicos em um só painel.' : 'Atendimento institucional conectado.'}</p>
       </div>
@@ -286,11 +298,13 @@ export default function ConnectedPortal({
       {section === 'student-study' && isStudent && <StudentStudyView />}
       {section === 'guardian-progress' && isGuardian && selected && <GuardianProgressView key={selected} studentId={selected} studentName={context?.name || ''} onSessionExpired={onLogout} />}
       {section === 'guardian-progress' && isGuardian && !selected && <p role="status">{loading ? 'Carregando dependentes…' : error || 'Nenhum dependente com vínculo acadêmico ativo disponível.'}</p>}
-      {section === 'service' && <ServiceDesk user={user} onDraftChange={setDraftActive} onExpired={onLogout} />}
-      {section === 'metrics' && <Operations onExpired={onLogout} />}
+      {section === 'service' && canUseServiceDesk && <ServiceDesk user={user} onDraftChange={setDraftActive} onExpired={onLogout} />}
+      {section === 'metrics' && canSeeOperations && <Operations onExpired={onLogout} />}
       {section === 'support' && <Tickets user={user} onSessionExpired={onLogout} onDraftChange={setDraftActive} />}
       {section === 'teacher-dashboard' && canWrite && selected && <TeacherDashboard key={selected} classId={selected} className={context?.name || ''} onSessionExpired={onLogout} />}
       {section === 'teacher-dashboard' && !selected && <p role="status">{loading ? 'Carregando turmas…' : error || 'Nenhuma turma disponível para esta conta.'}</p>}
+      {section === 'management-dashboard' && (isManager || isAdmin) && selected && <PedagogicalManagementDashboard key={selected} classId={selected} className={context?.name || ''} onSessionExpired={onLogout} />}
+      {section === 'management-dashboard' && (isManager || isAdmin) && !selected && <p role="status">{loading ? 'Carregando turmas…' : error || 'Nenhuma turma disponível para esta conta.'}</p>}
       {section === 'ai-panel' && canWrite && selected && (
         <AiPanel
           key={selected}
@@ -310,7 +324,7 @@ export default function ConnectedPortal({
         />
       )}
       {section === 'ai-panel' && !selected && <p role="status">{loading ? 'Carregando turmas…' : 'Nenhuma turma disponível para esta conta.'}</p>}
-      {section === 'cortex-office' && canWrite && selected && (
+      {section === 'cortex-office' && isAdmin && selected && (
         <CortexOffice
           key={selected}
           classId={selected}
@@ -328,7 +342,7 @@ export default function ConnectedPortal({
           onSessionExpired={onLogout}
         />
       )}
-      {section === 'cortex-office' && !selected && <p role="status">{loading ? 'Carregando turmas…' : 'Nenhuma turma disponível para esta conta.'}</p>}
+      {section === 'cortex-office' && isAdmin && !selected && <p role="status">{loading ? 'Carregando turmas…' : 'Nenhuma turma disponível para esta conta.'}</p>}
       {section === 'communications' && selected && <Communications key={selected} contextId={selected} contextName={context?.name || ''} canWrite={canWrite} onSessionExpired={onLogout} onDraftChange={setDraftActive} />}
       {section === 'communications' && !selected && <p role="status">{loading ? 'Carregando vínculos…' : error || 'Nenhum vínculo acadêmico disponível para esta conta.'}</p>}
       {section === 'agenda' && <section className="connected-card" aria-labelledby="agenda-title">

@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from './api';
 import NotebookLmSpace, { OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
+import PedagogicalActionPlans from './PedagogicalActionPlans';
 
 type Subject = {
   id: string;
@@ -217,6 +218,8 @@ export default function TeacherDashboard({ classId, className, onSessionExpired 
               </div>
             </>}
     </section>
+
+    <PedagogicalActionPlans classId={classId} subjects={subjects} onSessionExpired={onSessionExpired} />
 
     <section className="teacher-card" aria-labelledby="subjects-title">
       <h3 id="subjects-title">Disciplinas e caderno de referência</h3>

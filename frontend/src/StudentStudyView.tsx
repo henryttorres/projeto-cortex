@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { BubbleMessage, resolveKnowledgeBubbles } from './office-knowledge-bubbles';
+import OfficePixelCanvas from './OfficePixelCanvas';
 
 type StudySubject = { id: string; name: string; classId: string; notebookLmUrl: string; ragChunkCount: number };
 type Citation = { id: string; title: string; sourceName: string; chunkIndex: number };
@@ -43,6 +44,7 @@ export default function StudentStudyView() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [showStudyStage, setShowStudyStage] = useState(true);
   const endRef = useRef<HTMLDivElement>(null);
   const requestRef = useRef(0);
 
@@ -63,6 +65,16 @@ export default function StudentStudyView() {
 
   const subject = subjects.find(item => item.id === subjectId);
   const sourceCount = subject?.ragChunkCount ?? 0;
+  const lastAssistantMessage = [...messages].reverse().find(item => item.role === 'assistant');
+  const studentStatus = sending
+    ? sourceCount > 0
+      ? `Consultando o acervo de ${subject?.name || 'sua disciplina'}...`
+      : 'Preparando uma pista socrática...'
+    : !lastAssistantMessage
+      ? 'Aguardando sua dúvida'
+      : lastAssistantMessage.blocked
+        ? 'Preparando uma pista socrática...'
+        : 'Pronto para o próximo passo!';
 
   useEffect(() => {
     requestRef.current++;
@@ -130,8 +142,15 @@ export default function StudentStudyView() {
         </select>
         <span className="student-study__pill" title="Fontes indexadas da matéria">{sourceCount} {sourceCount === 1 ? 'fonte' : 'fontes'}</span>
         {subject?.notebookLmUrl && <a className="student-study__link" href={subject.notebookLmUrl} target="_blank" rel="noopener noreferrer">Caderno NotebookLM ↗</a>}
+        <button type="button" className="student-study__stage-toggle" aria-expanded={showStudyStage} aria-controls="student-office-stage" onClick={() => setShowStudyStage(value => !value)}>
+          {showStudyStage ? 'Ocultar ambiente' : 'Mostrar ambiente'}
+        </button>
       </div>
     </header>
+
+    {showStudyStage && <div id="student-office-stage" className="student-study__stage">
+      <OfficePixelCanvas mode="student" studentStatus={studentStatus} subjectName={subject?.name || ''} />
+    </div>}
 
     <div className="student-study__chat" role="log" aria-live="polite" aria-label="Conversa de estudo">
       {messages.length === 0 && <p className="student-study__empty">Pergunte sobre {subject?.name}. O tutor guia você passo a passo com base no material da turma.</p>}
