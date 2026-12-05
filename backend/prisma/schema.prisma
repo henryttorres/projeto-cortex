@@ -35,6 +35,11 @@ enum StudentStudyRecordStatus {
   revisado
   liberado_responsavel
 }
+enum PedagogicalActionPlanStatus {
+  aberto
+  em_andamento
+  concluido
+}
 model Account {
   id String @id @default(uuid()) @db.Uuid
   email String @unique
@@ -60,6 +65,8 @@ model Account {
   reportedLearningGaps LearningGap[] @relation("LearningGapReporter")
   generatedDiagnoses ClassDiagnosis[]
   approvedStudyRecords StudentStudyRecord[] @relation("StudyRecordApprover")
+  createdActionPlans PedagogicalActionPlan[] @relation("ActionPlanCreator")
+  updatedActionPlans PedagogicalActionPlan[] @relation("ActionPlanUpdater")
   agentSeedRuns AgentSeedRun[] @relation("AgentSeedRunRequester")
   createdAt DateTime @default(now())
 }
@@ -105,6 +112,7 @@ model SchoolClass {
   diagnoses ClassDiagnosis[]
   agentSeedRuns AgentSeedRun[]
   studyRecords StudentStudyRecord[]
+  actionPlans PedagogicalActionPlan[]
   @@unique([name, period])
 }
 model Enrollment {
@@ -138,6 +146,7 @@ model Subject {
   learningGaps LearningGap[]
   diagnoses ClassDiagnosis[]
   studyRecords StudentStudyRecord[]
+  pedagogicalActionPlans PedagogicalActionPlan[]
   @@unique([classId, name])
 }
 model TeacherQuestion {
@@ -256,6 +265,27 @@ model ClassDiagnosis {
   generatedBy Account @relation(fields: [generatedById], references: [id], onDelete: Restrict)
   @@index([classId, createdAt])
   @@index([subjectId])
+}
+model PedagogicalActionPlan {
+  id String @id @default(uuid()) @db.Uuid
+  classId String @db.Uuid
+  subjectId String @db.Uuid
+  title String @db.VarChar(160)
+  objective String @db.VarChar(2000)
+  actions String @db.VarChar(8000)
+  responsible String @db.VarChar(160)
+  dueDate DateTime @db.Date
+  status PedagogicalActionPlanStatus @default(aberto)
+  createdBy String @db.Uuid
+  updatedBy String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  creator Account @relation("ActionPlanCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  updater Account? @relation("ActionPlanUpdater", fields: [updatedBy], references: [id], onDelete: SetNull)
+  @@index([classId, status, dueDate])
+  @@index([subjectId, status])
 }
 model AgendaEvent {
   id String @id @default(uuid()) @db.Uuid

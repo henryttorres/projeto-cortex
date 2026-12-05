@@ -75,6 +75,7 @@ interface AiSourceMetadata {
 
 const SESSION_TOKEN_BUDGET = Math.max(1000, Number(process.env.CORTEX_SESSION_TOKEN_BUDGET ?? 32000) || 32000);
 const MODEL_OVERRIDES: readonly ModelOverride[] = ['auto', 'gemini', 'gemini_lite', 'ollama_local'];
+const MANAGEMENT_MESSAGE = /\b(?:acompanhamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|gest[aã]o|indicadores?|desempenho|intera[cç][aã]o|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|diagn[oó]stico\s+da\s+turma)\b/i;
 
 class AdkUnavailableError extends Error {}
 
@@ -606,11 +607,34 @@ export class OfficeTelemetryController {
     private readonly evaluator: SeedEvaluationService,
   ) {}
 
-  private async authorizeTeacher(classId: string, req: AuthRequest): Promise<void> {
-    if (!req.principal.roles.some(role => role === 'teacher' || role === 'admin')) {
-      throw new ForbiddenException('Este perfil nao pode acessar o escritorio de IA.');
+  private async authorizeAdmin(classId: string, req: AuthRequest): Promise<void> {
+    if (!req.principal.roles.includes('admin')) {
+      throw new ForbiddenException('Os controles completos do Escritório IA são exclusivos do administrador.');
     }
     await this.access.requireClass(classId, req.principal);
+  }
+
+  private async authorizeOfficeChat(dto: OfficeChatDto, req: AuthRequest): Promise<'admin' | 'director' | 'coordinator'> {
+    if (req.principal.roles.includes('admin')) {
+      await this.access.requireClass(dto.classId, req.principal);
+      return 'admin';
+    }
+    const managerRole = req.principal.roles.find(
+      (role): role is 'director' | 'coordinator' => role === 'director' || role === 'coordinator',
+    );
+    if (!managerRole) {
+      throw new ForbiddenException('Este perfil não pode conversar com o Coordinator.');
+    }
+    if (
+      dto.simulateStudent
+      || (dto.modelOverride && dto.modelOverride !== 'auto')
+      || (dto.targetAgent && !['coordinator', 'customer'].includes(dto.targetAgent))
+      || !MANAGEMENT_MESSAGE.test(dto.message)
+    ) {
+      throw new ForbiddenException('A coordenação só pode consultar o Coordinator sobre gestão pedagógica.');
+    }
+    await this.access.requireClass(dto.classId, req.principal);
+    return managerRole;
   }
 
   private async requestAdk(url: string, init: RequestInit): Promise<Response> {
@@ -782,7 +806,7 @@ export class OfficeTelemetryController {
 
   @Post('run-seed')
   async runSeed(@Body() dto: RunSeedDto, @Req() req: AuthRequest) {
-    await this.authorizeTeacher(dto.classId, req);
+    await this.authorizeAdmin(dto.classId, req);
     const runId = randomUUID();
     const executionMode = dto.executionMode === 'live' ? 'live' : 'offline';
     const startedAt = Date.now();
@@ -1014,7 +1038,7 @@ export class OfficeTelemetryController {
   @Post('chat')
   async chat(@Body() dto: OfficeChatDto, @Req() req: AuthRequest) {
     const startedAt = Date.now();
-    await this.authorizeTeacher(dto.classId, req);
+    const profile = await this.authorizeOfficeChat(dto, req);
     if (!process.env.CORTEX_INTERNAL_TOKEN) {
       throw new ServiceUnavailableException('Configure CORTEX_INTERNAL_TOKEN no NestJS e no agente ADK para habilitar o chat.');
     }
@@ -1035,7 +1059,7 @@ export class OfficeTelemetryController {
       ...recentHistoryItems.slice(-6).map(item => item.text.slice(0, 320)),
       dto.message,
     ].join('\n');
-    const [chunks, learningGaps, availability, ragChunkCount] = await Promise.all([
+    const [chunks, learningGaps, availability, ragChunkCount, studySignals, gapKinds, latestDiagnosis] = await Promise.all([
       skipRag
         ? Promise.resolve([])
         : searchRagChunks(this.db, {
@@ -1054,6 +1078,21 @@ export class OfficeTelemetryController {
       this.db.ragDocumentChunk.count({
         where: { classId: dto.classId, subjectId: dto.subjectId },
       }),
+      this.db.studentStudyRecord.groupBy({
+        by: ['signalType'],
+        where: { classId: dto.classId, subjectId: dto.subjectId },
+        _count: { _all: true },
+      }),
+      this.db.learningGap.groupBy({
+        by: ['kind'],
+        where: { classId: dto.classId, subjectId: dto.subjectId },
+        _count: { _all: true },
+      }),
+      this.db.classDiagnosis.findFirst({
+        where: { classId: dto.classId, subjectId: dto.subjectId },
+        select: { totalGaps: true, createdAt: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
     ]);
     const ragContext = chunks.length
       ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
@@ -1070,6 +1109,14 @@ export class OfficeTelemetryController {
       kind: gap.kind,
       description: gap.description.slice(0, 260),
     }));
+    const managementSummary = {
+      recordCount: studySignals.reduce((total, item) => total + item._count._all, 0),
+      signalCounts: Object.fromEntries(studySignals.map(item => [item.signalType, item._count._all])),
+      gapCounts: Object.fromEntries(gapKinds.map(item => [item.kind, item._count._all])),
+      latestDiagnosis: latestDiagnosis
+        ? `gerado em ${latestDiagnosis.createdAt.toISOString().slice(0, 10)} com ${latestDiagnosis.totalGaps} lacuna(s)`
+        : '',
+    };
 
     const runId = randomUUID();
     const userId = req.principal.id;
@@ -1104,11 +1151,13 @@ export class OfficeTelemetryController {
           cortex_subject_name: subject.name,
           cortex_query: dto.message,
           cortex_target_agent: dto.targetAgent ?? '',
-          cortex_profile: dto.simulateStudent ? 'student' : req.principal.roles.includes('admin') ? 'admin' : 'teacher',
+          cortex_profile: dto.simulateStudent ? 'student' : profile,
+          cortex_simulate_student: Boolean(dto.simulateStudent),
           cortex_model_override: dto.modelOverride ?? 'auto',
           cortex_rag_context: ragContext,
           cortex_rag_seeded: chunks.length > 0,
           cortex_learning_gaps: prefetchedGaps,
+          cortex_management_summary: managementSummary,
           cortex_notebooklm_url: notebookLmUrl,
           cortex_notebooklm_status: `${availability.state}:${availability.reachable ? 'reachable' : 'unreachable'}`,
           cortex_rag_chunk_count: ragChunkCount,
@@ -1235,8 +1284,8 @@ export class OfficeTelemetryController {
 
   @Get('models-health')
   async modelsHealth(@Req() req: AuthRequest) {
-    if (!req.principal.roles.some(role => role === 'teacher' || role === 'admin')) {
-      throw new ForbiddenException('Este perfil nao pode consultar o status dos modelos de IA.');
+    if (!req.principal.roles.includes('admin')) {
+      throw new ForbiddenException('O status de infraestrutura de IA é exclusivo do administrador.');
     }
     const ollamaBase = (process.env.OLLAMA_API_BASE || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const t0 = Date.now();
@@ -1331,7 +1380,7 @@ export class OfficeTelemetryController {
 
   @Get('state')
   async state(@Query() query: OfficeStateQueryDto, @Req() req: AuthRequest) {
-    await this.authorizeTeacher(query.classId, req);
+    await this.authorizeAdmin(query.classId, req);
     const runs = await this.db.agentSeedRun.findMany({
       where: { classId: query.classId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -1346,7 +1395,7 @@ export class OfficeTelemetryController {
     @Query('classId', ParseUUIDPipe) classId: string,
     @Req() req: AuthRequest,
   ): Observable<MessageEvent> {
-    return from(this.authorizeTeacher(classId, req)).pipe(
+    return from(this.authorizeAdmin(classId, req)).pipe(
       switchMap(() => this.telemetry.stream(classId)),
     );
   }

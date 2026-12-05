@@ -21,6 +21,12 @@ export class StudentInsightsController {
     }
   }
 
+  private requireAdmin(req: AuthRequest) {
+    if (!req.principal.roles.includes('admin')) {
+      throw new ForbiddenException('A auditoria de transcrições é restrita ao administrador.');
+    }
+  }
+
   private requireSummaryReader(req: AuthRequest) {
     if (!req.principal.roles.some(role => role === 'teacher' || REVIEW_ROLES.includes(role))) {
       throw new ForbiddenException('Este perfil não pode consultar o resumo pedagógico.');
@@ -34,6 +40,7 @@ export class StudentInsightsController {
     @Req() req: AuthRequest,
   ) {
     this.requireReviewer(req);
+    await this.access.requireClass(classId, req.principal);
     if (filter.subjectId && !await this.db.subject.findFirst({
       where: { id: filter.subjectId, classId },
       select: { id: true },
@@ -62,7 +69,7 @@ export class StudentInsightsController {
 
   @Get('student-study-records/:id/audit')
   async auditRecord(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
-    this.requireReviewer(req);
+    this.requireAdmin(req);
     const record = await this.db.studentStudyRecord.findUnique({
       where: { id },
       select: {
@@ -87,9 +94,10 @@ export class StudentInsightsController {
     this.requireReviewer(req);
     const record = await this.db.studentStudyRecord.findUnique({
       where: { id },
-      select: { id: true, status: true, approvedBy: true, approvedAt: true },
+      select: { id: true, classId: true, status: true, approvedBy: true, approvedAt: true },
     });
     if (!record) throw new NotFoundException('Registro pedagógico não encontrado.');
+    await this.access.requireClass(record.classId, req.principal);
     if (record.status === StudentStudyRecordStatus.liberado_responsavel) return record;
     return this.db.studentStudyRecord.update({
       where: { id },
@@ -113,9 +121,7 @@ export class StudentInsightsController {
       select: { id: true, name: true, classId: true },
     });
     if (!subject) throw new NotFoundException('Disciplina não encontrada.');
-    if (!req.principal.roles.some(role => REVIEW_ROLES.includes(role))) {
-      await this.access.requireClass(subject.classId, req.principal);
-    }
+    await this.access.requireClass(subject.classId, req.principal);
 
     const records = await this.db.studentStudyRecord.findMany({
       where: { classId: subject.classId, subjectId },

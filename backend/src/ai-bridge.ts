@@ -794,7 +794,7 @@ export class AiBridgeController {
       citations: chunks.map(chunk => ({ id: chunk.id, title: chunk.title, sourceName: chunk.sourceName, chunkIndex: chunk.chunkIndex })),
       notebookLmUrl,
       chunksCount: totalChunks,
-      blocked: chunks.length === 0 || abstained,
+      blocked: blocked || chunks.length === 0 || abstained,
       sourceMode: provenance.sourceMode,
     };
   }

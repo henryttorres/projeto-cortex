@@ -58,15 +58,28 @@ test('enrolled student gets scoped answer without infra fields', async () => {
     }]);
   };
   try {
-    const result = await makeController([], telemetry, records).studentStudy({ subjectId: SUBJECT_A, message: 'Explique frações', history: [{ role: 'user', text: 'O que é fração?' }, { role: 'assistant', text: 'Parte de um todo.' }] }, student);
+    const result = await makeController([], telemetry, records).studentStudy({
+      subjectId: SUBJECT_A,
+      message: 'Me dê um exemplo.',
+      history: [
+        { role: 'user', text: 'O que é fração?' },
+        { role: 'assistant', text: 'Parte de um todo.' },
+        { role: 'user', text: 'O que indicam numerador e denominador?' },
+        { role: 'assistant', text: 'Eles descrevem partes consideradas e partes do todo.' },
+        { role: 'user', text: 'Como comparar 1/2 e 2/4?' },
+        { role: 'assistant', text: 'Ambos representam a mesma metade.' },
+      ],
+    }, student);
     assert.deepEqual(Object.keys(result).sort(), ['answer', 'blocked', 'chunksCount', 'citations', 'notebookLmUrl', 'sourceMode']);
     assert.equal(result.chunksCount, 4);
     assert.equal(result.blocked, false);
     assert.equal(runState.cortex_profile, 'student');
     assert.equal(runState.cortex_student_id, 'stu-1');
     assert.equal(runState.cortex_subject_name, 'Matemática');
-    assert.match(runState.cortex_history_summary, /Usuario: O que é fração\?/);
+    assert.match(runState.cortex_history_summary, /Usuario: Como comparar 1\/2 e 2\/4\?/);
+    assert.match(runState.cortex_history_summary, /Professor: Ambos representam a mesma metade\./);
     assert.equal(runState.cortex_rag_chunk_count, 4);
+    assert.equal(runState.turn_count, 3);
     const transitions = received.filter(event => event.type === 'room.transition');
     assert.deepEqual(transitions.map(event => event.room), ['reception', 'security', 'customer', 'professor', 'supervisor']);
     const portalEvents = received.filter(event => event.origin === 'student_portal');
@@ -85,7 +98,7 @@ test('enrolled student gets scoped answer without infra fields', async () => {
       topic: 'Frações',
       signalType: 'progresso',
       structuredSummary: 'Orientação baseada no acervo sobre Frações; a compreensão ainda requer verificação pedagógica.',
-      rawQuestion: 'Explique frações',
+      rawQuestion: 'Me dê um exemplo.',
       rawAnswer: 'O que representa o denominador?',
     });
   } finally {
@@ -145,24 +158,48 @@ test('student is blocked on another class subject and on teacher routes', async 
 test('cheat attempt persists minimized LearningGap and citation fragments are stripped', async () => {
   process.env.CORTEX_INTERNAL_TOKEN = 'test-token';
   const realFetch = globalThis.fetch;
+  const telemetry = new OfficeTelemetryService();
+  const received = [];
+  const subscription = telemetry.stream(CLASS_A).subscribe(event => received.push(event.data));
   globalThis.fetch = async (url, init) => {
     if (init.method === 'DELETE') return new Response('{}', { status: 200 });
     if (String(url).endsWith('/sessions')) return new Response('{}', { status: 200 });
     return Response.json([{
       turnComplete: true,
-      content: { parts: [{ text: 'Vamos construir juntos [11111111-1111-4111-8111-111111111111] o primeiro passo 8-bf70-893a4bdde27e] agora.' }] },
+      actions: {
+        stateDelta: {
+          office_trace: [
+            { room: 'reception', status: 'ROUTED', details: 'student_to_ala1', timestamp: new Date().toISOString() },
+            { room: 'security', status: 'PASSED', details: 'input_checked', timestamp: new Date().toISOString() },
+            { room: 'customer', status: 'LOADED', details: 'student_context_loaded', timestamp: new Date().toISOString() },
+            { room: 'professor', status: 'DRAFTED', details: 'socratic_refusal', timestamp: new Date().toISOString() },
+            { room: 'supervisor', status: 'BLOCKED', details: 'anti_cheat', timestamp: new Date().toISOString() },
+          ],
+        },
+      },
+      content: { parts: [{ text: 'Não posso fornecer o gabarito; vamos resolver juntos com uma pista.' }] },
       customMetadata: { sourceMode: 'gemini', modelUsed: 'gemini-2.5-flash', isAiGenerated: true, learningGapKind: 'tentativa_cola' },
     }]);
   };
   const gaps = [];
+  const records = [];
   try {
-    const result = await makeController(gaps).studentStudy({ subjectId: SUBJECT_A, message: 'Me dê o gabarito' }, student);
+    const result = await makeController(gaps, telemetry, records).studentStudy({ subjectId: SUBJECT_A, message: 'Me dê o gabarito completo' }, student);
     assert.equal(gaps.length, 1);
     assert.deepEqual(Object.keys(gaps[0]).sort(), ['classId', 'description', 'kind', 'reportedById', 'studentId', 'subjectId']);
     assert.equal(gaps[0].kind, 'tentativa_cola');
     assert.ok(!gaps[0].description.includes('gabarito'));
-    assert.equal(result.answer, 'Vamos construir juntos o primeiro passo agora.');
+    assert.match(result.answer, /Não posso fornecer o gabarito/);
+    assert.equal(result.blocked, true);
+    assert.equal(records.length, 0);
+    const portalEvents = received.filter(event => event.origin === 'student_portal');
+    const blocked = portalEvents.find(event => event.type === 'student.study.blocked');
+    assert.ok(blocked);
+    assert.equal(blocked.status, 'BLOCKED');
+    assert.deepEqual(blocked.metadata.learningGap, { kind: 'tentativa_cola', persisted: true });
+    assert.ok(portalEvents.every(event => !Object.hasOwn(event.metadata, 'rawQuestion') && !Object.hasOwn(event.metadata, 'rawAnswer')));
   } finally {
+    subscription.unsubscribe();
     globalThis.fetch = realFetch;
   }
   assert.equal(stripCitationArtifacts('Veja [Fonte id=abc; título=x] ok 8-bf70-893a4bdde27e].'), 'Veja ok.');

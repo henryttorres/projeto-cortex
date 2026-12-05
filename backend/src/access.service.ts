@@ -32,8 +32,13 @@ export class AccessService {
     return student?.enrollments.map(enrollment => enrollment.classId) || [];
   }
   async classes(user: Principal) {
-    if (!user.roles.some(r => r === 'teacher' || r === 'admin')) return [];
-    return this.db.schoolClass.findMany({ where: user.roles.includes('admin') ? {} : { teachings: { some: { accountId: user.id } } }, select: { id: true, name: true, period: true }, orderBy: { name: 'asc' } });
+    const schoolManagers = user.roles.some(role => role === 'admin' || role === 'director' || role === 'coordinator');
+    if (!schoolManagers && !user.roles.includes('teacher')) return [];
+    return this.db.schoolClass.findMany({
+      where: schoolManagers ? {} : { teachings: { some: { accountId: user.id } } },
+      select: { id: true, name: true, period: true },
+      orderBy: { name: 'asc' },
+    });
   }
   async requireClass(id: string, user: Principal) {
     if (!(await this.classes(user)).some(c => c.id === id)) throw new NotFoundException('Turma não disponível para esta conta.');

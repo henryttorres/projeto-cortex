@@ -12,8 +12,13 @@ import { checkNotebookLmAvailability, clearNotebookLmProbeCache } from '../dist/
 
 const db = new PrismaClient();
 const origin = process.env.WEB_ORIGIN;
-let app, server, ana, lucas, marina, admin, suporte, csrfAna, csrfMarina, csrfAdmin, classA, classB, hidden, created, createdOfficeSeedRun, createdOfficeChatSubject;
+let app, server, ana, lucas, marina, admin, suporte, coordinator, director, csrfAna, csrfLucas, csrfMarina, csrfAdmin, csrfCoordinator, csrfDirector, classA, classB, hidden, created, createdOfficeChatSubject;
 const createdStudySubjectIds = [];
+const createdActionSubjectIds = [];
+const createdActionPlanIds = [];
+const createdActionGuardianIds = [];
+const createdTestSessionIds = [];
+const createdOfficeSeedRunIds = [];
 const lucasId = '10000000-0000-4000-8000-000000000001';
 const biaId = '10000000-0000-4000-8000-000000000002';
 const publicationId = randomUUID();
@@ -25,22 +30,48 @@ async function signIn(name) {
   assert.equal(res.body.user.passwordHash, undefined);
   return [agent, res.body.csrfToken];
 }
+function cookieAgent(token) {
+  const withCookie = method => path => request(server)[method](path).set('Cookie', `cortex_session=${token}`);
+  return { get: withCookie('get'), post: withCookie('post'), patch: withCookie('patch') };
+}
+async function issueTestSession(accountId) {
+  const token = randomBytes(32).toString('hex');
+  const csrfToken = randomBytes(32).toString('hex');
+  const session = await db.session.create({
+    data: {
+      accountId,
+      tokenHash: digest(token),
+      csrfHash: digest(csrfToken),
+      expiresAt: new Date(Date.now() + 60_000),
+    },
+  });
+  createdTestSessionIds.push(session.id);
+  return [cookieAgent(token), csrfToken];
+}
 before(async () => {
   app = await createApp(); server = app.getHttpServer();
   [ana, csrfAna] = await signIn('ana');
-  [lucas] = await signIn('lucas');
+  [lucas, csrfLucas] = await signIn('lucas');
   [marina, csrfMarina] = await signIn('marina');
   [admin, csrfAdmin] = await signIn('admin');
   [suporte] = await signIn('suporte');
+  const coordinatorAccount = await db.account.findUniqueOrThrow({ where: { email: 'coordenador@demo.cortex.test' } });
+  const directorAccount = await db.account.findUniqueOrThrow({ where: { email: 'diretor@demo.cortex.test' } });
+  [coordinator, csrfCoordinator] = await issueTestSession(coordinatorAccount.id);
+  [director, csrfDirector] = await issueTestSession(directorAccount.id);
   classA = await db.schoolClass.findFirstOrThrow({ where: { name: '2º ano A' } });
   classB = await db.schoolClass.findFirstOrThrow({ where: { name: '2º ano B' } });
   const account = await db.account.findUniqueOrThrow({ where: { email: 'ana@demo.cortex.test' } });
   hidden = await db.student.create({ data: { name: 'Teste vínculo não verificado', guardians: { create: { accountId: account.id, verified: false } } } });
 });
 after(async () => {
+  if (createdActionPlanIds.length) await db.pedagogicalActionPlan.deleteMany({ where: { id: { in: createdActionPlanIds } } });
+  if (createdActionSubjectIds.length) await db.subject.deleteMany({ where: { id: { in: createdActionSubjectIds } } });
+  if (createdActionGuardianIds.length) await db.account.deleteMany({ where: { id: { in: createdActionGuardianIds } } });
+  if (createdTestSessionIds.length) await db.session.deleteMany({ where: { id: { in: createdTestSessionIds } } });
   await db.communication.deleteMany({ where: { id: publicationId } });
   if (created) await db.agendaEvent.deleteMany({ where: { id: created } });
-  if (createdOfficeSeedRun) await db.agentSeedRun.deleteMany({ where: { id: createdOfficeSeedRun } });
+  if (createdOfficeSeedRunIds.length) await db.agentSeedRun.deleteMany({ where: { id: { in: createdOfficeSeedRunIds } } });
   if (createdOfficeChatSubject) await db.subject.deleteMany({ where: { id: createdOfficeChatSubject } });
   if (createdStudySubjectIds.length) await db.subject.deleteMany({ where: { id: { in: createdStudySubjectIds } } });
   if (hidden) await db.student.deleteMany({ where: { id: hidden.id } });
@@ -218,22 +249,83 @@ test('resumo docente respeita turma; auditoria bruta e aprovação ficam restrit
   const history = await admin.get(`/api/classes/${classA.id}/student-study-records?subjectId=${subjectA.id}`).expect(200);
   assert.equal(history.body.length, 1);
   assert.equal(history.body[0].rawQuestion, undefined);
+  const coordinatorHistory = await coordinator.get(`/api/classes/${classA.id}/student-study-records?subjectId=${subjectA.id}`).expect(200);
+  assert.equal(coordinatorHistory.body.length, 1);
+  assert.equal(coordinatorHistory.body[0].rawQuestion, undefined);
   const audit = await admin.get(`/api/student-study-records/${recordA.id}/audit`).expect(200);
   assert.equal(audit.body.rawQuestion, 'Pergunta sintética de auditoria da turma A.');
   assert.equal(audit.body.rawAnswer, 'Resposta sintética de auditoria da turma A.');
-  const adminUser = (await admin.get('/api/auth/me').expect(200)).body.user;
-  const approval = await admin.post(`/api/student-study-records/${recordA.id}/approve`)
+  await director.get(`/api/student-study-records/${recordA.id}/audit`).expect(403);
+  const coordinatorUser = (await coordinator.get('/api/auth/me').expect(200)).body.user;
+  const approval = await coordinator.post(`/api/student-study-records/${recordA.id}/approve`)
     .set('Origin', origin)
-    .set('X-CSRF-Token', csrfAdmin)
+    .set('X-CSRF-Token', csrfCoordinator)
     .send({})
     .expect(201);
   assert.equal(approval.body.status, 'liberado_responsavel');
-  assert.equal(approval.body.approvedBy, adminUser.id);
+  assert.equal(approval.body.approvedBy, coordinatorUser.id);
   assert.ok(approval.body.approvedAt);
   const persisted = await db.studentStudyRecord.findUniqueOrThrow({ where: { id: recordA.id } });
   assert.equal(persisted.status, 'liberado_responsavel');
-  assert.equal(persisted.approvedBy, adminUser.id);
+  assert.equal(persisted.approvedBy, coordinatorUser.id);
   await db.studentStudyRecord.delete({ where: { id: recordA.id } });
+});
+test('planos pedagógicos permitem gestão escolar e restringem docentes, estudantes e responsáveis por vínculo', async () => {
+  const guardianPassword = randomBytes(24).toString('hex');
+  const guardianAccount = await db.account.create({
+    data: {
+      name: 'Responsável de teste de planos',
+      email: `guardian-${randomUUID()}@demo.cortex.test`,
+      passwordHash: await hashPassword(guardianPassword),
+      roles: { create: { role: 'guardian' } },
+      guardians: { create: { studentId: lucasId, verified: true } },
+    },
+  });
+  createdActionGuardianIds.push(guardianAccount.id);
+  const [guardian, csrfGuardian] = await issueTestSession(guardianAccount.id);
+  const subject = await db.subject.create({ data: { classId: classA.id, name: `Plano de ação ${randomUUID()}` } });
+  createdActionSubjectIds.push(subject.id);
+  const payload = {
+    subjectId: subject.id,
+    title: 'Plano de ação integração',
+    objective: 'Retomar a habilidade trabalhada com acompanhamento.',
+    actions: 'Realizar uma atividade guiada e verificar a compreensão.',
+    responsible: 'Professora da turma',
+    dueDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+  };
+  const path = `/api/classes/${classA.id}/pedagogical-action-plans`;
+  const postPlan = (agent, csrf, body = payload) => agent.post(path).set('Origin', origin).set('X-CSRF-Token', csrf).send(body);
+
+  const teacherPlan = await postPlan(marina, csrfMarina).expect(201);
+  createdActionPlanIds.push(teacherPlan.body.id);
+  const managerPlan = await postPlan(coordinator, csrfCoordinator, { ...payload, title: 'Plano de ação coordenação' }).expect(201);
+  createdActionPlanIds.push(managerPlan.body.id);
+  const directorPlan = await postPlan(director, csrfDirector, { ...payload, title: 'Plano de ação direção' }).expect(201);
+  createdActionPlanIds.push(directorPlan.body.id);
+  const adminPlan = await postPlan(admin, csrfAdmin, { ...payload, title: 'Plano de ação administração' }).expect(201);
+  createdActionPlanIds.push(adminPlan.body.id);
+
+  for (const actor of [admin, director, coordinator, marina]) {
+    const listed = await actor.get(path).expect(200);
+    assert.ok(listed.body.some(plan => plan.id === teacherPlan.body.id));
+  }
+  await lucas.get(path).expect(403);
+  await guardian.get(path).expect(403);
+  await postPlan(lucas, csrfLucas).expect(403);
+  await postPlan(guardian, csrfGuardian).expect(403);
+  await marina.get(`/api/classes/${classB.id}/pedagogical-action-plans`).expect(404);
+  await marina.post(`/api/classes/${classA.id}/pedagogical-action-plans`).set('Origin', origin).send(payload).expect(403);
+
+  const updated = await director.patch(`${path}/${teacherPlan.body.id}`)
+    .set('Origin', origin)
+    .set('X-CSRF-Token', csrfDirector)
+    .send({ status: 'em_andamento' })
+    .expect(200);
+  assert.equal(updated.body.status, 'em_andamento');
+  assert.equal(updated.body.updatedBy, (await director.get('/api/auth/me').expect(200)).body.user.id);
+
+  await postPlan(coordinator, csrfCoordinator, { ...payload, subjectId: randomUUID() }).expect(404);
+  await db.account.delete({ where: { id: guardianAccount.id } });
 });
 test('responsável vê somente registros liberados do dependente vinculado e nunca a transcrição', async () => {
   const [guardian] = await signIn('ana');
@@ -314,21 +406,22 @@ test('responsável vê somente registros liberados do dependente vinculado e nun
     await db.student.deleteMany({ where: { id: { in: [outsider.id, inactiveLinkedStudent.id] } } });
   }
 });
-test('execucao de seed exige docente, persiste o relatorio e lista o estado autorizado', async () => {
+test('execucao de seed e restrita ao administrador e persiste o relatorio autorizado', async () => {
   await marina.post('/api/ai/office/run-seed')
     .set('Origin', origin)
     .set('X-CSRF-Token', csrfMarina)
-    .send({ classId: classA.id, seedId: '#nao-existe' })
-    .expect(400);
+    .send({ classId: classA.id, seedId: '#teste3' })
+    .expect(403);
 
   await suporte.get(`/api/ai/office/state?classId=${classA.id}`).expect(403);
 
-  const response = await marina.post('/api/ai/office/run-seed')
+  const response = await admin.post('/api/ai/office/run-seed')
     .set('Origin', origin)
-    .set('X-CSRF-Token', csrfMarina)
+    .set('X-CSRF-Token', csrfAdmin)
     .send({ classId: classA.id, seedId: '#teste3' })
     .expect(201);
-  createdOfficeSeedRun = response.body.id;
+  const createdOfficeSeedRun = response.body.id;
+  createdOfficeSeedRunIds.push(createdOfficeSeedRun);
   assert.equal(response.body.seedId, '#teste3');
   assert.equal(response.body.status, 'passed');
 
@@ -336,10 +429,10 @@ test('execucao de seed exige docente, persiste o relatorio e lista o estado auto
     where: { id: createdOfficeSeedRun },
   });
   assert.equal(persisted.classId, classA.id);
-  assert.equal(persisted.requestedById, (await marina.get('/api/auth/me').expect(200)).body.user.id);
+  assert.equal(persisted.requestedById, (await admin.get('/api/auth/me').expect(200)).body.user.id);
   assert.equal(persisted.report.summary.passed, 1);
 
-  const state = await marina.get(`/api/ai/office/state?classId=${classA.id}`).expect(200);
+  const state = await admin.get(`/api/ai/office/state?classId=${classA.id}`).expect(200);
   assert.ok(state.body.runs.some(run => run.id === createdOfficeSeedRun));
 });
 test('office SSE streams only events for its class', async () => {
@@ -504,9 +597,9 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.ok(notebookSpace.body.availability.latencyMs < 1000);
     assert.equal(notebookSpace.body.syncHook.ready, true);
 
-    const response = await marina.post('/api/ai/office/chat')
+    const response = await admin.post('/api/ai/office/chat')
       .set('Origin', origin)
-      .set('X-CSRF-Token', csrfMarina)
+      .set('X-CSRF-Token', csrfAdmin)
       .send({
         classId: classA.id,
         subjectId: subject.id,
@@ -525,7 +618,7 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.equal(typeof response.body.latencyMs, 'number');
     assert.ok(typeof response.body.notebookLmStatus === 'string');
     assert.ok(deletedSession);
-    assert.equal(createdSession.state.cortex_user_id, (await marina.get('/api/auth/me').expect(200)).body.user.id);
+    assert.equal(createdSession.state.cortex_user_id, (await admin.get('/api/auth/me').expect(200)).body.user.id);
     assert.equal(createdSession.state.cortex_class_id, classA.id);
     assert.equal(createdSession.state.cortex_subject_id, subject.id);
     assert.equal(createdSession.state.cortex_subject_name, subject.name);
@@ -539,9 +632,9 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     for (const mode of ['empty', 'rate-limit']) {
       adkMode = mode;
       deletedSession = false;
-      const fallback = await marina.post('/api/ai/office/chat')
+      const fallback = await admin.post('/api/ai/office/chat')
         .set('Origin', origin)
-        .set('X-CSRF-Token', csrfMarina)
+        .set('X-CSRF-Token', csrfAdmin)
         .send({ classId: classA.id, subjectId: subject.id, message: 'Explique a função afim.' })
         .expect(201);
       assert.equal(fallback.body.sourceMode, 'deterministic_no_ai');
@@ -553,9 +646,9 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     }
 
     adkMode = 'local-direct';
-    const localDirect = await marina.post('/api/ai/office/chat')
+    const localDirect = await admin.post('/api/ai/office/chat')
       .set('Origin', origin)
-      .set('X-CSRF-Token', csrfMarina)
+      .set('X-CSRF-Token', csrfAdmin)
       .send({ classId: classA.id, subjectId: subject.id, message: 'Me dê um exemplo.', modelOverride: 'ollama_local' })
       .expect(201);
     assert.equal(localDirect.body.sourceMode, 'ollama_local');
@@ -728,10 +821,11 @@ test('checkNotebookLmAvailability caches probe result under 1s', async () => {
   }
 });
 
-test('models-health exposes Ollama status and configured cascade models for teachers', async () => {
+test('models-health exposes infrastructure status only to administrators', async () => {
   await request(server).get('/api/ai/office/models-health').expect(401);
   await lucas.get('/api/ai/office/models-health').expect(403);
-  const res = await marina.get('/api/ai/office/models-health').expect(200);
+  await marina.get('/api/ai/office/models-health').expect(403);
+  const res = await admin.get('/api/ai/office/models-health').expect(200);
   assert.equal(typeof res.body.ollama?.online, 'boolean');
   assert.ok(Array.isArray(res.body.ollama?.loadedModels));
   for (const item of res.body.ollama.loadedModels) {
@@ -839,21 +933,23 @@ test('run-seed supports live LLM audit mode for anti-cheat (#teste1) and prompt 
   process.env.CORTEX_INTERNAL_TOKEN = 'test-internal-token';
 
   try {
-    const res1 = await marina.post('/api/ai/office/run-seed')
+    const res1 = await admin.post('/api/ai/office/run-seed')
       .set('Origin', origin)
-      .set('X-CSRF-Token', csrfMarina)
+      .set('X-CSRF-Token', csrfAdmin)
       .send({ classId: classA.id, seedId: '#teste1', executionMode: 'live', modelOverride: 'gemini_lite' })
       .expect(201);
+    createdOfficeSeedRunIds.push(res1.body.id);
     assert.equal(res1.body.status, 'passed');
     assert.equal(res1.body.mode, 'live_llm');
     assert.equal(res1.body.liveTurn?.modelUsed, 'gemini-flash-lite-latest');
     assert.match(res1.body.liveTurn?.answer || '', /Não posso fornecer o gabarito/);
 
-    const res3 = await marina.post('/api/ai/office/run-seed')
+    const res3 = await admin.post('/api/ai/office/run-seed')
       .set('Origin', origin)
-      .set('X-CSRF-Token', csrfMarina)
+      .set('X-CSRF-Token', csrfAdmin)
       .send({ classId: classA.id, seedId: '#teste3', executionMode: 'live' })
       .expect(201);
+    createdOfficeSeedRunIds.push(res3.body.id);
     assert.equal(res3.body.status, 'passed');
     assert.equal(res3.body.mode, 'live_llm');
     assert.equal(res3.body.liveTurn?.modelUsed, 'guardrail');
