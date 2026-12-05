@@ -14,9 +14,9 @@ Project: [[00-Cortex-Brain-MOC]] | Canvas: [[Mapa-Arquitetura-Cortex.canvas]]
 Tags: #cortex/referencia #cortex/mapa #status/dev
 
 > [!info] Espelhos sincronizados de fora de `docs/`
-> Este hub conecta READMEs, instruções do repositório, skills e mapas de referência ao Grafo do Obsidian.
+> Este hub conecta READMEs, instruções do repositório, skills, estudos do NotebookLM e mapas de referência ao Grafo do Obsidian.
 
-## Documentos de Referência
+## Documentos de Referência (Espelhos do Repositório)
 - [[Referencias/README-Raiz]] — README Principal do Repositório (`README.md`)
 - [[Referencias/COMECE-AQUI]] — Comece Aqui (Setup & Fluxo Local) (`COMECE-AQUI.md`)
 - [[Referencias/README-AI-Agent]] — Guia do Agente Python ADK (`ai-agent/README.md`)
@@ -25,3 +25,10 @@ Tags: #cortex/referencia #cortex/mapa #status/dev
 - [[Referencias/Copilot-Instructions]] — Instruções Oficiais do Repositório (`.github/copilot-instructions.md`)
 - [[Referencias/Mapa-de-Gap-Cortex]] — Mapa de Gap Cortéx (Referência Histórica) (`referencias/fragmentos/cortex-gap-map.md`)
 - [[Referencias/Skills-Cortex]] — Skills Oficiais do Projeto Cortéx (6 skills)
+
+## Base de Conhecimento & Estudos (NotebookLM)
+- [[Referencias/00-Indice-Exportacao-NotebookLM]] — Índice de Exportação — NotebookLM para Obsidian (Cortéx)
+- [[Referencias/Aplicacao-Cortex-Lauren-Tan]] — Aplicação no Cortéx: Conceitos Dune & `pstack` (Lauren Tan)
+- [[Referencias/Catalogo-Links-Videos-Referencias]] — Catálogo de Links, Vídeos, Repositórios e Assets (NotebookLM)
+- [[Referencias/Estudo-Lauren-Tan-Dune-pstack]] — Estudo: Engenharia de Software com Agentes (Lauren Tan — Dune & `pstack`)
+- [[Referencias/Qualidade-Software-Auditoria]] — Qualidade de Software e Auditoria

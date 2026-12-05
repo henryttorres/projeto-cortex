@@ -42,21 +42,30 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
 
 - [[Mapa-Arquitetura-Cortex.canvas]] — Fluxograma arquitetural completo (Frontend, NestJS, ADK 8+ subagentes e PostgreSQL/Prisma)
 - [[ARCHITECTURE_BRAIN]] — Contrato do hub `security_guardrail` → `context_memory_hub` → `ala1_tutoria_flow` / `local_ollama_agent`
-- [[OFFICE_PROGRESS]] — Linha do tempo de entregas, métricas de latência, QA e portões das Etapas 0–25
+- [[OFFICE_PROGRESS]] — Linha do tempo de entregas, métricas de latência, QA e portões das Etapas 0–26
 - [[ui-feature-map]] — Mapa de rotas, telas, Escritório 2D, Portal do Aluno, Painel Docente, Responsável e shell PWA mobile-first
 - [[VALIDATION_WAVE_REPORT]] — Relatório detalhado da bateria de validação por ondas
 - [[arquitetura-v0.1]] — Notas iniciais da arquitetura Cortéx v0.1
 
+### Arquitetura Detalhada & Especificações (NotebookLM)
+- [[Arquitetura/Arquitetura-Hierarquias-RBAC-Governanca]] — Matriz RBAC, Funil Pedagógico e os 8 Agentes (Alas 1 e 2)
+- [[Arquitetura/Arquitetura-Agente-Voz-Pitch-Tutoria]] — Máquina de estados de voz, Portão Triplo e roadmap V2+
+- [[Arquitetura/Relatorio-Progressao-Alinhamento-Henry-Eduardo]] — Alinhamento técnico das 3 camadas e evolução
+- [[Arquitetura/Manual-AKCIT-Arquitetura-RAG]] — Requisitos Hackathon AKCIT UFG e arquitetura base `ragServices.js`
+
 ---
 
-## 2. Governança, Produto, Marca & Fluxo Git
+## 2. Governança, Produto, Negócio SaaS, Marca & Fluxo Git
 
 - [[README]] — Porta de entrada e índice executivo da documentação
 - [[contexto-atual]] — Fotografia atual do produto e decisões ativas
 - [[plano-90-dias]] — Planejamento estratégico de 90 dias
+- [[Negocio/Plano-Estrategico-Cortex-SaaS]] — Visão B2B SaaS, arquitetura MVP e monetização
+- [[Negocio/Mentoria-AKCIT-Suporte-SLA-Precificacao]] — Fluxo de escalonamento com SLA e planos Basic/Plus/Pro
+- [[Negocio/Workshop-Identidade-Visual-V4]] — Método Cortéx de 5 etapas, jornada do workshop e diretrizes V4
 - [[equipes-entidades-permissoes]] — Matriz de perfis (`admin`, `director`, `coordinator`, `teacher`, `student`, `guardian`) e entidades
 - [[fluxo-git]] — Regras de promoção `dev` → `prod` → `main` e higiene de commits
-- [[estrutura-do-projeto]] — Organização macro de pastas e módulos
+- [[estrutura-do-projeto]] — Organização macro de pastas e módulos (Raiz, Frontend, Backend, ADK e `scripts/`)
 - [[guia-repositorio]] — Convenções de desenvolvimento e comandos locais
 - [[marca/direcao-visual]] — Direção visual institucional zero-warm
 
@@ -68,9 +77,11 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
 
 ---
 
-## 3. QA Ao Vivo, Coleção Postman & Automação
+## 3. QA Ao Vivo, Coleção Postman, NotebookLM & Automação
 
 - [[postman/README]] — Guia da coleção Postman v2.1 (`cortex-live-api.postman_collection.json`, ambiente `cortex-local.postman_environment.json`) e do simulador SSE ao vivo (`scripts/simulate-live-office.mjs`)
+- [[Referencias/00-Indice-Exportacao-NotebookLM]] — Índice mestre dos cadernos NotebookLM (`CORTEX BRAIN` e `Workshop Cortéx`) importados para o Vault
+- **Scripts Operacionais (`scripts/`):** `scripts/sync-obsidian-vault.mjs` (sincronização do Vault e prevenção de tags fantasmas) e `scripts/simulate-live-office.mjs` (simulação SSE ao vivo)
 
 ---
 
@@ -107,6 +118,7 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
 
 <!-- AUTO-SYNC:START -->
 - **Hub de Evidências:** [[evidencias/00-Evidencias-MOC]]
+  - [[evidencias/Log-Teste-Ao-Vivo-Escritorio-Cortex]]
   - [[evidencias/Progresso CORTEX 05-12-2026]]
 - **Hub de Referências Técnicas:** [[Referencias/00-Referencias-MOC]]
   - [[Referencias/README-Raiz]]
@@ -117,4 +129,9 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
   - [[Referencias/Copilot-Instructions]]
   - [[Referencias/Mapa-de-Gap-Cortex]]
   - [[Referencias/Skills-Cortex]]
+  - [[Referencias/00-Indice-Exportacao-NotebookLM]]
+  - [[Referencias/Aplicacao-Cortex-Lauren-Tan]]
+  - [[Referencias/Catalogo-Links-Videos-Referencias]]
+  - [[Referencias/Estudo-Lauren-Tan-Dune-pstack]]
+  - [[Referencias/Qualidade-Software-Auditoria]]
 <!-- AUTO-SYNC:END -->

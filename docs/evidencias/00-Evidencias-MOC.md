@@ -17,6 +17,7 @@ Tags: #evidencias/indice #cortex/validacao #status/dev
 > Crie notas nesta pasta usando `[[Templates/Basico-Cortex]]` e rode `node scripts/sync-obsidian-vault.mjs` para conectar automaticamente ao grafo central.
 
 ## Notas em `docs/evidencias/`
+- [[evidencias/Log-Teste-Ao-Vivo-Escritorio-Cortex]]
 - [[evidencias/Progresso CORTEX 05-12-2026]]
 
 ## Relatórios & Validações Históricas

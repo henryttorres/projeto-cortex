@@ -18,8 +18,31 @@ const MIRROR_SOURCES = [
   { src: 'backend/README.md', dest: 'README-Backend.md', title: 'Guia do Backend NestJS & Prisma', tag: 'cortex/referencia' },
   { src: 'frontend/README.md', dest: 'README-Frontend.md', title: 'Guia do Frontend React & PWA', tag: 'cortex/referencia' },
   { src: '.github/copilot-instructions.md', dest: 'Copilot-Instructions.md', title: 'Instruções Oficiais do Repositório', tag: 'cortex/referencia' },
+  { src: 'GEMINI.md', dest: 'GEMINI-Memory.md', title: 'Memória Persistente do Workspace (Antigravity)', tag: 'cortex/memoria', optional: true },
   { src: 'referencias/fragmentos/cortex-gap-map.md', dest: 'Mapa-de-Gap-Cortex.md', title: 'Mapa de Gap Cortéx (Referência Histórica)', tag: 'cortex/referencia', optional: true },
 ];
+
+function wrapHexColorsInBackticks(text) {
+  if (!text) return text;
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  let inCodeBlock = false;
+  return lines
+    .map((line) => {
+      if (line.trimStart().startsWith('```')) {
+        inCodeBlock = !inCodeBlock;
+        return line;
+      }
+      if (inCodeBlock) return line;
+      return line
+        .split(/(`[^`]*`)/g)
+        .map((segment, index) => {
+          if (index % 2 === 1) return segment;
+          return segment.replace(/(^|[\s(|/:-])#([0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b/g, '$1`#$2`');
+        })
+        .join('');
+    })
+    .join('\n');
+}
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -82,7 +105,7 @@ function syncMirroredDocs() {
       continue;
     }
     const raw = fs.readFileSync(srcAbs, 'utf8');
-    const body = stripLeadingFrontmatter(raw).trimEnd();
+    const body = wrapHexColorsInBackticks(stripLeadingFrontmatter(raw).trimEnd());
     const outAbs = path.join(REFERENCIAS_DIR, item.dest);
     const content = [
       '---',
@@ -124,7 +147,8 @@ function syncSkillsNote() {
       const skillFile = path.join(skillsRoot, dir.name, 'SKILL.md');
       if (!fs.existsSync(skillFile)) continue;
       const meta = extractSkillMeta(fs.readFileSync(skillFile, 'utf8'), dir.name);
-      rows.push(`- **\`${meta.name}\`** (\`.agent/skills/${dir.name}/SKILL.md\`): ${meta.description || 'Skill oficial do Projeto Cortéx.'}`);
+      const safeDescription = wrapHexColorsInBackticks(meta.description || 'Skill oficial do Projeto Cortéx.');
+      rows.push(`- **\`${meta.name}\`** (\`.agent/skills/${dir.name}/SKILL.md\`): ${safeDescription}`);
     }
   }
 
@@ -155,8 +179,26 @@ function syncSkillsNote() {
   return { title: 'Skills Oficiais do Projeto Cortéx', link: toVaultLink(outAbs), count: rows.length };
 }
 
+function extractNoteTitle(filePath) {
+  const body = stripLeadingFrontmatter(fs.readFileSync(filePath, 'utf8'));
+  const h1 = body.match(/^#\s+(.+)$/m);
+  return h1 ? h1[1].trim() : path.basename(filePath, '.md');
+}
+
 function syncReferenciasMoc(syncedDocs, skillsInfo) {
   const outAbs = path.join(REFERENCIAS_DIR, '00-Referencias-MOC.md');
+  const mirroredDests = new Set(MIRROR_SOURCES.map((item) => item.dest.toLowerCase()));
+  const extraFiles = walkMarkdownFiles(REFERENCIAS_DIR)
+    .filter((f) => {
+      const base = path.basename(f).toLowerCase();
+      return base !== '00-referencias-moc.md' && base !== 'skills-cortex.md' && !mirroredDests.has(base);
+    })
+    .sort((a, b) => a.localeCompare(b));
+  const extraNotes = extraFiles.map((f) => ({
+    title: extractNoteTitle(f),
+    link: toVaultLink(f),
+  }));
+
   const lines = [
     '---',
     'data: "2026-12-05"',
@@ -174,15 +216,18 @@ function syncReferenciasMoc(syncedDocs, skillsInfo) {
     'Tags: #cortex/referencia #cortex/mapa #status/dev',
     '',
     '> [!info] Espelhos sincronizados de fora de `docs/`',
-    '> Este hub conecta READMEs, instruções do repositório, skills e mapas de referência ao Grafo do Obsidian.',
+    '> Este hub conecta READMEs, instruções do repositório, skills, estudos do NotebookLM e mapas de referência ao Grafo do Obsidian.',
     '',
-    '## Documentos de Referência',
+    '## Documentos de Referência (Espelhos do Repositório)',
     ...syncedDocs.map((d) => `- [[${d.link}]] — ${d.title} (\`${d.src}\`)`),
     `- [[${skillsInfo.link}]] — ${skillsInfo.title} (${skillsInfo.count} skills)`,
     '',
+    '## Base de Conhecimento & Estudos (NotebookLM)',
+    ...(extraNotes.length > 0 ? extraNotes.map((n) => `- [[${n.link}]] — ${n.title}`) : ['- Nenhuma nota adicional em `docs/Referencias/`.']),
+    '',
   ];
   fs.writeFileSync(outAbs, lines.join('\n'), 'utf8');
-  return toVaultLink(outAbs);
+  return { mocLink: toVaultLink(outAbs), extraNotes };
 }
 
 function syncEvidenciasMoc() {
@@ -234,16 +279,17 @@ function syncEvidenciasMoc() {
   return { mocLink: toVaultLink(outAbs), notes: mdFiles.map(toVaultLink) };
 }
 
-function updateBrainMoc(evidenciasInfo, referenciasMocLink, syncedDocs, skillsInfo) {
+function updateBrainMoc(evidenciasInfo, referenciasInfo, syncedDocs, skillsInfo) {
   if (!fs.existsSync(MOC_PATH)) {
     throw new Error(`MOC principal não encontrado: ${MOC_PATH}`);
   }
   const existing = fs.readFileSync(MOC_PATH, 'utf8').replace(/\r\n/g, '\n');
+  const existingWithoutAuto = existing.replace(/<!-- AUTO-SYNC:START -->[\s\S]*?<!-- AUTO-SYNC:END -->/, '');
   const allDocs = walkMarkdownFiles(DOCS_DIR).map(toVaultLink).sort((a, b) => a.localeCompare(b));
   const unlinkedDocs = allDocs.filter((link) => {
     if (link === '00-Cortex-Brain-MOC') return false;
-    if (link.startsWith('evidencias/') || link.startsWith('Referencias/')) return false;
-    return !existing.includes(`[[${link}]]`) && !existing.includes(`[[${link}|`);
+    if (link.startsWith('evidencias/') || link.startsWith('Referencias/') || link.startsWith('Escolas/')) return false;
+    return !existingWithoutAuto.includes(`[[${link}]]`) && !existingWithoutAuto.includes(`[[${link}|`);
   });
 
   const escolasNotes = walkMarkdownFiles(ESCOLAS_DIR).map(toVaultLink).sort((a, b) => a.localeCompare(b));
@@ -252,9 +298,10 @@ function updateBrainMoc(evidenciasInfo, referenciasMocLink, syncedDocs, skillsIn
     '<!-- AUTO-SYNC:START -->',
     `- **Hub de Evidências:** [[${evidenciasInfo.mocLink}]]`,
     ...evidenciasInfo.notes.map((link) => `  - [[${link}]]`),
-    `- **Hub de Referências Técnicas:** [[${referenciasMocLink}]]`,
+    `- **Hub de Referências Técnicas:** [[${referenciasInfo.mocLink}]]`,
     ...syncedDocs.map((d) => `  - [[${d.link}]]`),
     `  - [[${skillsInfo.link}]]`,
+    ...referenciasInfo.extraNotes.map((n) => `  - [[${n.link}]]`),
     ...(escolasNotes.length > 0 ? ['- **Escolas Parceiras (`docs/Escolas/`):**', ...escolasNotes.map((l) => `  - [[${l}]]`)] : []),
     ...(unlinkedDocs.length > 0 ? ['- **Outras Notas Indexadas Automaticamente:**', ...unlinkedDocs.map((l) => `  - [[${l}]]`)] : []),
     '<!-- AUTO-SYNC:END -->',
@@ -275,9 +322,9 @@ function updateBrainMoc(evidenciasInfo, referenciasMocLink, syncedDocs, skillsIn
 function main() {
   const syncedDocs = syncMirroredDocs();
   const skillsInfo = syncSkillsNote();
-  const referenciasMocLink = syncReferenciasMoc(syncedDocs, skillsInfo);
+  const referenciasInfo = syncReferenciasMoc(syncedDocs, skillsInfo);
   const evidenciasInfo = syncEvidenciasMoc();
-  const mocSummary = updateBrainMoc(evidenciasInfo, referenciasMocLink, syncedDocs, skillsInfo);
+  const mocSummary = updateBrainMoc(evidenciasInfo, referenciasInfo, syncedDocs, skillsInfo);
 
   console.log(
     JSON.stringify(
