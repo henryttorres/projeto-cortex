@@ -128,7 +128,7 @@ type ChatMessage = {
   ingestCard?: IngestMeta;
 };
 type ActiveRoute = { fromRoomId: string; toRoomId: string; key: string; startedAt: number };
-type HudTab = 'chat' | 'inspector';
+type HudTab = 'chat' | 'inspector' | 'insights';
 type Room = {
   id: string;
   title: string;
@@ -260,6 +260,165 @@ function eventsForRun(run: SeedRun): OfficeEvent[] {
       historical: true,
     },
   ];
+}
+
+type StudentStudySignalType = 'progresso' | 'duvida_recorrente' | 'erro_conceitual' | 'tentativa_cola';
+type StudentStudyRecordSummary = {
+  id: string;
+  studentId: string;
+  topic: string;
+  signalType: StudentStudySignalType;
+  structuredSummary: string;
+  status: 'registrado' | 'revisado' | 'liberado_responsavel';
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  student: { name: string };
+  subject: { id: string; name: string };
+};
+type StudentStudyAudit = {
+  id: string;
+  topic: string;
+  signalType: StudentStudySignalType;
+  structuredSummary: string;
+  rawQuestion: string;
+  rawAnswer: string;
+  createdAt: string;
+};
+
+function StudentStudyInsightsPanel({ classId, subjectId, onSessionExpired }: {
+  classId: string;
+  subjectId: string;
+  onSessionExpired: () => void;
+}) {
+  const [records, setRecords] = useState<StudentStudyRecordSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [expandedId, setExpandedId] = useState('');
+  const [audit, setAudit] = useState<StudentStudyAudit | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [busyId, setBusyId] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    setRecords([]);
+    setExpandedId('');
+    setAudit(null);
+    const filter = subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : '';
+    api<StudentStudyRecordSummary[]>(`/classes/${classId}/student-study-records${filter}`)
+      .then(items => { if (active) setRecords(items); })
+      .catch(err => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) onSessionExpired();
+        setError(err instanceof Error ? err.message : 'Não foi possível carregar o histórico pedagógico.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [classId, subjectId, refresh, onSessionExpired]);
+
+  useEffect(() => {
+    let active = true;
+    if (!expandedId || audit?.id === expandedId) return () => { active = false; };
+    setAudit(null);
+    setAuditLoading(true);
+    api<StudentStudyAudit>(`/student-study-records/${expandedId}/audit`)
+      .then(value => { if (active) setAudit(value); })
+      .catch(err => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) onSessionExpired();
+        setError(err instanceof Error ? err.message : 'Não foi possível carregar os dados de auditoria.');
+      })
+      .finally(() => { if (active) setAuditLoading(false); });
+    return () => { active = false; };
+  }, [expandedId, audit?.id, onSessionExpired]);
+
+  async function approveRecord(id: string) {
+    setBusyId(id);
+    setError('');
+    setNotice('');
+    try {
+      const approval = await api<Pick<StudentStudyRecordSummary, 'id' | 'status' | 'approvedBy' | 'approvedAt'>>(
+        `/student-study-records/${id}/approve`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setRecords(previous => previous.map(record => record.id === id ? { ...record, ...approval } : record));
+      setNotice('Registro aprovado para compartilhamento com responsáveis.');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onSessionExpired();
+      setError(err instanceof Error ? err.message : 'Não foi possível aprovar o registro.');
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  const signalLabels: Record<StudentStudySignalType, string> = {
+    progresso: 'Progresso',
+    duvida_recorrente: 'Dúvida recorrente',
+    erro_conceitual: 'Erro conceitual',
+    tentativa_cola: 'Tentativa de obter resposta pronta',
+  };
+  const statusLabels = {
+    registrado: 'Registrado',
+    revisado: 'Revisado',
+    liberado_responsavel: 'Liberado aos responsáveis',
+  };
+
+  return <section className="office-hud__panel office-study-insights" aria-labelledby="student-study-insights-title">
+    <header>
+      <div>
+        <h3 id="student-study-insights-title">Inteligência &amp; Histórico</h3>
+        <p>Registros estruturados da turma; transcrições só são carregadas por ação de auditoria.</p>
+      </div>
+      <button type="button" className="office-study-insights__refresh" onClick={() => setRefresh(value => value + 1)} disabled={loading || Boolean(busyId)}>
+        Atualizar
+      </button>
+    </header>
+    {error && <p className="field__error" role="alert">{error}</p>}
+    {notice && <p className="office-study-insights__notice" role="status">{notice}</p>}
+    {loading ? <p role="status">Carregando registros…</p>
+      : records.length === 0 ? <p>Nenhum registro estruturado para este filtro.</p>
+        : <div className="office-study-insights__list">{records.map(record => (
+          <article key={record.id}>
+            <div className="office-study-insights__record-head">
+              <div>
+                <strong>{record.student.name} · {record.subject.name}</strong>
+                <span>{record.topic} · {signalLabels[record.signalType]} · {new Date(record.createdAt).toLocaleString('pt-BR')}</span>
+              </div>
+              <span className="office-study-insights__status">{statusLabels[record.status]}</span>
+            </div>
+            <p>{record.structuredSummary}</p>
+            <div className="office-study-insights__actions">
+              <button type="button" onClick={() => {
+                setError('');
+                setExpandedId(current => current === record.id ? '' : record.id);
+                setAudit(null);
+              }}>
+                {expandedId === record.id ? 'Ocultar auditoria' : 'Ver interação completa'}
+              </button>
+              {record.status !== 'liberado_responsavel' && (
+                <button type="button" onClick={() => void approveRecord(record.id)} disabled={Boolean(busyId)}>
+                  {busyId === record.id ? 'Aprovando…' : 'Aprovar para Responsáveis'}
+                </button>
+              )}
+            </div>
+            {expandedId === record.id && (
+              <div className="office-study-insights__audit">
+                {auditLoading ? <p role="status">Carregando auditoria…</p>
+                  : audit?.id === record.id ? <>
+                    <h4>Pergunta do estudante</h4>
+                    <p>{audit.rawQuestion}</p>
+                    <h4>Resposta da tutoria</h4>
+                    <p>{audit.rawAnswer}</p>
+                  </> : null}
+              </div>
+            )}
+          </article>
+        ))}</div>}
+  </section>;
 }
 
 function RoomAvatar({ agentId, assets, active }: {
@@ -913,7 +1072,8 @@ export default function CortexOffice({
     // Bug V-01: a pílula 'Direto' sempre acompanha o agente clicado (Roster ou Canvas).
     setChatTargetAgent(agentId === 'coordinator' ? null : agentId);
     setTargetSelectedAfterTurn(true);
-    setHudTab(openTab === 'inspector' && hudTab === 'chat' ? 'chat' : openTab);
+    const nextTab = openTab === 'inspector' && hudTab === 'chat' ? 'chat' : openTab;
+    setHudTab(agentId === 'customer' && nextTab === 'inspector' ? 'insights' : nextTab);
     setShowHud(true);
   }
 
@@ -1328,7 +1488,7 @@ export default function CortexOffice({
           </>)}
         </section>
 
-        <div className="office-hud__tabs" role="tablist" aria-label="Modos do HUD">
+        <div className={`office-hud__tabs${selectedAgentId === 'customer' ? ' office-hud__tabs--customer' : ''}`} role="tablist" aria-label="Modos do HUD">
           <button
             type="button"
             role="tab"
@@ -1347,6 +1507,17 @@ export default function CortexOffice({
           >
             Inspetor & Seeds
           </button>
+          {selectedAgentId === 'customer' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={hudTab === 'insights'}
+              className={hudTab === 'insights' ? 'office-hud__tab office-hud__tab--active' : 'office-hud__tab'}
+              onClick={() => setHudTab('insights')}
+            >
+              Inteligência &amp; Histórico
+            </button>
+          )}
         </div>
 
         {hudTab === 'chat' ? (
@@ -1499,6 +1670,12 @@ export default function CortexOffice({
               </button>
             </form>
           </section>
+        ) : hudTab === 'insights' && selectedAgentId === 'customer' ? (
+          <StudentStudyInsightsPanel
+            classId={classId}
+            subjectId={selectedSubjectId}
+            onSessionExpired={onSessionExpired}
+          />
         ) : (
           <section className="office-hud__panel office-inspector" aria-labelledby="office-inspector-title">
             <div className="office-inspector__summary">

@@ -1,0 +1,195 @@
+import { Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { StudentStudyRecordStatus, StudentStudySignalType, type Role } from '@prisma/client';
+import { IsOptional, IsUUID } from 'class-validator';
+import { AccessService } from './access.service';
+import { AuthRequest, SessionGuard } from './auth';
+import { PrismaService } from './prisma.service';
+
+const REVIEW_ROLES: readonly Role[] = ['admin', 'coordinator', 'director'];
+
+export class StudentStudyRecordFilterDto {
+  @IsOptional() @IsUUID('4') subjectId?: string;
+}
+
+@Controller() @UseGuards(SessionGuard)
+export class StudentInsightsController {
+  constructor(private readonly db: PrismaService, private readonly access: AccessService) {}
+
+  private requireReviewer(req: AuthRequest) {
+    if (!req.principal.roles.some(role => REVIEW_ROLES.includes(role))) {
+      throw new ForbiddenException('Este perfil não pode revisar o histórico pedagógico.');
+    }
+  }
+
+  private requireSummaryReader(req: AuthRequest) {
+    if (!req.principal.roles.some(role => role === 'teacher' || REVIEW_ROLES.includes(role))) {
+      throw new ForbiddenException('Este perfil não pode consultar o resumo pedagógico.');
+    }
+  }
+
+  @Get('classes/:classId/student-study-records')
+  async listRecords(
+    @Param('classId', ParseUUIDPipe) classId: string,
+    @Query() filter: StudentStudyRecordFilterDto,
+    @Req() req: AuthRequest,
+  ) {
+    this.requireReviewer(req);
+    if (filter.subjectId && !await this.db.subject.findFirst({
+      where: { id: filter.subjectId, classId },
+      select: { id: true },
+    })) {
+      throw new NotFoundException('Disciplina não encontrada nesta turma.');
+    }
+    return this.db.studentStudyRecord.findMany({
+      where: { classId, ...(filter.subjectId ? { subjectId: filter.subjectId } : {}) },
+      select: {
+        id: true,
+        studentId: true,
+        topic: true,
+        signalType: true,
+        structuredSummary: true,
+        status: true,
+        approvedBy: true,
+        approvedAt: true,
+        createdAt: true,
+        student: { select: { name: true } },
+        subject: { select: { id: true, name: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 100,
+    });
+  }
+
+  @Get('student-study-records/:id/audit')
+  async auditRecord(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    this.requireReviewer(req);
+    const record = await this.db.studentStudyRecord.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        topic: true,
+        signalType: true,
+        structuredSummary: true,
+        rawQuestion: true,
+        rawAnswer: true,
+        createdAt: true,
+      },
+    });
+    if (!record) throw new NotFoundException('Registro pedagógico não encontrado.');
+    return record;
+  }
+
+  @Post('student-study-records/:id/approve')
+  async approveForGuardians(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthRequest,
+  ) {
+    this.requireReviewer(req);
+    const record = await this.db.studentStudyRecord.findUnique({
+      where: { id },
+      select: { id: true, status: true, approvedBy: true, approvedAt: true },
+    });
+    if (!record) throw new NotFoundException('Registro pedagógico não encontrado.');
+    if (record.status === StudentStudyRecordStatus.liberado_responsavel) return record;
+    return this.db.studentStudyRecord.update({
+      where: { id },
+      data: {
+        status: StudentStudyRecordStatus.liberado_responsavel,
+        approvedBy: req.principal.id,
+        approvedAt: new Date(),
+      },
+      select: { id: true, status: true, approvedBy: true, approvedAt: true },
+    });
+  }
+
+  @Get('subjects/:subjectId/pedagogical-summary')
+  async pedagogicalSummary(
+    @Param('subjectId', ParseUUIDPipe) subjectId: string,
+    @Req() req: AuthRequest,
+  ) {
+    this.requireSummaryReader(req);
+    const subject = await this.db.subject.findUnique({
+      where: { id: subjectId },
+      select: { id: true, name: true, classId: true },
+    });
+    if (!subject) throw new NotFoundException('Disciplina não encontrada.');
+    if (!req.principal.roles.some(role => REVIEW_ROLES.includes(role))) {
+      await this.access.requireClass(subject.classId, req.principal);
+    }
+
+    const records = await this.db.studentStudyRecord.findMany({
+      where: { classId: subject.classId, subjectId },
+      select: {
+        studentId: true,
+        topic: true,
+        signalType: true,
+        structuredSummary: true,
+        createdAt: true,
+        student: { select: { name: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 500,
+    });
+    const topicCounts = new Map<string, number>();
+    const difficultyCounts = new Map<string, { topic: string; signalType: StudentStudySignalType; count: number }>();
+    const students = new Map<string, {
+      studentId: string;
+      studentName: string;
+      summaries: { topic: string; signalType: StudentStudySignalType; summary: string; createdAt: Date }[];
+    }>();
+
+    for (const record of records) {
+      topicCounts.set(record.topic, (topicCounts.get(record.topic) || 0) + 1);
+      if (record.signalType === StudentStudySignalType.duvida_recorrente
+        || record.signalType === StudentStudySignalType.erro_conceitual) {
+        const key = `${record.topic}\u0000${record.signalType}`;
+        const current = difficultyCounts.get(key);
+        difficultyCounts.set(key, {
+          topic: record.topic,
+          signalType: record.signalType,
+          count: (current?.count || 0) + 1,
+        });
+      }
+      const student = students.get(record.studentId) || {
+        studentId: record.studentId,
+        studentName: record.student.name,
+        summaries: [],
+      };
+      student.summaries.push({
+        topic: record.topic,
+        signalType: record.signalType,
+        summary: record.structuredSummary,
+        createdAt: record.createdAt,
+      });
+      students.set(record.studentId, student);
+    }
+
+    const mainTopics = [...topicCounts.entries()]
+      .map(([topic, count]) => ({ topic, count }))
+      .sort((left, right) => right.count - left.count || left.topic.localeCompare(right.topic))
+      .slice(0, 5);
+    const topDifficulties = [...difficultyCounts.values()]
+      .sort((left, right) => right.count - left.count || left.topic.localeCompare(right.topic))
+      .slice(0, 5);
+    const mostFrequentDifficulty = topDifficulties[0];
+    const nextLessonFocus = mostFrequentDifficulty
+      ? `Retomar ${mostFrequentDifficulty.topic} com exemplos guiados e uma checagem formativa.`
+      : mainTopics[0]
+        ? `Verificar a compreensão de ${mainTopics[0].topic} com uma atividade curta.`
+        : 'Aguardar novos registros pedagógicos antes de sugerir um foco para a próxima aula.';
+
+    return {
+      subjectId: subject.id,
+      subjectName: subject.name,
+      recordCount: records.length,
+      mainTopics,
+      topDifficulties,
+      studentSummaries: [...students.values()].map(student => ({
+        studentId: student.studentId,
+        studentName: student.studentName,
+        summaries: student.summaries.slice(0, 5),
+      })),
+      nextLessonFocus,
+    };
+  }
+}

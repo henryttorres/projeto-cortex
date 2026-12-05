@@ -12,7 +12,8 @@ import { checkNotebookLmAvailability, clearNotebookLmProbeCache } from '../dist/
 
 const db = new PrismaClient();
 const origin = process.env.WEB_ORIGIN;
-let app, server, ana, lucas, marina, suporte, csrfAna, csrfMarina, classA, classB, hidden, created, createdOfficeSeedRun, createdOfficeChatSubject;
+let app, server, ana, lucas, marina, admin, suporte, csrfAna, csrfMarina, csrfAdmin, classA, classB, hidden, created, createdOfficeSeedRun, createdOfficeChatSubject;
+const createdStudySubjectIds = [];
 const lucasId = '10000000-0000-4000-8000-000000000001';
 const biaId = '10000000-0000-4000-8000-000000000002';
 const publicationId = randomUUID();
@@ -29,6 +30,7 @@ before(async () => {
   [ana, csrfAna] = await signIn('ana');
   [lucas] = await signIn('lucas');
   [marina, csrfMarina] = await signIn('marina');
+  [admin, csrfAdmin] = await signIn('admin');
   [suporte] = await signIn('suporte');
   classA = await db.schoolClass.findFirstOrThrow({ where: { name: '2º ano A' } });
   classB = await db.schoolClass.findFirstOrThrow({ where: { name: '2º ano B' } });
@@ -40,6 +42,7 @@ after(async () => {
   if (created) await db.agendaEvent.deleteMany({ where: { id: created } });
   if (createdOfficeSeedRun) await db.agentSeedRun.deleteMany({ where: { id: createdOfficeSeedRun } });
   if (createdOfficeChatSubject) await db.subject.deleteMany({ where: { id: createdOfficeChatSubject } });
+  if (createdStudySubjectIds.length) await db.subject.deleteMany({ where: { id: { in: createdStudySubjectIds } } });
   if (hidden) await db.student.deleteMany({ where: { id: hidden.id } });
   await app?.close(); await db.$disconnect();
 });
@@ -170,6 +173,66 @@ test('contexto interno do aluno exige token e retorna somente dados pedagogicos 
   } finally {
     await db.subject.delete({ where: { id: subject.id } });
   }
+});
+test('resumo docente respeita turma; auditoria bruta e aprovação ficam restritas a revisores', async () => {
+  const [subjectA, subjectB] = await Promise.all([
+    db.subject.create({ data: { classId: classA.id, name: `Histórico A ${randomUUID()}` } }),
+    db.subject.create({ data: { classId: classB.id, name: `Histórico B ${randomUUID()}` } }),
+  ]);
+  createdStudySubjectIds.push(subjectA.id, subjectB.id);
+  const recordA = await db.studentStudyRecord.create({
+    data: {
+      studentId: lucasId,
+      classId: classA.id,
+      subjectId: subjectA.id,
+      topic: 'Equações lineares',
+      signalType: 'erro_conceitual',
+      structuredSummary: 'Sinal de possível confusão conceitual; revisar a transposição de termos.',
+      rawQuestion: 'Pergunta sintética de auditoria da turma A.',
+      rawAnswer: 'Resposta sintética de auditoria da turma A.',
+    },
+  });
+  await db.studentStudyRecord.create({
+    data: {
+      studentId: biaId,
+      classId: classB.id,
+      subjectId: subjectB.id,
+      topic: 'Fontes históricas',
+      signalType: 'progresso',
+      structuredSummary: 'Orientação sintética baseada no acervo.',
+      rawQuestion: 'Pergunta sintética da turma B.',
+      rawAnswer: 'Resposta sintética da turma B.',
+    },
+  });
+
+  const summary = await marina.get(`/api/subjects/${subjectA.id}/pedagogical-summary`).expect(200);
+  assert.equal(summary.body.subjectId, subjectA.id);
+  assert.equal(summary.body.recordCount, 1);
+  assert.equal(summary.body.topDifficulties[0].topic, 'Equações lineares');
+  assert.equal(summary.body.studentSummaries[0].studentName, 'Lucas');
+  assert.equal(JSON.stringify(summary.body).includes('Pergunta sintética'), false);
+  await marina.get(`/api/subjects/${subjectB.id}/pedagogical-summary`).expect(404);
+  await marina.get(`/api/classes/${classA.id}/student-study-records`).expect(403);
+  await marina.get(`/api/student-study-records/${recordA.id}/audit`).expect(403);
+
+  const history = await admin.get(`/api/classes/${classA.id}/student-study-records?subjectId=${subjectA.id}`).expect(200);
+  assert.equal(history.body.length, 1);
+  assert.equal(history.body[0].rawQuestion, undefined);
+  const audit = await admin.get(`/api/student-study-records/${recordA.id}/audit`).expect(200);
+  assert.equal(audit.body.rawQuestion, 'Pergunta sintética de auditoria da turma A.');
+  assert.equal(audit.body.rawAnswer, 'Resposta sintética de auditoria da turma A.');
+  const adminUser = (await admin.get('/api/auth/me').expect(200)).body.user;
+  const approval = await admin.post(`/api/student-study-records/${recordA.id}/approve`)
+    .set('Origin', origin)
+    .set('X-CSRF-Token', csrfAdmin)
+    .send({})
+    .expect(201);
+  assert.equal(approval.body.status, 'liberado_responsavel');
+  assert.equal(approval.body.approvedBy, adminUser.id);
+  assert.ok(approval.body.approvedAt);
+  const persisted = await db.studentStudyRecord.findUniqueOrThrow({ where: { id: recordA.id } });
+  assert.equal(persisted.status, 'liberado_responsavel');
+  assert.equal(persisted.approvedBy, adminUser.id);
 });
 test('execucao de seed exige docente, persiste o relatorio e lista o estado autorizado', async () => {
   await marina.post('/api/ai/office/run-seed')

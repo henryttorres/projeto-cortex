@@ -735,6 +735,47 @@ export class AiBridgeController {
         metadata,
       });
     }
+    if (!blocked && chunks.length > 0 && !abstained) {
+      const repeatedDoubt = history.some(item => item.role === 'user')
+        && /\b(n[aã]o entendi|ainda n[aã]o|de novo|novamente|continua com d[uú]vida)\b/iu.test(dto.message);
+      const signalType = gapKind
+        || (repeatedDoubt ? 'duvida_recorrente' : 'progresso');
+      const safeTopic = topic.replace(/\s+/gu, ' ').trim().slice(0, 200);
+      const structuredSummary = signalType === 'tentativa_cola'
+        ? `Pedido de resposta pronta relacionado a ${safeTopic}; reforçar estratégias de resolução e autoria.`
+        : signalType === 'erro_conceitual'
+          ? `Sinal de possível confusão conceitual em ${safeTopic}; revisar o passo relacionado antes de avançar.`
+          : signalType === 'duvida_recorrente'
+            ? `Dúvida sobre ${safeTopic} retomada; verificar a compreensão com um exemplo guiado.`
+            : `Orientação baseada no acervo sobre ${safeTopic}; a compreensão ainda requer verificação pedagógica.`;
+      try {
+        await this.db.studentStudyRecord.create({
+          data: {
+            studentId: student.id,
+            classId: subject.classId,
+            subjectId: subject.id,
+            topic: safeTopic,
+            signalType,
+            structuredSummary,
+            rawQuestion: dto.message,
+            rawAnswer: answer,
+          },
+        });
+      } catch (error) {
+        this.telemetry.publish(subject.classId, {
+          type: 'student.study.failed',
+          runId,
+          subjectId: subject.id,
+          room: 'customer',
+          status: 'FAILED',
+          details: 'A resposta foi gerada, mas o registro pedagógico não foi persistido.',
+          timestamp: timestamp(),
+          origin: 'student_portal',
+          metadata: { ...metadata, pedagogicalStatus: 'failed' },
+        });
+        throw error;
+      }
+    }
     this.telemetry.publish(subject.classId, {
       type: blocked ? 'student.study.blocked' : 'student.study.completed',
       runId,
