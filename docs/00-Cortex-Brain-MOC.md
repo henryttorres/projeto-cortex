@@ -94,3 +94,24 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
 - [[validacao-2026-09-28]] — Evidências de validação (2026-09-28)
 - [[validacao-2026-09-29]] — Evidências de validação (2026-09-29)
 - [[validacao-2026-10-02]] — Evidências de validação (2026-10-02)
+
+---
+
+## 6. Evidências & Referências Sincronizadas (Auto-Index)
+
+> [!info] Sincronização Automática (`scripts/sync-obsidian-vault.mjs`)
+> Rode `node scripts/sync-obsidian-vault.mjs` após criar novas notas em `docs/evidencias/` ou `docs/Escolas/` ou alterar READMEs/Skills do repositório.
+
+<!-- AUTO-SYNC:START -->
+- **Hub de Evidências:** [[evidencias/00-Evidencias-MOC]]
+  - [[evidencias/Progresso CORTEX 05-12-2026]]
+- **Hub de Referências Técnicas:** [[Referencias/00-Referencias-MOC]]
+  - [[Referencias/README-Raiz]]
+  - [[Referencias/COMECE-AQUI]]
+  - [[Referencias/README-AI-Agent]]
+  - [[Referencias/README-Backend]]
+  - [[Referencias/README-Frontend]]
+  - [[Referencias/Copilot-Instructions]]
+  - [[Referencias/Mapa-de-Gap-Cortex]]
+  - [[Referencias/Skills-Cortex]]
+<!-- AUTO-SYNC:END -->
