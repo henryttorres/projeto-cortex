@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { IsBoolean, ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -305,6 +305,7 @@ export class OfficeChatDto {
   @IsOptional()
   @IsIn(MODEL_OVERRIDES)
   modelOverride?: ModelOverride;
+  @IsOptional() @IsBoolean() simulateStudent?: boolean;
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(12)
@@ -1103,6 +1104,7 @@ export class OfficeTelemetryController {
           cortex_subject_name: subject.name,
           cortex_query: dto.message,
           cortex_target_agent: dto.targetAgent ?? '',
+          cortex_profile: dto.simulateStudent ? 'student' : req.principal.roles.includes('admin') ? 'admin' : 'teacher',
           cortex_model_override: dto.modelOverride ?? 'auto',
           cortex_rag_context: ragContext,
           cortex_rag_seeded: chunks.length > 0,
