@@ -63,6 +63,7 @@ export default function ConnectedPortal({
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [focusMode, setFocusMode] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [section, setSection] = useState<'agenda' | 'communications' | 'support' | 'metrics' | 'service' | 'teacher-dashboard' | 'management-dashboard' | 'ai-panel' | 'cortex-office' | 'student-study' | 'guardian-progress'>(
     user.roles.includes('admin')
       ? 'cortex-office'
@@ -194,6 +195,28 @@ export default function ConnectedPortal({
   const headerNbUnreachable = notebookSpace?.availability?.state === 'unreachable';
   const isWideStage = section === 'cortex-office' || section === 'student-study' || focusMode;
   const isOfficeCockpit = section === 'cortex-office';
+  const navItems: { id: typeof section; label: string; icon: string; extraClass?: string }[] = [
+    ...(isStudent ? [{ id: 'student-study' as const, label: 'Estudar com IA', icon: '✦' }] : []),
+    ...(isGuardian ? [{ id: 'guardian-progress' as const, label: 'Acompanhamento Pedagógico', icon: '◈' }] : []),
+    ...(academicAccess ? [
+      { id: 'agenda' as const, label: 'Agenda', icon: '◷' },
+      { id: 'communications' as const, label: 'Comunicados', icon: '✉' },
+    ] : []),
+    ...(canWrite ? [{ id: 'teacher-dashboard' as const, label: 'Painel docente', icon: '▤' }] : []),
+    ...((isManager || isAdmin) ? [{ id: 'management-dashboard' as const, label: 'Gestão pedagógica', icon: '◎' }] : []),
+    ...(canWrite ? [{ id: 'ai-panel' as const, label: 'Acervo e IA', icon: '❖' }] : []),
+    ...(isAdmin ? [{ id: 'cortex-office' as const, label: 'Escritório IA', icon: '⬡', extraClass: 'connected-nav__office-tab' }] : []),
+    { id: 'support' as const, label: 'Atendimento', icon: '◇' },
+    ...(canSeeOperations ? [{ id: 'metrics' as const, label: 'Indicadores operacionais', icon: '▥' }] : []),
+    ...(canUseServiceDesk ? [{ id: 'service' as const, label: 'Secretaria e equipes', icon: '☰' }] : []),
+  ];
+  const hasMobileOverflow = navItems.length > 4;
+  const mobilePrimaryItems = hasMobileOverflow ? navItems.slice(0, 3) : navItems;
+  const mobileDrawerItems = hasMobileOverflow ? navItems.slice(3) : [];
+  function selectSection(next: typeof section) {
+    setSection(next);
+    setMobileMenuOpen(false);
+  }
 
   return <div ref={shellRef} className={`connected-shell${focusMode ? ' connected-shell--focus' : ''}${isOfficeCockpit ? ' connected-shell--office-cockpit' : ''}`}>
     <header className="connected-header">
@@ -278,17 +301,18 @@ export default function ConnectedPortal({
     <main className={`connected-main${isWideStage ? ' connected-main--wide' : ''}${isOfficeCockpit ? ' connected-main--office' : ''}`}>
       <div className="connected-nav-wrap">
         <nav className="connected-nav" aria-label="Serviços do portal">
-          {isStudent && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'student-study' ? 'page' : undefined} onClick={() => setSection('student-study')}>Estudar com IA</button>}
-          {academicAccess && <button className="button button--secondary" aria-current={section === 'agenda' ? 'page' : undefined} disabled={draftActive} onClick={() => setSection('agenda')}>Agenda</button>}
-          {academicAccess && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'communications' ? 'page' : undefined} onClick={() => setSection('communications')}>Comunicados</button>}
-          {isGuardian && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'guardian-progress' ? 'page' : undefined} onClick={() => setSection('guardian-progress')}>Acompanhamento Pedagógico</button>}
-          {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'teacher-dashboard' ? 'page' : undefined} onClick={() => setSection('teacher-dashboard')}>Painel docente</button>}
-          {(isManager || isAdmin) && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'management-dashboard' ? 'page' : undefined} onClick={() => setSection('management-dashboard')}>Gestão pedagógica</button>}
-          {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'ai-panel' ? 'page' : undefined} onClick={() => setSection('ai-panel')}>Acervo e IA</button>}
-          {isAdmin && <button className="button button--secondary connected-nav__office-tab" disabled={draftActive} aria-current={section === 'cortex-office' ? 'page' : undefined} onClick={() => setSection('cortex-office')}>Escritório IA</button>}
-          <button className="button button--secondary" disabled={draftActive} aria-current={section === 'support' ? 'page' : undefined} onClick={() => setSection('support')}>Atendimento</button>
-          {canSeeOperations && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'metrics' ? 'page' : undefined} onClick={() => setSection('metrics')}>Indicadores operacionais</button>}
-          {canUseServiceDesk && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'service' ? 'page' : undefined} onClick={() => setSection('service')}>Secretaria e equipes</button>}
+          {navItems.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className={`button button--secondary${item.extraClass ? ` ${item.extraClass}` : ''}`}
+              disabled={draftActive}
+              aria-current={section === item.id ? 'page' : undefined}
+              onClick={() => selectSection(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
         <p className="connected-note">{academicAccess ? 'Rotina acadêmica e agentes pedagógicos em um só painel.' : 'Atendimento institucional conectado.'}</p>
       </div>
@@ -359,5 +383,53 @@ export default function ConnectedPortal({
         <button className="button button--primary" type="submit" disabled={saving || loading}>{saving ? 'Salvando…' : 'Publicar compromisso'}</button>
       </form></section>}
     </main>
+    {mobileMenuOpen && hasMobileOverflow && (
+      <div className="connected-mobile-drawer" role="dialog" aria-label="Mais seções do portal">
+        <div className="connected-mobile-drawer__head">
+          <span>Navegação rápida</span>
+          <button type="button" onClick={() => setMobileMenuOpen(false)} aria-label="Fechar menu">✕</button>
+        </div>
+        <div className="connected-mobile-drawer__grid">
+          {mobileDrawerItems.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={draftActive}
+              aria-current={section === item.id ? 'page' : undefined}
+              onClick={() => selectSection(item.id)}
+            >
+              <span aria-hidden="true">{item.icon}</span>
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    )}
+    <nav className="connected-mobile-nav" aria-label="Navegação móvel do portal">
+      {mobilePrimaryItems.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          className="connected-mobile-nav__btn"
+          disabled={draftActive}
+          aria-current={section === item.id ? 'page' : undefined}
+          onClick={() => selectSection(item.id)}
+        >
+          <span className="connected-mobile-nav__icon" aria-hidden="true">{item.icon}</span>
+          <span className="connected-mobile-nav__label">{item.label}</span>
+        </button>
+      ))}
+      {hasMobileOverflow && (
+        <button
+          type="button"
+          className={`connected-mobile-nav__btn${mobileDrawerItems.some(item => item.id === section) ? ' connected-mobile-nav__btn--active' : ''}`}
+          aria-expanded={mobileMenuOpen}
+          onClick={() => setMobileMenuOpen(open => !open)}
+        >
+          <span className="connected-mobile-nav__icon" aria-hidden="true">☰</span>
+          <span className="connected-mobile-nav__label">Menu</span>
+        </button>
+      )}
+    </nav>
   </div>;
 }
