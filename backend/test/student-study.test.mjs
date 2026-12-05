@@ -3,6 +3,7 @@ import test from 'node:test';
 import 'reflect-metadata';
 import { AiBridgeController, isBroadSubjectOverviewQuery, sanitizeStudentStudyAnswer, stripCitationArtifacts } from '../dist/ai-bridge.js';
 import { OfficeTelemetryService } from '../dist/office-stream.service.js';
+import { firstValueFrom, take } from 'rxjs';
 
 const CLASS_A = '11111111-1111-4111-8111-111111111111';
 const SUBJECT_A = '22222222-2222-4222-8222-222222222222';
@@ -223,4 +224,12 @@ test('broad overview detector and anti-UUID student sanitizer preserve chips and
     'Aqui é o Professor. Consulte Fonte verificada #6b5503ea e Caderno NotebookLM oficial da disciplina.',
   );
   assert.ok(!sanitized.includes(rawUuid));
+});
+
+test('office streamWithHeartbeat emits periodic heartbeat keep-alives alongside class events', async () => {
+  const telemetry = new OfficeTelemetryService();
+  const next = await firstValueFrom(telemetry.streamWithHeartbeat(CLASS_A, 15).pipe(take(1)));
+  assert.equal(next.type, 'heartbeat');
+  assert.equal(next.data.type, 'heartbeat');
+  assert.equal(typeof next.data.timestamp, 'string');
 });

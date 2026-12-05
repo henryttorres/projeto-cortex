@@ -1436,7 +1436,7 @@ export class OfficeTelemetryController {
     @Req() req: AuthRequest,
   ): Observable<MessageEvent> {
     return from(this.authorizeAdmin(classId, req)).pipe(
-      switchMap(() => this.telemetry.stream(classId)),
+      switchMap(() => this.telemetry.streamWithHeartbeat(classId)),
     );
   }
 }

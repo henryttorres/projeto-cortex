@@ -1,5 +1,5 @@
 import { Injectable, MessageEvent } from '@nestjs/common';
-import { Observable, Subject, filter, map } from 'rxjs';
+import { Observable, Subject, filter, map, merge, timer } from 'rxjs';
 
 export interface IngestEventMeta {
   subjectId: string;
@@ -50,6 +50,16 @@ export class OfficeTelemetryService {
       filter(entry => entry.classId === classId),
       map(entry => entry.event),
     );
+  }
+
+  streamWithHeartbeat(classId: string, intervalMs = 15000): Observable<MessageEvent> {
+    const heartbeats$ = timer(0, intervalMs).pipe(
+      map(() => ({
+        type: 'heartbeat',
+        data: { type: 'heartbeat', timestamp: new Date().toISOString() },
+      })),
+    );
+    return merge(this.stream(classId), heartbeats$);
   }
 
   publish(classId: string, event: OfficeEvent): void {

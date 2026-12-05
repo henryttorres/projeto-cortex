@@ -660,7 +660,56 @@ export default function CortexOffice({
 
   useEffect(() => {
     let active = true;
-    const stream = new EventSource(`/api/ai/office/stream?classId=${encodeURIComponent(classId)}`);
+    let stream: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let watchdogTimer: number | null = null;
+    let retryAttempt = 0;
+    const eventTypes = [
+      'seed.started', 'room.transition', 'seed.completed', 'seed.failed',
+      'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic',
+      'ingest.started', 'ingest.completed', 'ingest.fallback', 'ingest.failed',
+      'student.study.started', 'student.study.completed', 'student.study.blocked', 'student.study.failed',
+    ];
+
+    const clearTimers = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (watchdogTimer !== null) {
+        window.clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+      }
+    };
+
+    const scheduleWatchdog = () => {
+      if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
+      watchdogTimer = window.setTimeout(() => {
+        if (!active) return;
+        setStreamStatus('reconnecting');
+        stream?.close();
+        scheduleReconnect();
+      }, 35000);
+    };
+
+    const scheduleReconnect = () => {
+      if (!active || reconnectTimer !== null) return;
+      const delay = Math.min(8000, 1000 * (2 ** retryAttempt));
+      retryAttempt = Math.min(retryAttempt + 1, 4);
+      setStreamStatus('reconnecting');
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        if (active) connect();
+      }, delay);
+    };
+
+    const onHeartbeat = () => {
+      if (!active) return;
+      retryAttempt = 0;
+      setStreamStatus('connected');
+      scheduleWatchdog();
+    };
+
     const receive = (rawEvent: Event) => {
       let payload: unknown;
       try {
@@ -674,6 +723,9 @@ export default function CortexOffice({
         return;
       }
       if (!active) return;
+      retryAttempt = 0;
+      setStreamStatus('connected');
+      scheduleWatchdog();
       setEvents(previous => [...previous, payload].slice(-60));
       const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.completed', 'ingest.failed', 'student.study.completed', 'student.study.blocked', 'student.study.failed'].includes(payload.type);
       setActiveRoom(terminal ? '' : payload.room);
@@ -690,15 +742,35 @@ export default function CortexOffice({
         void refreshState();
       }
     };
-    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.started', 'ingest.completed', 'ingest.fallback', 'ingest.failed', 'student.study.started', 'student.study.completed', 'student.study.blocked', 'student.study.failed'];
-    for (const eventType of eventTypes) stream.addEventListener(eventType, receive);
-    stream.onopen = () => { if (active) setStreamStatus('connected'); };
-    stream.onerror = () => {
-      if (active) setStreamStatus(stream.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
+
+    const connect = () => {
+      if (!active) return;
+      stream?.close();
+      setStreamStatus(retryAttempt > 0 ? 'reconnecting' : 'connecting');
+      const nextStream = new EventSource(`/api/ai/office/stream?classId=${encodeURIComponent(classId)}`);
+      stream = nextStream;
+      nextStream.addEventListener('heartbeat', onHeartbeat);
+      for (const eventType of eventTypes) nextStream.addEventListener(eventType, receive);
+      nextStream.onopen = () => {
+        if (!active) return;
+        retryAttempt = 0;
+        setStreamStatus('connected');
+        scheduleWatchdog();
+      };
+      nextStream.onerror = () => {
+        if (!active) return;
+        setStreamStatus('reconnecting');
+        if (nextStream.readyState === EventSource.CLOSED) {
+          scheduleReconnect();
+        }
+      };
     };
+
+    connect();
     return () => {
       active = false;
-      stream.close();
+      clearTimers();
+      stream?.close();
     };
   }, [classId, refreshState, appendIngestCard]);
 
@@ -1291,7 +1363,7 @@ export default function CortexOffice({
 
         <span className={`office-status office-status--${streamStatus}`} role="status">
           <span aria-hidden="true" />
-          {streamStatus === 'connected' ? 'Ao vivo' : streamStatus === 'connecting' ? 'Conectando' : streamStatus === 'reconnecting' ? 'Reconectando' : 'Offline'}
+          {streamStatus === 'connected' ? 'Ao vivo' : streamStatus === 'connecting' ? 'Conectando...' : streamStatus === 'reconnecting' ? 'Reconectando...' : 'Offline'}
         </span>
 
         <span className={`office-model-pill office-model-pill--${latestAssistantSource ? aiSourceTone(latestAssistantSource) : 'cloud'}`}>
