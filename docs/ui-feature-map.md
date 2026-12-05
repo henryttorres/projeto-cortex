@@ -25,16 +25,18 @@ academicos escolhem um estudante.
 |---|---|---|
 | `agenda` | Agenda | Perfis academicos; secao inicial dos demais perfis |
 | `communications` | Comunicados | Perfis academicos |
-| `teacher-dashboard` | Painel docente | Professor ou administrador |
-| `ai-panel` | Acervo e IA | Professor ou administrador |
-| `cortex-office` | Escritório IA | Professor ou administrador |
+| `teacher-dashboard` | Painel docente | Professor nas turmas vinculadas ou administrador |
+| `management-dashboard` | Gestão pedagógica | Coordenador, diretor ou administrador |
+| `ai-panel` | Acervo e IA | Professor nas turmas vinculadas ou administrador |
+| `cortex-office` | Escritório IA | Somente administrador |
 | `guardian-progress` | Acompanhamento Pedagógico | Responsável com vínculo ativo; somente registros liberados |
 | `support` | Atendimento | Disponivel no menu do portal |
 | `metrics` | Indicadores | Suporte, supervisor, coordenador, diretor ou administrador |
-| `service` | Secretaria e equipes | Disponivel no menu do portal |
+| `service` | Secretaria e equipes | Administrador, suporte ou supervisor |
 
-O perfil de professor abre inicialmente `teacher-dashboard`; suporte,
-supervisao, coordenacao e direcao abrem `support`; os demais comecam em
+Professor abre inicialmente `teacher-dashboard`; coordenador e diretor abrem
+`management-dashboard`; administrador abre `cortex-office`; suporte e
+supervisao abrem `support`; estudante abre `student-study`; responsavel abre
 `agenda`. A navegacao e desabilitada enquanto um componente filho mantem um
 rascunho ativo. O menu tambem oferece sair da conta.
 
@@ -42,7 +44,9 @@ rascunho ativo. O menu tambem oferece sair da conta.
 
 [`TeacherDashboard.tsx`](../frontend/src/TeacherDashboard.tsx) recebe `classId`
 e `className` do portal. Ao abrir ou atualizar, busca disciplinas, perguntas e
-rascunhos da turma.
+rascunhos da turma. O resumo pedagogico consolidado nao inclui transcricao
+bruta. A secao **Planos de Ação** permite criar, acompanhar e atualizar planos
+somente nas turmas vinculadas ao docente.
 
 | Area | Seletores e acoes | Estados e resultado |
 |---|---|---|
@@ -54,6 +58,17 @@ rascunhos da turma.
 
 Erros de sessao expirada encerram a sessao; demais erros sao apresentados no
 painel. As operacoes de gravacao mostram estado ocupado e aviso de sucesso.
+
+## Gestão pedagógica e Planos de Ação
+
+[`PedagogicalManagementDashboard.tsx`](../frontend/src/PedagogicalManagementDashboard.tsx)
+e aberto para coordenacao, direcao e administracao. Reune indicadores da turma,
+inteligencia estruturada da Sala 03 (`Customer`), revisao e liberacao de
+feedback para responsaveis, e Planos de Ação vinculados a turma e disciplina.
+Coordenacao e direcao nao recebem controles de infraestrutura, seeds de QA ou
+transcricoes brutas; a consulta de interacao completa permanece restrita a
+administradores. Docentes veem e alteram apenas planos nas proprias turmas.
+Estudantes e responsaveis nao tem acesso aos planos.
 
 ### Acompanhamento Pedagógico do Responsável
 
@@ -137,3 +152,4 @@ o backend executa o pipeline real do ADK sobre o cenário selecionado (`#teste1`
 - **Acesso:** perfil `student` (sem `teacher`/`admin`) abre `ConnectedPortal` em `Estudar com IA`, ao lado de Agenda/Comunicados/Atendimento; Escritório IA, Painel docente e Acervo e IA ficam ocultos.
 - **Fluxo:** `GET /api/ai/student/subjects` (disciplinas das turmas com matrícula ativa) → `POST /api/ai/student/study {subjectId, message}` (valida `Enrollment` ativa; retorna só `answer`, `citations`, `notebookLmUrl`, `chunksCount`, `blocked`, `sourceMode`).
 - **UI:** seletor de disciplina, pílula de fontes, link Caderno NotebookLM, chat socrático com `Fonte verificada #id`, balões do Professor (`office-knowledge-bubbles.ts`; 0 em bloqueios) e "Enviar dúvida ao professor" (`POST /api/classes/:classId/questions`).
+- **Palco do aluno:** `OfficePixelCanvas` em modo compacto/retratil mostra apenas Recepcao e Sala de Aula Socratica; o estado do Professor acompanha consulta ao acervo, preparacao de pista e conclusao. Salas tecnicas, atividades ao vivo, tokens, modelo, seeds e controles avancados de camera nao fazem parte desta visao.

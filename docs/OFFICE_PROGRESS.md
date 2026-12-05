@@ -626,7 +626,7 @@ Nenhum `git push` foi executado.
 - **Backend:** `POST /api/ai/student/study` e `GET /api/ai/student/subjects` em `ai-bridge.ts`; exigem papel `student` + matrícula ativa na turma da disciplina; estado do ADK com `cortex_profile=student` (fluxo socrático/anti-cola); resposta mínima sem logs de infraestrutura. Rotas docentes seguem bloqueadas. Turno ADK extraído para `runAdkTurn` (compartilhado com `assist`).
 - **Frontend:** `StudentStudyView.tsx` (Dark Mode Cortéx, zero cores quentes) como aba padrão "Estudar com IA" do aluno em `ConnectedPortal.tsx`.
 - **Testes:** `backend/test/student-study.test.mjs` (aluno autorizado; outra turma e rotas docentes bloqueadas).
-- **Pendente:** registro automático de `LearningGap` pelo aluno depende do agente ADK (fora do escopo desta rodada); inspeção visual manual 1280×680, 900×700, 390×844.
+- **Evolução posterior:** tentativas de cola e erros conceituais agora registram `LearningGap` minimizado no backend; a inspeção visual responsiva está registrada na Etapa 22.
 
 ### Etapa 21b — Correções da aba do aluno + Modo Admin no Escritório (`dev`)
 - **Aluno:** `POST /api/ai/student/study` aceita `history` (até 8 itens) e repassa `cortex_subject_name`, `cortex_history_summary` e `cortex_rag_chunk_count` ao ADK; a busca RAG considera os últimos turnos. `chunksCount` e `GET /api/ai/student/subjects` trazem a contagem real de fontes da disciplina. Aba "Secretaria e equipes" oculta para `student`. `401/403` no estudo mostram orientação de recarregar/janela anônima.
@@ -639,3 +639,19 @@ Nenhum `git push` foi executado.
 - `frontend/src/ConnectedPortal.tsx` e `frontend/src/GuardianProgressView.tsx`: nova aba **Acompanhamento Pedagógico**, seletor de dependente com matrículas ativas, cartões agrupados por disciplina e estado vazio informativo. `connected-portal.css` mantém a paleta Navy/Ciano/Branco e os cartões responsivos.
 - `docs/ui-feature-map.md` registra a navegação e os limites de acesso. `backend/test/integration.test.mjs` cobre registros liberados, ausência de transcrição bruta e `403` para conta sem vínculo, matrícula inativa ou perfil sem papel de responsável.
 - **Portão verificado:** `npm run build && npm test` em `backend/` (**25/25 testes aprovados**); `npm run build` em `frontend/`; `git diff --check` limpo. Inspeção visual com fixture sintética em `1280×680`, `900×700` e `390×844`: dois cartões renderizados e sem overflow horizontal (larguras de documento `1280`, `885` e `375` px, respectivamente). Nenhuma credencial ou dado real de estudante foi usado.
+
+## Etapa 22 — Hierarquia RBAC, Planos de Ação e Palco Interativo do Aluno (`dev`)
+
+### Reforma integrada
+
+- **ADK e perfis:** `root_agent` e o especialista direto reconhecem `admin`, `director`, `coordinator`, `teacher` e `student`; consultas operacionais de gestão seguem para a coordenação, enquanto estudantes e a simulação de aluno permanecem no fluxo socrático/anti-cola.
+- **RBAC e planos:** permissões de turma verificadas por `AccessService`; `director`/`coordinator` acessam indicadores, inteligência pedagógica e aprovação de feedback sem controles técnicos ou transcrição bruta; docentes ficam limitados às próprias turmas. `PedagogicalActionPlan` persiste título, objetivo, ações, responsável, prazo e estado, com migration incremental `202612050002_pedagogical_action_plans`.
+- **Escritório do aluno:** `OfficePixelCanvas` em modo `student` apresenta somente Recepção e Sala de Aula Socrática, com estado do Professor derivado da consulta real do chat, área retrátil, animação de trabalho e suporte a movimento reduzido. O palco não expõe salas técnicas, auditoria, modelos, tokens ou seeds.
+- **Escritório admin:** rótulos do roster podem quebrar linha e o conteúdo inicial do chat conserva altura/rolagem no layout fora de tela cheia.
+
+### Portões Onda 2–4
+
+- **ADK:** `compileall` passou; `unittest` **30/30**; avaliações conversacionais **8/8**; `run_seed_evals --all` encerrou com código `0`.
+- **Backend:** Prisma validado; build TypeScript passou; testes de RBAC, escopo de turma, planos, aprovação/guardian e estudo do aluno **26/26**.
+- **Frontend:** `npm run build` passou. Chrome/Playwright no ambiente local validou estudante e administrador em `1280×680`, `900×700` e `390×844`, sem overflow horizontal nem `pageerror`; no estudante confirmou o palco sem vazamento técnico e a transição visual de consulta ao acervo para próximo passo; no Escritório admin confirmou os oito agentes e o card inicial de Recepção sem corte no desktop.
+- **Raiz:** `git diff --check` verificado antes do fechamento local. Nenhum push foi executado.
