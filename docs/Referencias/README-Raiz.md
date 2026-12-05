@@ -20,82 +20,72 @@ Tags: #cortex/referencia #status/dev
 
 # Cortéx Instituto de Aprendizagem
 
-Plataforma acadêmica e de atendimento. Equipe: **Henry, Eduardo, Joelly, Eduarda, Danilo e Luna**.
+Plataforma acadêmica, tutoria socrática multiagente e atendimento escolar.
+Equipe: **Henry, Eduardo, Joelly, Eduarda, Danilo e Luna**.
 
-## Estado verificado — 26/11/2026
+---
 
-React/TypeScript/Vite com identidade visual aplicada, API NestJS/Prisma e PostgreSQL. Login, vínculos acadêmicos, agenda, comunicados e chamados são persistidos. A demonstração anterior permanece separada do portal integrado.
+## Estado Atual — 05/12/2026 (`dev` → `prod` · Pré-Piloto com Usuários)
 
-Atendimento: distribuição automática por disponibilidade e menor carga, histórico, reabertura, CSAT e indicadores de ciclos encerrados. Metas demonstrativas: primeira resposta em 4h úteis e resolução em 16h úteis, seg–sex 09–17h, Bahia, sem feriados.
+Base técnica consolidada e validada localmente em **`dev`**, pronta para a etapa de **homologação com usuários reais em `prod`** antes da promoção final para **`main`**.
 
-**Nova entrega:** equipes Centro/Norte, hierarquia com diretor, consultas e métricas por equipe, cadastro de aluno com vínculo pendente de aprovação ADMIN, encaminhamento de dois dias úteis e transferência administrativa. [Relatório e limites](docs/equipes-secretaria-2026-10-11.md).
+### Arquitetura por Responsabilidade
 
-Pendente: metas/feriados editáveis, SLA de todo o backlog, convites de funcionários e documentos oficiais. A secretaria emite registros textuais demonstrativos. Sem deploy público.
-## Guias
+- **`frontend/` (`127.0.0.1:5173`)** — React + TypeScript + Vite com design system **Dark Tech zero-warm** (`cortex-tokens.css`) e app-shell **Mobile-First + PWA** (`manifest.webmanifest`, barra inferior `< 768px`, alvos `>= 44px`, zero overflow horizontal em `1280×680`, `900×700` e `390×844`):
+  - **Visão do Aluno (`StudentStudyView.tsx`):** chat socrático por disciplina, chips `Fonte verificada #id` (sanitizados contra UUIDs crus), caderno NotebookLM, palco 2D compacto (Recepção + Sala 04) com transição de estado (`Pronto para o próximo passo!` / `Aguardando sua dúvida`) e envio de dúvida ao docente.
+  - **Escritório Virtual 2D (`CortexOffice.tsx` + `OfficePixelCanvas.tsx`):** renderização 60 FPS com 8 agentes em pixel-art, `Modo Admin` conectado a `StudentStudyRecord` reais, `Simular Aluno`, console `#teste1`–`#teste5` e stream **SSE** com heartbeat (`15s`) + reconexão automática (`Ao vivo` / `Reconectando...`).
+  - **Docente & Gestão (`TeacherDashboard.tsx`, `PedagogicalManagementDashboard.tsx`):** Resumo Pedagógico da Turma (IA) sem chat bruto, revisão humana na Sala 03 Customer (`pendente_revisao` → `liberado_responsavel`) e CRUD de `PedagogicalActionPlan`.
+  - **Painel do Responsável (`GuardianProgressView.tsx`):** acompanhamento fluido no celular exibindo apenas registros liberados dos dependentes vinculados, com bloqueio de transcrição bruta.
+- **`backend/` (`127.0.0.1:3001`)** — NestJS + Prisma + PostgreSQL (`54329`) atuando como **Single Writer** do banco:
+  - Autenticação por cookie `httpOnly` (`cortex_session`), `X-CSRF-Token`, validação de `Origin` e **RBAC segregado** (`admin`, `director`, `coordinator`, `teacher`, `student`, `guardian`, `support`).
+  - Ponte segura servidor-a-servidor com o ADK (`ai-bridge.ts`, `office-telemetry.ts`, `/internal/ai/*`), proteção anti-UUID/anti-cola, persistência de `StudentStudyRecord` / `LearningGap` / `PedagogicalActionPlan` e contingência determinística (Nível 4).
+  - Ingestão multimodal de acervo RAG (`rag-ingest.ts`) de até **20 MB** com detecção MIME, fatiamento (`900–1200` caracteres) e sonda cacheada do NotebookLM (`< 1s`).
+- **`ai-agent/` (`127.0.0.1:8000`)** — Python Google ADK com orquestração multiagente e **cascata resiliente em 4 níveis**:
+  1. **Nível 1:** Cloud Primário (`gemini-flash-latest`) com loop `ala1_tutoria_flow` (`security_agent` → `customer_agent` → `professor_agent` ↔ `supervisor_agent`), roteamento direto (`direct_specialist_agent`, `ingest_agent`, `personas_agent`, `bugger_agent`) e ferramentas pedagógicas.
+  2. **Nível 2:** Cloud Backup (`gemini-flash-lite-latest`) automático em `429`/`503` (com retry curto para picos transientes `503`).
+  3. **Nível 3:** Contingência Offline Local (`local_ollama_agent` via Ollama) mantendo histórico recente e blindagem anti-UUID.
+  4. **Nível 4:** Contingência Determinística sem IA no NestJS.
+- **`docs/` e `scripts/`** — Vault oficial do Obsidian em `docs/` (**`00-Cortex-Brain-MOC.md`**, **`Mapa-Arquitetura-Cortex.canvas`**, **`Templates/`**, **`evidencias/`**, **`Referencias/`**), coleção Postman v2.1 (`docs/postman/`), sincronizador do cofre (`scripts/sync-obsidian-vault.mjs`) e simulador de tráfego SSE ao vivo (`scripts/simulate-live-office.mjs`).
+
+---
+
+## Validações Recentes & Próximo Passo (Piloto Real)
+
+- **Portões Automatizados & Simulação Ao Vivo:**
+  - **`ai-agent/`:** `compileall` OK, `unittest` **32/32**, avaliações conversacionais **9/9** e `run_seed_evals --all` **5/5** (`#teste1`–`#teste5`).
+  - **`backend/`:** TypeScript build + suítes integradas **28/28** PASS (RBAC, vínculo turma/responsável, Planos de Ação, estudo do aluno e heartbeat SSE).
+  - **`frontend/`:** build Vite OK + auditoria estrita de paleta **zero cores quentes**.
+  - **Estresse SSE Ao Vivo (`simulate-live-office.mjs`):** `6/6` turnos (`100%`), `43` eventos `origin: "student_portal"`, `p50 = 7.45s`, `p95 = 18.52s`, `0` vazamentos de UUID/PII.
+  - **Bateria Chromium Sem Mocks (`Personas A–G`):** `7/7` PASS em `1280×680`, `900×700` e `390×844` sem overflow horizontal nem erros de página.
+- **Próximo Passo Principal (`prod`):** conduzir piloto guiado com usuários reais (**alunos 2º EM**, **professores** e **coordenação/responsáveis**), registrar evidências em `docs/evidencias/` via Obsidian e iterar em **P1 Lógica → P2 Latência (`p95`) → P3 Design/UX** antes de promover para **`main`**.
+- **Ainda Pendente antes da `main`:** conclusão da validação com usuários reais em `prod`, embeddings vetoriais nativos/`pgvector` HNSW (busca atual é lexical sobre `RagDocumentChunk`), recuperação de senha e deploy público.
+
+---
+
+## Guias do Repositório
 
 | Guia | Conteúdo |
 |---|---|
-| [Índice](docs/README.md) | Evidências e ordem de leitura |
-| [VS Code](COMECE-AQUI.md) | Workspace e execução |
-| [Backend](backend/README.md) | Preparo, migrações, contas e endpoints |
-| [Entidades e permissões](docs/equipes-entidades-permissoes.md) | Modelo atual e evolução de equipes |
-| [Plano de 90 dias](docs/plano-90-dias.md) | Marcos, responsáveis propostos e indicadores |
-| [Fluxo Git](docs/fluxo-git.md) | dev → prod (validação) → main |
-| [Estrutura](docs/estrutura-do-projeto.md) | Onde editar |
-| [Identidade visual](docs/marca/direcao-visual.md) | Marca e tipografia |
-| [Operação](docs/operacao-metricas-2026-10-11.md) | Métricas e evidências anteriores |
+| [Mapa Central (Obsidian MOC)](docs/00-Cortex-Brain-MOC.md) | Índice neural completo de arquitetura, evidências e referências |
+| [Canvas Arquitetural](docs/Mapa-Arquitetura-Cortex.canvas) | Diagrama Cérebro Tech (Frontend, NestJS, ADK e PostgreSQL) |
+| [Registro de Evolução](docs/OFFICE_PROGRESS.md) | Etapas 0–25, métricas, portões e evidências detalhadas |
+| [Mapa de UI](docs/ui-feature-map.md) | Telas, perfis, PWA mobile-first e estados SSE |
+| [Cortex Brain](docs/ARCHITECTURE_BRAIN.md) | Guardrail pré-LLM e hub de contexto |
+| [Postman & Stress SSE](docs/postman/README.md) | Coleção API + `scripts/simulate-live-office.mjs` |
+| [Fluxo Git](docs/fluxo-git.md) | `dev` → `prod` (validação) → `main` |
+| [Backend](backend/README.md) | Preparo, migrações Prisma, contas e endpoints |
+| [Agente ADK](ai-agent/README.md) | Ambiente Python, cascata Gemini/Ollama e evals |
+| [Frontend](frontend/README.md) | Vite, build e estrutura da interface |
 
-## Execução
+---
 
-Abra [Cortex.code-workspace](Cortex.code-workspace). Em máquina nova, siga o [preparo da API](backend/README.md) e execute `pnpm --dir frontend install --frozen-lockfile`.
+## Execução Local
 
-No Windows já preparado, use `scripts\menu_cortex.bat`: escolha iniciar site/API, painel de IA ou tudo junto e o menu abrirá as interfaces no navegador padrão do Windows. O painel de IA requer o ambiente preparado e `GOOGLE_API_KEY` configurada em `ai-agent\cortex_agent\.env`; consulte [guia do agente](ai-agent/README.md). O menu também mostra o estado das portas e permite encerrar os serviços reconhecidos.
-
-Para iniciar somente o site integrado e API pela raiz:
-
-```powershell
-.\scripts\iniciar-integracao.ps1
-```
-
-Acesse http://127.0.0.1:5173; Vite encaminha `/api` para a porta 3001. O painel de IA fica em http://127.0.0.1:8000. Banco local preparado: 54329. O menu reconhece serviços Cortéx já ativos e não cria instâncias duplicadas; portas de processos não reconhecidos não são reutilizadas nem encerradas. A opção de parada encerra apenas serviços identificados; o PostgreSQL e os dados permanecem. Operações em andamento podem ser interrompidas. Live Server não substitui a API/Vite nos fluxos integrados.
-
-Credenciais fictícias somente em `.local-data/ACESSOS.md`. Não publicar `.env`, tokens, senhas ou dados reais.
-
-## Validação e limites
-
-Em `backend`: `npm run build`, `npm test`, `npm run test:support`, `npm run test:operations`. Interface com serviços ativos: `npm run test:ui`, `npm run test:communications:ui`, `npm run test:support:ui`. Frontend pela raiz: `pnpm --dir frontend build`.
-
-Esta entrega passou em 33 testes HTTP/operação/hierarquia e quatro suítes de interface. Consulte o relatório para cobertura e limitações. Novos comandos: `npm run test:teams` e `npm run test:teams:ui` em backend.
-
-IA integrada ao portal implementada nas Ondas A–H. Antes de usar, aplique as
-migrations e configure os segredos locais do ADK/NestJS; a execução live com
-Gemini ainda não foi validada nesta rodada. Recuperação de senha, captação
-persistida adicional e deploy público permanecem pendentes. O [README anterior](docs/readme-historico-2026-10-11.md) foi preservado como registro histórico.
-
-## IA e ferramentas docentes
-
-**Implementado:** disciplinas e referências externas NotebookLM; feed e respostas
-docentes; planos de aula que permanecem rascunhos até a revisão/publicação
-explícita; acervo de trechos por disciplina; registro de `duvida_recorrente`,
-`tentativa_cola` e `erro_conceitual`; diagnóstico persistido da turma; subagentes
-Google ADK e aba **Acervo e IA** conectada ao portal. As respostas recebem
-contexto autorizado de turma/disciplina e apresentam IDs de trechos recuperados.
-
-A ingestão local aceita texto colado e arquivos `.txt`/`.md` de até 64 KB
-(16.000 caracteres). A busca atual é lexical sobre texto; `embeddingJson` fica
-preparado sem exigir `pgvector` ou HNSW. O link NotebookLM é somente uma referência
-externa e não é importado/indexado automaticamente. Planos gerados continuam
-sugestões para revisão docente.
-
-Para habilitar localmente, aplique `npm run db:migrate` em `backend` e configure
-`CORTEX_INTERNAL_TOKEN` com o mesmo segredo em `backend/.env` e
-`ai-agent/cortex_agent/.env`; configure `GOOGLE_API_KEY` no ambiente do ADK.
-O menu `scripts\\menu_cortex.bat` mantém a inicialização do ADK em
-`http://127.0.0.1:8000`; o NestJS faz a ponte servidor-a-servidor e o navegador
-não acessa o ADK diretamente. Detalhes e rotas estão no
-[guia do backend](backend/README.md) e [guia do agente](ai-agent/README.md).
-
-**Ainda pendente:** validação live com credenciais reais, ingestão nativa de PDF
-ou NotebookLM, embeddings e busca vetorial/pgvector-HNSW, recuperação de senha e
-deploy público. O protótipo antigo de IA/RAG em outra branch continua sendo
-apenas referência histórica.
+1. Abra [Cortex.code-workspace](Cortex.code-workspace).
+2. Configure `backend/.env` (com `DATABASE_URL` na porta `54329` e `CORTEX_INTERNAL_TOKEN`) e `ai-agent/cortex_agent/.env` (`GOOGLE_API_KEY`, `OLLAMA_API_BASE` e o mesmo `CORTEX_INTERNAL_TOKEN`), e aplique `npm run db:migrate` em `backend/`.
+3. No Windows, execute `scripts\menu_cortex.bat` (ou `.\scripts\iniciar-integracao.ps1`) para subir os serviços reconhecidos nas portas padrão:
+   - **Frontend (Vite):** `http://127.0.0.1:5173`
+   - **Backend (NestJS):** `http://127.0.0.1:3001`
+   - **Agente ADK:** `http://127.0.0.1:8000`
+   - **PostgreSQL:** `54329`
+4. Credenciais fictícias de desenvolvimento ficam apenas em `.local-data/ACESSOS.md`. **Nunca** publicar `.env`, chaves, tokens ou dados reais de estudantes.
