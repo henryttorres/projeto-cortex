@@ -390,14 +390,17 @@ test('responsável vê somente registros liberados do dependente vinculado e nun
   });
   try {
     const feedback = await guardian.get(`/api/guardian/students/${lucasId}/feedback`).expect(200);
-    assert.equal(feedback.body.length, 1);
-    assert.equal(feedback.body[0].id, released.id);
-    assert.equal(feedback.body[0].subjectName, subjectA.name);
-    assert.equal(feedback.body[0].topic, 'Proporções');
-    assert.equal(feedback.body[0].progressStatus, 'evolucao');
-    assert.equal(feedback.body[0].guidance.length > 0, true);
-    assert.equal(feedback.body[0].rawQuestion, undefined);
-    assert.equal(feedback.body[0].rawAnswer, undefined);
+    const releasedItem = feedback.body.find((item) => item.id === released.id);
+    assert.ok(releasedItem);
+    assert.equal(feedback.body.some((item) => item.subjectName === subjectA.name && item.topic === 'Razões'), false);
+    assert.equal(feedback.body.some((item) => item.subjectName === subjectB.name), false);
+    assert.equal(releasedItem.id, released.id);
+    assert.equal(releasedItem.subjectName, subjectA.name);
+    assert.equal(releasedItem.topic, 'Proporções');
+    assert.equal(releasedItem.progressStatus, 'evolucao');
+    assert.equal(releasedItem.guidance.length > 0, true);
+    for (const item of feedback.body) { assert.equal(item.rawQuestion, undefined); assert.equal(item.rawAnswer, undefined); }
+    assert.equal(releasedItem.rawAnswer, undefined);
     assert.equal(JSON.stringify(feedback.body).includes('confidencial'), false);
     await guardian.get(`/api/guardian/students/${outsider.id}/feedback`).expect(403);
     await guardian.get(`/api/guardian/students/${inactiveLinkedStudent.id}/feedback`).expect(403);

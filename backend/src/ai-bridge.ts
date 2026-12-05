@@ -507,7 +507,7 @@ export class AiBridgeController {
           'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
           ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
         ].join('\n\n')
-        : 'Sem IA: nenhum trecho relevante foi encontrado no acervo desta disciplina.';
+        : 'Sem IA: não encontrei evidência no acervo desta disciplina sobre esse tema. Consulte o Caderno NotebookLM oficial da disciplina.';
       provenance = {
         sourceMode: 'deterministic_no_ai',
         modelUsed: 'none',
@@ -659,13 +659,16 @@ export class AiBridgeController {
     const isGreetingOrMeta = isStudentGreetingOrMetaMessage(dto.message);
     const isBroadOverview = isBroadSubjectOverviewQuery(dto.message, subject.name);
     const isContinuationWithHistory = history.length > 0 && CONTINUATION_PHRASE_RE.test(dto.message.trim());
+    const ragQueryText = isContinuationWithHistory
+      ? [...history.slice(-4).map(item => item.text.slice(0, 320)), dto.message].join('\n')
+      : dto.message;
     const [searchedChunks, totalChunks, recentStudentGaps] = await Promise.all([
       isGreetingOrMeta
         ? Promise.resolve([])
         : searchRagChunks(this.db, {
           classId: subject.classId,
           subjectId: subject.id,
-          query: [...history.slice(-4).map(item => item.text.slice(0, 320)), dto.message].join('\n'),
+          query: ragQueryText,
           limit: 8,
         }),
       this.db.ragDocumentChunk.count({ where: { classId: subject.classId, subjectId: subject.id } }),

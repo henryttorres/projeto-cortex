@@ -471,30 +471,40 @@ class CascadingGemini(BaseLlm):
         if _is_model_in_cooldown(fallback_model.model):
             logger.info("Modelo backup %s em cooldown recente; tentando verificacao rapida.", fallback_model.model)
 
-        try:
-            t1 = time.perf_counter()
-            responses = await self._collect_tier(
-                fallback_model,
-                fallback_vertex,
-                use_vertex,
-                llm_request,
-                stream,
-                timeout_s=12.0,
-            )
-            elapsed_lite = time.perf_counter() - t1
-        except Exception as fallback_error:
-            if not is_retryable_model_error(fallback_error):
-                raise
-            logger.warning(
-                "Modelo backup %s indisponivel (%s code=%s msg=%s); acionando contingencia local.",
-                GEMINI_FALLBACK_MODEL,
-                type(fallback_error).__name__,
-                getattr(fallback_error, "code", getattr(fallback_error, "status_code", None)),
-                str(fallback_error)[:220],
-            )
-            raise CloudModelsUnavailable(
-                f"{GEMINI_PRIMARY_MODEL} e {GEMINI_FALLBACK_MODEL} estao indisponiveis."
-            ) from fallback_error
+        for attempt in range(2):
+            try:
+                t1 = time.perf_counter()
+                responses = await self._collect_tier(
+                    fallback_model,
+                    fallback_vertex,
+                    use_vertex,
+                    llm_request,
+                    stream,
+                    timeout_s=12.0,
+                )
+                elapsed_lite = time.perf_counter() - t1
+                break
+            except Exception as fallback_error:
+                if not is_retryable_model_error(fallback_error):
+                    raise
+                if attempt == 0 and not isinstance(fallback_error, (TimeoutError, asyncio.TimeoutError)):
+                    logger.info(
+                        "Modelo backup %s com erro transitorio (%s); aguardando 1.2s para nova tentativa.",
+                        GEMINI_FALLBACK_MODEL,
+                        type(fallback_error).__name__,
+                    )
+                    await asyncio.sleep(1.2)
+                    continue
+                logger.warning(
+                    "Modelo backup %s indisponivel (%s code=%s msg=%s); acionando contingencia local.",
+                    GEMINI_FALLBACK_MODEL,
+                    type(fallback_error).__name__,
+                    getattr(fallback_error, "code", getattr(fallback_error, "status_code", None)),
+                    str(fallback_error)[:220],
+                )
+                raise CloudModelsUnavailable(
+                    f"{GEMINI_PRIMARY_MODEL} e {GEMINI_FALLBACK_MODEL} estao indisponiveis."
+                ) from fallback_error
 
         if usage:
             usage.use_gemini_lite()
