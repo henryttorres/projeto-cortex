@@ -29,7 +29,7 @@ Base técnica consolidada e validada localmente em **`dev`**, pronta para a etap
 
 ---
 
-## Validações Recentes & Próximo Passo (Piloto Real)
+## Validações Recentes & Etapa de Piloto (`prod` · Trust Score)
 
 - **Portões Automatizados & Simulação Ao Vivo:**
   - **`ai-agent/`:** `compileall` OK, `unittest` **32/32**, avaliações conversacionais **9/9** e `run_seed_evals --all` **5/5** (`#teste1`–`#teste5`).
@@ -37,8 +37,22 @@ Base técnica consolidada e validada localmente em **`dev`**, pronta para a etap
   - **`frontend/`:** build Vite OK + auditoria estrita de paleta **zero cores quentes**.
   - **Estresse SSE Ao Vivo (`simulate-live-office.mjs`):** `6/6` turnos (`100%`), `43` eventos `origin: "student_portal"`, `p50 = 7.45s`, `p95 = 18.52s`, `0` vazamentos de UUID/PII.
   - **Bateria Chromium Sem Mocks (`Personas A–G`):** `7/7` PASS em `1280×680`, `900×700` e `390×844` sem overflow horizontal nem erros de página.
-- **Próximo Passo Principal (`prod`):** conduzir piloto guiado com usuários reais (**alunos 2º EM**, **professores** e **coordenação/responsáveis**), registrar evidências em `docs/evidencias/` via Obsidian e iterar em **P1 Lógica → P2 Latência (`p95`) → P3 Design/UX** antes de promover para **`main`**.
+- **Próximo Passo Principal (`prod` — Validação com Usuários & Aprimoramento de Trust Score):**
+  - Conduzir piloto guiado com usuários reais (**alunos 2º EM**, **professores** e **coordenação/responsáveis**) medindo sinais práticos de confiança (**Trust Score**): clareza da tutoria socrática sem gabarito pronto, abstenção honesta fora do acervo, compreensão dos selos de proveniência da IA, segurança na revisão humana da Sala 03 (`liberado_responsavel`), isolamento RBAC/LGPD e impacto da latência (`p95 = 18.52s`).
+  - Registrar evidências em `docs/evidencias/` via Obsidian (`Basico-Cortex` / `Acervo-Docente`) e iterar em **P1 Lógica → P2 Latência (`p95`) → P3 Design/UX** antes de promover para **`main`**.
 - **Ainda Pendente antes da `main`:** conclusão da validação com usuários reais em `prod`, embeddings vetoriais nativos/`pgvector` HNSW (busca atual é lexical sobre `RagDocumentChunk`), recuperação de senha e deploy público.
+
+---
+
+## Linha do Tempo por Data de Commit
+
+| Data | Commits-Chave | Marco Consolidado | Branch |
+|---|---|---|---|
+| `11/10/2026` | `6a9b758`, `03b15d5` | Portal escolar integrado (React/Vite + NestJS/Prisma/PostgreSQL), agenda, comunicados, chamados SLA/CSAT, equipes Centro/Norte e secretaria escolar | `main` (estável) |
+| `26/11/2026` | `9f2d8b1`..`f301c00` | Base do agente Google ADK, painel docente (`Subject`, acervo RAG inicial, planos de aula rascunho), automação local e fluxo Git `dev → prod → main` | `dev` |
+| `28/11/2026` | `745e47a`..`1523a53` | Escritório Virtual 2D em pixel-art, telemetria SSE, cascata IA em 4 níveis (`Gemini` → `Gemini Lite` → `Ollama` → `Determinístico`) com proveniência explícita e 1ª promoção para `prod` | `dev` → `prod` |
+| `04/12/2026` | `6e0bf51`..`10d7938` | Portal do Aluno (`StudentStudyView`), ponte SSE ao vivo (`student_portal`), registros estruturados Sala 03 Customer, resumo docente e Painel do Responsável (`GuardianProgressView`) | `dev` |
+| `05/12/2026` | `946411b`..`166d674` | RBAC pedagógico (`PedagogicalActionPlan`), Ondas 1–4 de blindagem (anti-UUID, anti-cola, isolamento RAG, retry `503`), coleção Postman + stress SSE (`p50 7.45s` / `p95 18.52s`), Mobile-First PWA, bateria `Personas A–G`, Obsidian Vault (`00-Cortex-Brain-MOC` + `Mapa-Arquitetura-Cortex.canvas`) e promoção para `prod` | `dev` → `prod` |
 
 ---
 
