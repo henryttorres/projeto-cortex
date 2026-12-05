@@ -8,6 +8,7 @@ import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
 import { searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
+import { OfficeTelemetryService, type StudentStudyTelemetryMetadata } from './office-stream.service';
 
 export class AiAssistDto {
   @IsUUID('4') classId!: string;
@@ -139,6 +140,28 @@ function gapKindFromAdkEvent(value: unknown): StudentGapKind | null {
   const delta = isRecord(actions.stateDelta) ? actions.stateDelta : isRecord(actions.state_delta) ? actions.state_delta : {};
   const meta = isRecord(value.customMetadata) ? value.customMetadata : isRecord(value.custom_metadata) ? value.custom_metadata : delta;
   return meta.learningGapKind === 'tentativa_cola' || meta.learningGapKind === 'erro_conceitual' ? meta.learningGapKind : null;
+}
+
+type AdkOfficeTrace = { room: string; status: string; details: string; timestamp: string };
+
+function isAdkOfficeTrace(value: unknown): value is AdkOfficeTrace {
+  return isRecord(value)
+    && typeof value.room === 'string'
+    && typeof value.status === 'string'
+    && typeof value.details === 'string'
+    && typeof value.timestamp === 'string';
+}
+
+function officeTraceFromAdkEvent(value: unknown): AdkOfficeTrace[] {
+  if (!isRecord(value)) return [];
+  const actions = isRecord(value.actions) ? value.actions : {};
+  const stateDelta = isRecord(actions.stateDelta)
+    ? actions.stateDelta
+    : isRecord(actions.state_delta)
+      ? actions.state_delta
+      : {};
+  if (!Array.isArray(stateDelta.office_trace)) return [];
+  return stateDelta.office_trace.filter(isAdkOfficeTrace);
 }
 
 @Injectable()
@@ -278,7 +301,11 @@ export class AiInternalGuard implements CanActivate {
 export class AiBridgeController {
   private readonly logger = new Logger(AiBridgeController.name);
 
-  constructor(private readonly db: PrismaService, private readonly access: AccessService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly access: AccessService,
+    private readonly telemetry: OfficeTelemetryService,
+  ) {}
 
   private async requestAdk(url: string, init: RequestInit) {
     let response: Response;
@@ -306,7 +333,12 @@ export class AiBridgeController {
     message: string;
     state: Record<string, unknown>;
     chunks: Array<{ id: string; title: string; sourceName: string; chunkIndex: number; content: string }>;
-  }): Promise<{ answer: string; provenance: AiSourceMetadata; learningGapKind: StudentGapKind | null }> {
+  }): Promise<{
+    answer: string;
+    provenance: AiSourceMetadata;
+    learningGapKind: StudentGapKind | null;
+    officeTrace: AdkOfficeTrace[];
+  }> {
     const { userId, chunks } = input;
     const baseUrl = (process.env.CORTEX_ADK_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
     const sessionId = randomUUID();
@@ -319,6 +351,8 @@ export class AiBridgeController {
     let answer = '';
     let provenance: AiSourceMetadata | null = null;
     let learningGapKind: StudentGapKind | null = null;
+    const officeTrace: AdkOfficeTrace[] = [];
+    const seenTraceEntries = new Set<string>();
     try {
       const createResponse = await this.requestAdk(sessionUrl, {
         method: 'POST',
@@ -362,6 +396,12 @@ export class AiBridgeController {
         }
         provenance = aiSourceFromAdkEvent(event) || provenance;
         learningGapKind = gapKindFromAdkEvent(event) || learningGapKind;
+        for (const trace of officeTraceFromAdkEvent(event)) {
+          const key = JSON.stringify(trace);
+          if (seenTraceEntries.has(key)) continue;
+          seenTraceEntries.add(key);
+          officeTrace.push(trace);
+        }
         const text = adkEventText(event);
         if (event.partial === true && text) {
           partialBuffer += text;
@@ -404,7 +444,7 @@ export class AiBridgeController {
     }
     if (failure !== undefined && provenance?.sourceMode !== 'deterministic_no_ai') throw failure;
     if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
-    return { answer: sanitizeStreamCloseText(answer), provenance, learningGapKind };
+    return { answer: sanitizeStreamCloseText(answer), provenance, learningGapKind, officeTrace };
   }
 
   @Post('assist')
@@ -522,6 +562,7 @@ export class AiBridgeController {
 
   @Post('student/study')
   async studentStudy(@Body() dto: AiStudentStudyDto, @Req() req: AuthRequest) {
+    const startedAt = Date.now();
     this.requireStudent(req);
     const subject = await this.db.subject.findUnique({
       where: { id: dto.subjectId },
@@ -561,6 +602,38 @@ export class AiBridgeController {
     const retrievedContext = chunks.length
       ? chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relevante foi encontrado no acervo desta disciplina.';
+    const runId = randomUUID();
+    const topic = chunks[0]?.title || subject.name;
+    const telemetryContext = {
+      classId: subject.classId,
+      studentId: student.id,
+      subjectId: subject.id,
+      subjectName: subject.name,
+      topic,
+    };
+    const timestamp = () => new Date().toISOString();
+    this.telemetry.publish(subject.classId, {
+      type: 'student.study.started',
+      runId,
+      subjectId: subject.id,
+      room: 'reception',
+      status: 'RUNNING',
+      details: 'Tutoria iniciada pelo Portal do Aluno.',
+      timestamp: timestamp(),
+      origin: 'student_portal',
+      metadata: { ...telemetryContext, pedagogicalStatus: 'processing' },
+    });
+    this.telemetry.publish(subject.classId, {
+      type: 'room.transition',
+      runId,
+      subjectId: subject.id,
+      room: 'reception',
+      status: 'ROUTED',
+      details: 'Solicitação do Portal do Aluno encaminhada para tutoria.',
+      timestamp: timestamp(),
+      origin: 'student_portal',
+      metadata: { ...telemetryContext, pedagogicalStatus: 'processing' },
+    });
     const message = [
       `Contexto verificado: perfil=student; turma=${subject.classId}; disciplina=${subject.name} (${subject.id}).`,
       `Responda exclusivamente dentro da disciplina ${subject.name}; pedidos abertos como "me dê um exemplo" continuam o último assunto do histórico, nunca trocam de disciplina ou tema.`,
@@ -571,32 +644,53 @@ export class AiBridgeController {
       `Histórico recente:\n${historySummary || 'Primeira pergunta desta conversa.'}`,
       `Pergunta do estudante:\n${dto.message}`,
     ].join('\n\n');
-    const turn = await this.runAdkTurn({
-      userId: req.principal.id,
-      message,
-      chunks: acervo,
-      state: {
-        cortex_user_id: req.principal.id,
-        cortex_profile: 'student',
-        cortex_subject_name: subject.name,
-        cortex_history_summary: historySummary,
-        cortex_rag_chunk_count: totalChunks,
-        turn_count: history.filter(item => item.role === 'user').length,
-        cortex_role: 'student',
-        cortex_class_id: subject.classId,
-        cortex_subject_id: subject.id,
-        cortex_student_id: student.id,
-        cortex_query: dto.message,
-        cortex_rag_context: retrievedContext,
-        cortex_rag_seeded: chunks.length > 0,
-        cortex_notebooklm_url: notebookLmUrl,
-        verified_chunk_ids: chunks.map(chunk => chunk.id),
-        verified_acervo_chunks: acervo,
-      },
-    });
+    let turn: Awaited<ReturnType<AiBridgeController['runAdkTurn']>>;
+    try {
+      turn = await this.runAdkTurn({
+        userId: req.principal.id,
+        message,
+        chunks: acervo,
+        state: {
+          cortex_user_id: req.principal.id,
+          cortex_profile: 'student',
+          cortex_subject_name: subject.name,
+          cortex_history_summary: historySummary,
+          cortex_rag_chunk_count: totalChunks,
+          turn_count: history.filter(item => item.role === 'user').length,
+          cortex_role: 'student',
+          cortex_class_id: subject.classId,
+          cortex_subject_id: subject.id,
+          cortex_student_id: student.id,
+          cortex_query: dto.message,
+          cortex_rag_context: retrievedContext,
+          cortex_rag_seeded: chunks.length > 0,
+          cortex_notebooklm_url: notebookLmUrl,
+          verified_chunk_ids: chunks.map(chunk => chunk.id),
+          verified_acervo_chunks: acervo,
+        },
+      });
+    } catch (error) {
+      this.telemetry.publish(subject.classId, {
+        type: 'student.study.failed',
+        runId,
+        subjectId: subject.id,
+        room: 'reception',
+        status: 'FAILED',
+        details: 'A tutoria do Portal do Aluno não foi concluída.',
+        timestamp: timestamp(),
+        origin: 'student_portal',
+        metadata: {
+          ...telemetryContext,
+          pedagogicalStatus: 'failed',
+          latencyMs: Date.now() - startedAt,
+        },
+      });
+      throw error;
+    }
     const { provenance } = turn;
     const answer = stripCitationArtifacts(turn.answer);
     const gapKind = turn.learningGapKind ?? detectStudentGapKind(dto.message);
+    let learningGapPersisted = false;
     if (gapKind) {
       try {
         await this.db.learningGap.create({
@@ -611,11 +705,49 @@ export class AiBridgeController {
               : 'Possível erro conceitual identificado durante o estudo guiado.',
           },
         });
+        learningGapPersisted = true;
       } catch (error) {
         this.logger.warn(`Falha ao registrar LearningGap (${error instanceof Error ? error.message : 'erro'}).`);
       }
     }
     const abstained = /\b(n[aã]o encontrei|n[aã]o disp[oõ]e|fora do acervo|sem respaldo|n[aã]o h[aá] (?:trechos|evid[eê]ncia)|n[aã]o temos)\b/i.test(answer);
+    const blocked = turn.officeTrace.some(trace => trace.status === 'BLOCKED');
+    const pedagogicalStatus: StudentStudyTelemetryMetadata['pedagogicalStatus'] = blocked
+      ? 'blocked'
+      : chunks.length === 0 || abstained
+        ? 'evidence_missing'
+        : 'answered';
+    const metadata = {
+      ...telemetryContext,
+      pedagogicalStatus,
+      modelUsed: provenance.modelUsed,
+      latencyMs: Date.now() - startedAt,
+      ...(gapKind ? { learningGap: { kind: gapKind, persisted: learningGapPersisted } } : {}),
+    };
+    for (const trace of turn.officeTrace) {
+      if (trace.room === 'reception' && trace.status === 'ROUTED') continue;
+      this.telemetry.publish(subject.classId, {
+        type: 'room.transition',
+        runId,
+        subjectId: subject.id,
+        ...trace,
+        origin: 'student_portal',
+        metadata,
+      });
+    }
+    this.telemetry.publish(subject.classId, {
+      type: blocked ? 'student.study.blocked' : 'student.study.completed',
+      runId,
+      subjectId: subject.id,
+      room: turn.officeTrace.find(trace => trace.status === 'BLOCKED')?.room || 'supervisor',
+      status: blocked ? 'BLOCKED' : 'COMPLETED',
+      details: blocked
+        ? 'Solicitação do Portal do Aluno bloqueada pela verificação de segurança.'
+        : 'Tutoria do Portal do Aluno concluída.',
+      timestamp: timestamp(),
+      origin: 'student_portal',
+      metadata,
+    });
     return {
       answer,
       citations: chunks.map(chunk => ({ id: chunk.id, title: chunk.title, sourceName: chunk.sourceName, chunkIndex: chunk.chunkIndex })),

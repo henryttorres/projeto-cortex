@@ -15,6 +15,18 @@ export interface IngestEventMeta {
   firstChunkId?: string;
 }
 
+export interface StudentStudyTelemetryMetadata {
+  classId: string;
+  studentId: string;
+  subjectId: string;
+  subjectName: string;
+  topic: string;
+  pedagogicalStatus: 'processing' | 'answered' | 'evidence_missing' | 'blocked' | 'failed';
+  modelUsed?: string;
+  latencyMs?: number;
+  learningGap?: { kind: 'tentativa_cola' | 'erro_conceitual'; persisted: boolean };
+}
+
 export interface OfficeEvent {
   type: string;
   runId: string;
@@ -24,6 +36,8 @@ export interface OfficeEvent {
   status: string;
   details: string;
   timestamp: string;
+  origin?: 'student_portal';
+  metadata?: StudentStudyTelemetryMetadata;
   ingestMeta?: IngestEventMeta;
 }
 

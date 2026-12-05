@@ -63,6 +63,18 @@ type OfficeEvent = OfficeTrace & {
   runId: string;
   seedId?: string;
   subjectId?: string;
+  origin?: 'student_portal';
+  metadata?: {
+    classId: string;
+    studentId: string;
+    subjectId: string;
+    subjectName: string;
+    topic: string;
+    pedagogicalStatus: 'processing' | 'answered' | 'evidence_missing' | 'blocked' | 'failed';
+    modelUsed?: string;
+    latencyMs?: number;
+    learningGap?: { kind: 'tentativa_cola' | 'erro_conceitual'; persisted: boolean };
+  };
   ingestMeta?: IngestMeta;
   historical?: boolean;
 };
@@ -224,7 +236,9 @@ function isOfficeEvent(value: unknown): value is OfficeEvent {
     && typeof event.room === 'string'
     && typeof event.status === 'string'
     && typeof event.details === 'string'
-    && typeof event.timestamp === 'string';
+    && typeof event.timestamp === 'string'
+    && (event.origin === undefined || event.origin === 'student_portal')
+    && (event.metadata === undefined || (typeof event.metadata === 'object' && event.metadata !== null));
 }
 
 function eventTrace(trace: OfficeTrace, runId: string, seedId: string): OfficeEvent {
@@ -501,7 +515,7 @@ export default function CortexOffice({
       }
       if (!active) return;
       setEvents(previous => [...previous, payload].slice(-60));
-      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.completed', 'ingest.failed'].includes(payload.type);
+      const terminal = ['seed.completed', 'seed.failed', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.completed', 'ingest.failed', 'student.study.completed', 'student.study.blocked', 'student.study.failed'].includes(payload.type);
       setActiveRoom(terminal ? '' : payload.room);
       if (payload.type === 'ingest.started') {
         setSelectedAgentId('ingest');
@@ -516,7 +530,7 @@ export default function CortexOffice({
         void refreshState();
       }
     };
-    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.started', 'ingest.completed', 'ingest.fallback', 'ingest.failed'];
+    const eventTypes = ['seed.started', 'room.transition', 'seed.completed', 'seed.failed', 'chat.started', 'chat.completed', 'chat.failed', 'chat.deterministic', 'ingest.started', 'ingest.completed', 'ingest.fallback', 'ingest.failed', 'student.study.started', 'student.study.completed', 'student.study.blocked', 'student.study.failed'];
     for (const eventType of eventTypes) stream.addEventListener(eventType, receive);
     stream.onopen = () => { if (active) setStreamStatus('connected'); };
     stream.onerror = () => {
@@ -1219,6 +1233,7 @@ export default function CortexOffice({
                     <time>{new Date(ev.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time>
                     <span className="office-activity-drawer__room">{ev.room}</span>
                     <span className={`office-activity-drawer__status office-activity-drawer__status--${ev.status === 'BLOCKED' || ev.status === 'FAILED' ? 'alert' : ev.status === 'APPROVED' || ev.status === 'PASS' || ev.status === 'LOADED' || ev.status === 'PASSED' ? 'ok' : 'info'}`}>
+                      {ev.origin === 'student_portal' && <span className="office-activity-drawer__origin">Portal do Aluno</span>}
                       {ev.historical ? 'Histórico · ' : ''}{ev.status}
                     </span>
                     <span className="office-activity-drawer__details">{ev.historical ? `Histórico · ${ev.details}` : ev.details}</span>
