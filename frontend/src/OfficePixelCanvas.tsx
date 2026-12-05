@@ -89,7 +89,7 @@ const CHAR_NATURAL_FACING: Record<OfficeAgentId, 1 | -1> = {
 
 const WORLD_W = 1480;
 const WORLD_H = 920;
-const BUILDING_BOUNDS = { x: 185, y: 42, w: 1110, h: 862 };
+const BUILDING_BOUNDS = { x: 212, y: 98, w: 1056, h: 652 };
 const ATRIUM_Y = 411;
 const NAVY = '#0A192F';
 const NAVY_MID = '#102647';
@@ -97,6 +97,7 @@ const CYAN = '#00F0FF';
 const WHITE = '#FFFFFF';
 const OUTLINE = '#050C18';
 const ZOOM_MIN = 0.32;
+const FIT_ZOOM_MIN = 0.48;
 const ZOOM_MAX = 2.6;
 
 const TILE_FILES = [
@@ -1384,20 +1385,24 @@ export default function OfficePixelCanvas({
   }, [latestEvent?.runId, latestEvent?.timestamp, latestEvent?.type, latestEvent?.status]);
 
   const computeFitZoom = useCallback((w: number, h: number) => {
-    const topReserve = 58;
-    const padX = 24;
-    const padBottom = 14;
+    const topReserve = 46;
+    const padX = 12;
+    const padBottom = 8;
     const availW = Math.max(200, w - padX);
     const availH = Math.max(160, h - topReserve - padBottom);
-    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.min(availW / BUILDING_BOUNDS.w, availH / BUILDING_BOUNDS.h)));
+    const rawFit = Math.min(availW / BUILDING_BOUNDS.w, availH / BUILDING_BOUNDS.h);
+    const minFit = w < 420 ? ZOOM_MIN : FIT_ZOOM_MIN;
+    return Math.max(minFit, Math.min(ZOOM_MAX, rawFit));
   }, []);
 
   const fitToViewport = useCallback((w = viewRef.current.w, h = viewRef.current.h) => {
+    const topReserve = 46;
+    const padBottom = 8;
     const fitZoom = computeFitZoom(w, h);
     const cam = cameraRef.current;
     cam.zoom = fitZoom;
     cam.x = BUILDING_BOUNDS.x + BUILDING_BOUNDS.w / 2;
-    cam.y = BUILDING_BOUNDS.y + BUILDING_BOUNDS.h / 2 - 22 / fitZoom;
+    cam.y = BUILDING_BOUNDS.y + BUILDING_BOUNDS.h / 2 - (topReserve - padBottom) / (2 * fitZoom);
     setZoomLabel(`${Math.round(fitZoom * 100)}%`);
   }, [computeFitZoom]);
 
@@ -1495,6 +1500,7 @@ export default function OfficePixelCanvas({
     };
 
     syncCanvasSize();
+    const rafInit = window.requestAnimationFrame(() => syncCanvasSize());
     const ro = new ResizeObserver(() => syncCanvasSize());
     ro.observe(container);
 
@@ -2007,14 +2013,14 @@ export default function OfficePixelCanvas({
 
       const roomHeaderRects: RectBox[] = [];
       const fitRoomBadge = (rawLabel: string, cx: number, sy: number, maxPxW: number, accent: string) => {
-        const fontSize = cam.zoom < 0.58 ? 7.5 : 8.5;
+        const fontSize = cam.zoom < 0.56 ? 7 : cam.zoom < 0.68 ? 7.8 : 8.5;
         ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
         let label = rawLabel;
         const capW = Math.max(54, maxPxW - 4);
-        while (label.length > 6 && ctx.measureText(label).width + 14 > capW) {
+        while (label.length > 6 && ctx.measureText(label).width + 10 > capW) {
           label = `${label.slice(0, -2)}…`;
         }
-        const tw = Math.min(capW, Math.ceil(ctx.measureText(label).width) + 14);
+        const tw = Math.min(capW, Math.ceil(ctx.measureText(label).width) + 10);
         const rx = cx - tw / 2;
         const ry = sy - 9;
         r(ctx, '#091525', rx, ry, tw, 17, 0.92);
@@ -2027,13 +2033,13 @@ export default function OfficePixelCanvas({
         const sx = room.x * cam.zoom + offsetX + (room.w * cam.zoom) / 2;
         const labelWorldY = room.y < ATRIUM_Y ? room.y - 12 : room.y - 2;
         const sy = labelWorldY * cam.zoom + offsetY;
-        if (sy < 46 || sy > viewH - 10) continue;
+        if (sy < 38 || sy > viewH - 10) continue;
         fitRoomBadge(room.label, sx, sy, room.w * cam.zoom, room.accent);
       }
 
       const loungeSx = 672 * cam.zoom + offsetX;
       const loungeSy = (454 - 2) * cam.zoom + offsetY;
-      if (loungeSy >= 46 && loungeSy <= viewH - 10) {
+      if (loungeSy >= 38 && loungeSy <= viewH - 10) {
         fitRoomBadge('COPA & LOUNGE · PING-PONG', loungeSx, loungeSy, 300 * cam.zoom, CYAN);
       }
 
@@ -2128,6 +2134,7 @@ export default function OfficePixelCanvas({
     return () => {
       cancelled = true;
       drawLatest = null;
+      window.cancelAnimationFrame(rafInit);
       ro.disconnect();
       if (frameId) window.cancelAnimationFrame(frameId);
     };

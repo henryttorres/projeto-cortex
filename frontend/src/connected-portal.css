@@ -721,21 +721,22 @@
 .office-ingest-card__summary { margin: 0 !important; padding: .48rem .6rem; border-radius: 7px; background: rgba(7, 19, 36, 0.72); border: 1px solid rgba(88, 205, 210, 0.28); color: #eef6fc !important; font-size: .8rem !important; line-height: 1.44; }
 .office-ingest-card__cta { justify-self: start; padding: .42rem .75rem; border-radius: 8px; border: 1px solid #00f0ff; background: #00f0ff; color: #061423; font-size: .76rem; font-weight: 800; cursor: pointer; }
 .office-ingest-card__cta:hover:not(:disabled) { background: #58cdd2; border-color: #58cdd2; }
-.office-reception { display: grid; gap: .75rem; padding: .75rem; border-radius: 10px; border: 1px solid rgba(88, 205, 210, 0.34); background: #102640; }
-.office-reception__head { display: flex; align-items: flex-start; gap: .65rem; }
-.office-reception__head img { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; border-radius: 8px; border: 1px solid #58cdd2; background: #071324; }
-.office-reception__head > div > strong { display: block; color: #58cdd2; font-size: .84rem; margin-bottom: .15rem; }
+.office-reception { display: grid; gap: .45rem; padding: .52rem .62rem; border-radius: 10px; border: 1px solid rgba(88, 205, 210, 0.34); background: #102640; }
+.office-reception__head { display: flex; align-items: flex-start; gap: .5rem; }
+.office-reception__head img { width: 2rem; height: 2rem; flex: 0 0 auto; border-radius: 7px; border: 1px solid #58cdd2; background: #071324; }
+.office-reception__head > div > strong { display: block; color: #58cdd2; font-size: .78rem; margin-bottom: .1rem; }
 .office-reception__head p strong { display: inline; color: #ffffff; font-size: inherit; margin: 0; }
-.office-reception__head p { margin: 0; color: #eef6fc; font-size: .82rem; line-height: 1.42; }
-.office-reception__intents { display: grid; gap: .42rem; }
+.office-reception__head p { margin: 0; color: #eef6fc; font-size: .77rem; line-height: 1.32; }
+.office-reception__intents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
 .office-reception__intent {
   width: 100%;
-  padding: .48rem .7rem;
+  padding: .38rem .52rem;
   border-radius: 8px;
   border: 1px solid rgba(88, 205, 210, 0.38);
   background: #0a192f;
   color: #eef6fc;
-  font-size: .78rem;
+  font-size: .73rem;
+  line-height: 1.25;
   font-weight: 700;
   text-align: left;
   cursor: pointer;

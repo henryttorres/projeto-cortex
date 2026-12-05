@@ -1309,24 +1309,24 @@ export default function CortexOffice({
                 </article>)
                 : <section className="office-reception" aria-label="Recepção Guiada do Coordinator">
                   <div className="office-reception__head">
-                    <img src="/office/agents/coordinator-idle.webp" alt="Coordinator" width={40} height={40} />
+                    <img src="/office/agents/coordinator-idle.webp" alt="Coordinator" width={32} height={32} />
                     <div>
                       <strong>Coordinator · 01 Recepção</strong>
-                      <p>Olá! Sou o Coordinator da Recepção. Como podemos te ajudar hoje em <strong>{currentSubject?.name || 'sua disciplina'}</strong>?</p>
+                      <p>Como posso ajudar hoje em <strong>{currentSubject?.name || 'sua disciplina'}</strong>?</p>
                     </div>
                   </div>
                   <div className="office-reception__intents">
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('study')}>
-                      Tirar dúvida de estudo (Professor · Sala 04)
+                      Tirar dúvida · Sala 04
                     </button>
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('lesson_plan')}>
-                      Preparar plano de aula (Professor + Acervo)
+                      Plano de aula · Acervo
                     </button>
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('notebooklm')}>
-                      Explorar caderno NotebookLM &amp; Acervo (Customer · Sala 03)
+                      NotebookLM &amp; Fontes
                     </button>
                     <button type="button" className="office-reception__intent" disabled={chatPending || !selectedSubjectId} onClick={() => void handleReceptionShortcut('personas')}>
-                      Simular aluno / testar guardrails (Personas · Sala 05)
+                      Simular guardrails · QA
                     </button>
                   </div>
                 </section>}
