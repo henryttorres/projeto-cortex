@@ -22,6 +22,9 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
 > - **Mapa Mental (Graph View atualizado):** pressione **`Ctrl + G`** ou clique no ícone **Abrir visualização em gráfico** na barra vertical esquerda (reativada em `.obsidian/appearance.json`). Caso o Obsidian já estivesse aberto, rode `Ctrl + P` → **`Recarregar aplicativo sem salvar`** uma única vez para aplicar o snippet visual e os grupos coloridos de `.obsidian/graph.json`.
 > - **Fluxograma Neural (Advanced Canvas):** abra **[[Mapa-Arquitetura-Cortex.canvas]]**.
 
+> [!example] Foco Atual · Piloto com Usuários Reais (05/12/2026)
+> Consolidado em [[evidencias/Progresso CORTEX 05-12-2026]]: base pronta em `dev` (`Personas A–G` PASS, estresse SSE `p50 = 7.45s` / `p95 = 18.52s`), próximo passo em **4 Etapas** (consolidar `origin/dev` → piloto real com alunos 2º EM, professores e coordenação/responsáveis → registrar em `docs/evidencias/` → iterar **P1 Lógica → P2 Latência `p95` → P3 UX**) mantendo disciplina de cota.
+
 > [!info] Arquitetura Cérebro Tech (Visão Executiva)
 > O Cortéx opera com fronteiras rígidas: **Frontend React + PWA** (`5173`), **Backend NestJS/Prisma** como único escritor durável do **PostgreSQL** (`3001`/`54329`) e **Orquestração Python ADK** (`8000`) com cascata resiliente em 4 níveis e transparência total (`sourceMode`, `modelUsed`, `isAiGenerated`).
 

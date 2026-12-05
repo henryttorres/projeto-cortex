@@ -17,6 +17,17 @@
 		},
 		{"id":"file-moc","type":"file","file":"00-Cortex-Brain-MOC.md","x":760,"y":-360,"width":420,"height":180,"color":"#00F0FF"},
 		{
+			"id":"node-roadmap-piloto",
+			"type":"text",
+			"x":-1160,
+			"y":-360,
+			"width":960,
+			"height":180,
+			"color":"#58CDD2",
+			"styleAttributes":{"border":"dashed"},
+			"text":"### FOCO ATUAL · PILOTO COM USUÁRIOS REAIS (`05/12/2026`)\n- **Baseline:** `Personas A–G` PASS · Estresse SSE `p50 = 7.45s` / `p95 = 18.52s` · [[evidencias/Progresso CORTEX 05-12-2026]]\n- **4 Etapas:** `1` `origin/dev` → `2` Piloto (alunos 2º EM, professores, coord./responsáveis) → `3` Obsidian (`docs/evidencias/`) → `4` **P1 Lógica → P2 Latência (`p95`) → P3 UX**\n- **Cota Semanal:** validar no navegador local sem automações pesadas; reservar o agente para ajustes objetivos"
+		},
+		{
 			"id":"fe-portal",
 			"type":"text",
 			"x":-1120,
@@ -322,6 +333,16 @@
 			"toSide":"top",
 			"color":"#8FE3E8",
 			"label":"Via /internal/ai/* → Prisma",
+			"styleAttributes":{"path":"short-dashed"}
+		},
+		{
+			"id":"edge-roadmap-hub",
+			"fromNode":"node-roadmap-piloto",
+			"fromSide":"right",
+			"toNode":"node-brain-hub",
+			"toSide":"left",
+			"color":"#58CDD2",
+			"label":"Próximo Passo: Piloto Real",
 			"styleAttributes":{"path":"short-dashed"}
 		}
 	],
