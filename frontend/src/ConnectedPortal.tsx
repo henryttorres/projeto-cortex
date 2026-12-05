@@ -11,6 +11,7 @@ import CortexBrandMark from './CortexBrandMark';
 import CortexOffice from './CortexOffice';
 import type { NotebookLmSpaceData } from './NotebookLmSpace';
 import Operations, { Availability } from './Operations';
+import StudentStudyView from './StudentStudyView';
 import TeacherDashboard from './TeacherDashboard';
 import Tickets from './Tickets';
 
@@ -60,10 +61,12 @@ export default function ConnectedPortal({
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [focusMode, setFocusMode] = useState(false);
-  const [section, setSection] = useState<'agenda' | 'communications' | 'support' | 'metrics' | 'service' | 'teacher-dashboard' | 'ai-panel' | 'cortex-office'>(
+  const [section, setSection] = useState<'agenda' | 'communications' | 'support' | 'metrics' | 'service' | 'teacher-dashboard' | 'ai-panel' | 'cortex-office' | 'student-study'>(
     user.roles.some(r => r === 'teacher' || r === 'admin')
       ? 'cortex-office'
-      : user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director'].includes(r))
+      : user.roles.includes('student')
+        ? 'student-study'
+        : user.roles.some(r => ['support', 'supervisor', 'coordinator', 'director'].includes(r))
         ? 'support'
         : 'agenda',
   );
@@ -71,6 +74,7 @@ export default function ConnectedPortal({
   const requestId = useRef(0);
   const shellRef = useRef<HTMLDivElement>(null);
   const canWrite = user.roles.some(r => r === 'teacher' || r === 'admin');
+  const isStudent = !canWrite && user.roles.includes('student');
   const academicAccess = user.roles.some(r => ['student', 'guardian', 'teacher', 'admin'].includes(r));
   const contextOptions = canWrite ? classes : students;
   const context = contextOptions.find(item => item.id === selected);
@@ -173,7 +177,7 @@ export default function ConnectedPortal({
   const activeSubject = subjects.find(item => item.id === selectedSubjectId);
   const headerChunkCount = notebookSpace?.ragChunkCount ?? activeSubject?.ragChunkCount ?? 0;
   const headerNbUnreachable = notebookSpace?.availability?.state === 'unreachable';
-  const isWideStage = section === 'cortex-office' || focusMode;
+  const isWideStage = section === 'cortex-office' || section === 'student-study' || focusMode;
   const isOfficeCockpit = section === 'cortex-office';
 
   return <div ref={shellRef} className={`connected-shell${focusMode ? ' connected-shell--focus' : ''}${isOfficeCockpit ? ' connected-shell--office-cockpit' : ''}`}>
@@ -259,6 +263,7 @@ export default function ConnectedPortal({
     <main className={`connected-main${isWideStage ? ' connected-main--wide' : ''}${isOfficeCockpit ? ' connected-main--office' : ''}`}>
       <div className="connected-nav-wrap">
         <nav className="connected-nav" aria-label="Serviços do portal">
+          {isStudent && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'student-study' ? 'page' : undefined} onClick={() => setSection('student-study')}>Estudar com IA</button>}
           {academicAccess && <button className="button button--secondary" aria-current={section === 'agenda' ? 'page' : undefined} disabled={draftActive} onClick={() => setSection('agenda')}>Agenda</button>}
           {academicAccess && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'communications' ? 'page' : undefined} onClick={() => setSection('communications')}>Comunicados</button>}
           {canWrite && <button className="button button--secondary" disabled={draftActive} aria-current={section === 'teacher-dashboard' ? 'page' : undefined} onClick={() => setSection('teacher-dashboard')}>Painel docente</button>}
@@ -273,6 +278,7 @@ export default function ConnectedPortal({
 
       {draftActive && <p role="status">Conclua ou descarte o rascunho antes de navegar ou sair da conta.</p>}
       {user.roles.includes('support') && <Availability onExpired={onLogout} />}
+      {section === 'student-study' && isStudent && <StudentStudyView onSessionExpired={onLogout} />}
       {section === 'service' && <ServiceDesk user={user} onDraftChange={setDraftActive} onExpired={onLogout} />}
       {section === 'metrics' && <Operations onExpired={onLogout} />}
       {section === 'support' && <Tickets user={user} onSessionExpired={onLogout} onDraftChange={setDraftActive} />}

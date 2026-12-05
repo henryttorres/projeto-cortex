@@ -119,3 +119,8 @@ O frontend usa somente a API autenticada do NestJS: `POST /api/ai/office/run-see
 e `GET /api/ai/office/stream`. O frontend nao acessa PostgreSQL. No modo offline as seeds
 usam fixtures deterministicas locais sem gravar lacunas; no modo `Auditoria ao Vivo (LLM Real)`
 o backend executa o pipeline real do ADK sobre o cenário selecionado (`#teste1`–`#teste5`).
+
+## Visão do aluno — `StudentStudyView` (aba "Estudar com IA")
+- **Acesso:** perfil `student` (sem `teacher`/`admin`) abre `ConnectedPortal` em `Estudar com IA`, ao lado de Agenda/Comunicados/Atendimento; Escritório IA, Painel docente e Acervo e IA ficam ocultos.
+- **Fluxo:** `GET /api/ai/student/subjects` (disciplinas das turmas com matrícula ativa) → `POST /api/ai/student/study {subjectId, message}` (valida `Enrollment` ativa; retorna só `answer`, `citations`, `notebookLmUrl`, `chunksCount`, `blocked`, `sourceMode`).
+- **UI:** seletor de disciplina, pílula de fontes, link Caderno NotebookLM, chat socrático com `Fonte verificada #id`, balões do Professor (`office-knowledge-bubbles.ts`; 0 em bloqueios) e "Enviar dúvida ao professor" (`POST /api/classes/:classId/questions`).
