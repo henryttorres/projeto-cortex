@@ -703,6 +703,26 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         self.assertIn("1 lacuna", customer_card)
         self.assertNotIn("Receptor Data", customer_card)
 
+    def test_before_local_model_injects_multiturn_history_contents(self) -> None:
+        from cortex_agent.agent import _before_local_model
+
+        ctx = SimpleNamespace(
+            state={
+                "cortex_subject_name": "História",
+                "cortex_history_summary": (
+                    "Usuario: Vamos falar sobre o período colonial no Brasil\n"
+                    "Professor: Claro, vamos explorar o período colonial no Brasil. Que ponto quer ver primeiro?"
+                ),
+            }
+        )
+        req = LlmRequest(contents=[types.Content(role="user", parts=[types.Part(text="Me dê um exemplo")])])
+        result = _before_local_model(ctx, req)
+        self.assertIsNone(result)
+        self.assertEqual(len(req.contents), 3)
+        self.assertEqual([c.role for c in req.contents], ["user", "model", "user"])
+        self.assertIn("período colonial", req.contents[0].parts[0].text)
+        self.assertIn("História", req.contents[2].parts[0].text)
+
 
 if __name__ == "__main__":
     import unittest

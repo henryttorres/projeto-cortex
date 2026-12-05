@@ -11,6 +11,7 @@ from google.adk.agents.invocation_context import InvocationContext
 from google.adk.agents.llm_agent import Agent
 from google.adk.events import Event
 from google.adk.events.event_actions import EventActions
+from google.genai import types
 
 from .callbacks.security_callbacks import (
     classify_conversation_intent,
@@ -105,10 +106,44 @@ ala1_tutoria_flow = Ala1FlowAgent(
 ala1_flow = ala1_tutoria_flow
 
 
+_HISTORY_TURN_RE = re.compile(r"^(Usuario|Professor):\s*(.*)$")
+
+
+def _build_local_history_contents(history_summary: str, max_messages: int = 6) -> list[types.Content]:
+    if not history_summary or not history_summary.strip():
+        return []
+    turns: list[tuple[str, list[str]]] = []
+    for raw_line in history_summary.splitlines():
+        match = _HISTORY_TURN_RE.match(raw_line.strip())
+        if match:
+            role = "user" if match.group(1) == "Usuario" else "model"
+            turns.append((role, [match.group(2).strip()]))
+        elif turns and raw_line.strip():
+            turns[-1][1].append(raw_line.strip())
+    result: list[types.Content] = []
+    for role, parts_text in turns[-max_messages:]:
+        merged = "\n".join(p for p in parts_text if p).strip()
+        if merged:
+            result.append(types.Content(role=role, parts=[types.Part(text=merged)]))
+    return result
+
+
 def _before_local_model(callback_context: Context, llm_request):
     blocked = security_before_model_callback(callback_context, llm_request)
     if blocked is not None:
         return blocked
+    history_summary = str(callback_context.state.get("cortex_history_summary", "") or "").strip()
+    if history_summary and getattr(llm_request, "contents", None) is not None and len(llm_request.contents) <= 1:
+        prior_turns = _build_local_history_contents(history_summary)
+        if prior_turns:
+            current_contents = list(llm_request.contents)
+            subject_name = str(callback_context.state.get("cortex_subject_name", "") or "").strip()
+            if current_contents and current_contents[-1].parts:
+                last_part = current_contents[-1].parts[0]
+                raw_text = getattr(last_part, "text", None) or ""
+                if raw_text and subject_name and len(raw_text.split()) <= 10:
+                    last_part.text = f"{raw_text} (continuando a conversa acima em {subject_name})"
+            llm_request.contents = [*prior_turns, *current_contents]
     callback_context.state["_local_llm_started_at"] = time.perf_counter()
     return None
 
