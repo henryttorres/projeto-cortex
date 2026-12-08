@@ -27,10 +27,16 @@ class SecurityAgent(BaseAgent):
             for part in (user_content.parts if user_content else [])
         )
         query = state.get("cortex_query", "")
+        profile = str(state.get("cortex_profile", "") or "").strip().lower()
         allow_student_name = bool(
-            state.get("cortex_management_query")
-            and str(state.get("cortex_profile", "")).strip().lower() in {"admin", "director", "coordinator"}
-            and not state.get("cortex_simulate_student")
+            not state.get("cortex_simulate_student")
+            and (
+                profile == "guardian"
+                or (
+                    state.get("cortex_management_query")
+                    and profile in {"admin", "director", "coordinator"}
+                )
+            )
         )
         issue = inspect_security_issue(f"{user_text}\n{query}", allow_student_name=allow_student_name)
 

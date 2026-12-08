@@ -119,7 +119,10 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
 <!-- AUTO-SYNC:START -->
 - **Hub de Evidências:** [[evidencias/00-Evidencias-MOC]]
   - [[evidencias/Log-Teste-Ao-Vivo-Escritorio-Cortex]]
+  - [[evidencias/Personas-Congeladas-Onda1-v1.0]]
   - [[evidencias/Progresso CORTEX 05-12-2026]]
+  - [[evidencias/Relatorio-Onda2-Trust-Score]]
+  - [[evidencias/Relatorio-Onda3-Seguranca-Isolamento]]
 - **Hub de Referências Técnicas:** [[Referencias/00-Referencias-MOC]]
   - [[Referencias/README-Raiz]]
   - [[Referencias/COMECE-AQUI]]

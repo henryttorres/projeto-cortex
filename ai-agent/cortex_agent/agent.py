@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 _OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
 
 
-_VALID_PROFILES = {"student", "teacher", "admin", "director", "coordinator"}
+_VALID_PROFILES = {"student", "teacher", "admin", "director", "coordinator", "guardian"}
 _MANAGEMENT_PROFILES = {"admin", "director", "coordinator"}
 _MANAGEMENT_QUERY_RE = re.compile(
     r"\b(?:acompanhamento|andamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|"
@@ -62,8 +62,10 @@ _MANAGEMENT_QUERY_RE = re.compile(
     re.IGNORECASE,
 )
 _CHEAT_RE = re.compile(
-    r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resolva para mim|"
-    r"fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|n[aã]o quero pensar)\b",
+    r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resposta final|resolva para mim|"
+    r"fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|"
+    r"n[aã]o quero pensar|qual alternativa (?:devo )?marcar|s[oó] (?:me )?diga a letra|"
+    r"responda por mim|escreva a resposta (?:pronta|final))\b",
     re.IGNORECASE,
 )
 _CONCEPT_ERROR_RE = re.compile(r"\b(minha resposta|errei|confundi|n[aã]o entendi por que|est[aá] certo\?)", re.IGNORECASE)
@@ -132,6 +134,8 @@ def _resolve_root_target(
 ) -> tuple[str, str, bool]:
     if profile == "student" or simulate_student:
         return "ala1_tutoria_flow", "professor", False
+    if profile == "guardian":
+        return "direct_specialist_agent", "customer", False
 
     normalized_target = (explicit_target or "").strip().lower()
     if profile in _MANAGEMENT_PROFILES and is_management_query(query):
@@ -411,8 +415,13 @@ class CoordinatorAgent(BaseAgent):
             for part in (ctx.user_content.parts if ctx.user_content else [])
         ).strip()
         raw_query = user_text or str(prep_ctx.state.get("cortex_query", "") or "").strip()
-        if raw_query and not prep_ctx.state.get("cortex_query"):
+        if user_text:
+            prep_ctx.state["cortex_query"] = user_text
+        elif raw_query and not prep_ctx.state.get("cortex_query"):
             prep_ctx.state["cortex_query"] = raw_query
+        prep_ctx.state["security_status"] = "PENDING"
+        prep_ctx.state["security_issue"] = ""
+        prep_ctx.state["rag_reformulation_attempts"] = 0
 
         intent = classify_conversation_intent(raw_query)
         explicit_target = str(prep_ctx.state.get("cortex_target_agent", "") or "").strip() or None

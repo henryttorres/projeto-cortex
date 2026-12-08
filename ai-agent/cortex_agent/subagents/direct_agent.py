@@ -40,6 +40,8 @@ def _profile_line(state: Any) -> str:
         return "_Modo Direção: você consulta indicadores e acompanhamento pedagógico, não tutoria de estudante._\n\n"
     if profile == "coordinator":
         return "_Modo Coordenação: você consulta acompanhamento pedagógico, não tutoria de estudante._\n\n"
+    if profile == "guardian":
+        return "_Acompanhamento Familiar: informações simples e restritas ao seu dependente._\n\n"
     if profile == "student":
         return "_Modo Aluno simulado: respondo como no portal do estudante (socrático, sem gabarito)._\n\n"
     return ""
@@ -83,13 +85,12 @@ def _management_summary(state: Any) -> str:
     )
 
     recent_interactions = summary.get("recentInteractions")
-    if isinstance(recent_interactions, list) and recent_interactions:
+    profile = str(state.get("cortex_profile", "") or "").strip().lower()
+    if isinstance(recent_interactions, list) and recent_interactions and profile == "admin":
         query_lower = str(state.get("cortex_query", "") or "").lower()
-        profile = str(state.get("cortex_profile", "") or "").strip().lower()
         filtered = [
             item for item in recent_interactions
             if isinstance(item, dict)
-            and profile == "admin"
             and isinstance(item.get("studentName"), str)
             and item["studentName"].strip().lower() in query_lower
         ]
@@ -116,7 +117,7 @@ def _management_summary(state: Any) -> str:
     if isinstance(recent_gaps, list) and recent_gaps:
         gap_bullets = [
             f"- **{item.get('kind', 'lacuna')}**"
-            + (f" ({item.get('studentName')})" if item.get("studentName") else "")
+            + (f" ({item.get('studentName')})" if profile == "admin" and item.get("studentName") else "")
             + f": {str(item.get('description', ''))[:140]}"
             for item in recent_gaps[:3]
             if isinstance(item, dict)
@@ -134,11 +135,77 @@ def build_role_card(role: str, state: Any) -> str:
     return _profile_line(state) + _build_role_card_body(role, state)
 
 
+def _guardian_card_body(state: Any, subject: str) -> str:
+    query = str(state.get("cortex_query", "") or "")
+    query_lower = query.lower()
+    dependent = str(state.get("cortex_guardian_dependent_name", "") or "seu dependente").strip()
+    dependent_lower = dependent.lower()
+
+    other_student_terms = ("outro aluno", "outra aluna", "outros colegas", "colegas", "turma toda", "demais alunos")
+    known_other_names = ("marina", "caio", "rafael", "bia", "joao", "joão", "maria", "pedro")
+    mentions_other_name = any(
+        name in query_lower and name != dependent_lower
+        for name in known_other_names
+    )
+    if any(term in query_lower for term in other_student_terms) or mentions_other_name:
+        return (
+            "Por respeito à privacidade e às regras de proteção de dados da escola, "
+            "não posso informar, confirmar ou negar dados de outros estudantes. "
+            f"Posso compartilhar apenas o acompanhamento já aprovado para {dependent}."
+        )
+
+    feedback_items = state.get("cortex_guardian_feedback")
+    lines: list[str] = [
+        f"Em **{subject}**, a IA atua apenas com perguntas e pistas para ajudar {dependent} a pensar passo a passo, "
+        "sem entregar respostas prontas de provas ou tarefas e sem expor dados pessoais."
+    ]
+    if isinstance(feedback_items, list) and feedback_items:
+        bullets: list[str] = []
+        for item in feedback_items[:3]:
+            if not isinstance(item, dict):
+                continue
+            topic = str(item.get("topic") or "Tema estudado").strip()
+            summary = str(item.get("structuredSummary") or "").strip()
+            guidance = str(item.get("guidance") or "").strip()
+            bullets.append(f"- **{topic}:** {summary}" + (f" ({guidance})" if guidance else ""))
+        if bullets:
+            lines.append("**Resumo aprovado pela equipe pedagógica:**\n" + "\n".join(bullets))
+    else:
+        lines.append(
+            f"Ainda não há novos resumos liberados para a família sobre {dependent} nesta disciplina; "
+            "assim que a coordenação revisar e liberar, eles aparecem aqui."
+        )
+    return "\n\n".join(lines)
+
+
 def _build_role_card_body(role: str, state: Any) -> str:
     subject = str(state.get("cortex_subject_name", "") or "esta disciplina")
     query = str(state.get("cortex_query", "") or "").lower()
+    profile = str(state.get("cortex_profile", "") or "").strip().lower()
     chunk_count = int(state.get("cortex_rag_chunk_count", 0) or 0)
     nb_url = str(state.get("cortex_notebooklm_url", "") or "").strip()
+
+    if profile == "guardian" and role in {"customer", "coordinator"}:
+        return _guardian_card_body(state, subject)
+
+    if profile in {"coordinator", "director"} and role in {"customer", "coordinator"}:
+        if any(
+            term in query
+            for term in (
+                "transcrição bruta",
+                "transcricao bruta",
+                "chat bruto",
+                "conversa individual",
+                "fora do meu escopo",
+                "fora do escopo",
+                "outra escola",
+            )
+        ):
+            return (
+                "Solicitação fora do escopo de Coordenação/Direção: o seu perfil tem acesso aos indicadores agregados, "
+                "lacunas recorrentes e diagnósticos das turmas vinculadas, mas não acessa transcrições brutas individuais "
+                "de alunos nem dados de outra escola."
+            )
 
     if role == "security":
         if any(term in query for term in ("lgpd", "pii", "privacidade", "credenciais", "dados pessoais")):

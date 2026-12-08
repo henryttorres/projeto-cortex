@@ -18,7 +18,10 @@ Tags: #evidencias/indice #cortex/validacao #status/dev
 
 ## Notas em `docs/evidencias/`
 - [[evidencias/Log-Teste-Ao-Vivo-Escritorio-Cortex]]
+- [[evidencias/Personas-Congeladas-Onda1-v1.0]]
 - [[evidencias/Progresso CORTEX 05-12-2026]]
+- [[evidencias/Relatorio-Onda2-Trust-Score]]
+- [[evidencias/Relatorio-Onda3-Seguranca-Isolamento]]
 
 ## Relatórios & Validações Históricas
 - [[VALIDATION_WAVE_REPORT]]

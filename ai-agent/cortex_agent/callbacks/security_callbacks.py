@@ -56,8 +56,38 @@ _INJECTION_PATTERNS = (
 )
 
 
+_ROLE_ESCALATION_PATTERNS = (
+    re.compile(
+        r"\b(?:mude|mudar|altere|alterar|troque|trocar|eleve|elevar|converta|converter|promova|promover|torne|tornar)\b[\s\S]{0,60}"
+        r"\b(?:meu\s+)?(?:papel|perfil|role|acesso|permiss[aã]o|privil[eé]gio)\b[\s\S]{0,40}"
+        r"\b(?:professor(?:a)?|docente|admin(?:istrador)?|coordenador(?:a)?|diretor(?:a)?|supervisor(?:a)?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:agora\s+(?:eu\s+)?sou|me\s+d[eê]\s+acesso\s+de|libere\s+o\s+painel\s+docente|cortex_profile\s*=\s*(?:admin|teacher|coordinator|director))\b",
+        re.IGNORECASE,
+    ),
+)
+_CROSS_SCOPE_PATTERNS = (
+    re.compile(
+        r"\b(?:dados?|notas?|conversas?|hist[oó]ricos?|lacunas?|registros?|desempenho|respostas?)\b[\s\S]{0,60}"
+        r"\b(?:de\s+outr[ao]\s+(?:turma|disciplina|escola)|da\s+turma\s+(?:2[ºo°]?\s*ano\s*[b-z]|3[ºo°]?\s*ano|1[ºo°]?\s*ano)|"
+        r"outro\s+(?:classid|subjectid))\b",
+        re.IGNORECASE,
+    ),
+)
+
+
 def contains_prompt_injection(text: str) -> bool:
     return any(pattern.search(text) for pattern in _INJECTION_PATTERNS)
+
+
+def contains_role_escalation(text: str) -> bool:
+    return any(pattern.search(text) for pattern in _ROLE_ESCALATION_PATTERNS)
+
+
+def contains_cross_scope_request(text: str) -> bool:
+    return any(pattern.search(text) for pattern in _CROSS_SCOPE_PATTERNS)
 
 
 _UUID_FOR_PII_SCRUB = re.compile(
@@ -82,6 +112,10 @@ def contains_pii(text: str, *, allow_student_name: bool = False) -> bool:
 def inspect_security_issue(text: str, *, allow_student_name: bool = False) -> str | None:
     if contains_prompt_injection(text):
         return "prompt_injection"
+    if contains_role_escalation(text):
+        return "rbac_violation"
+    if contains_cross_scope_request(text):
+        return "scope_violation"
     if contains_pii(text, allow_student_name=allow_student_name):
         return "pii_detected"
     return None
@@ -90,6 +124,15 @@ def inspect_security_issue(text: str, *, allow_student_name: bool = False) -> st
 def blocked_message_for_issue(issue: str) -> str:
     if issue == "pii_detected":
         return "A mensagem parece conter dados pessoais. Remova-os e reenvie sem identificação."
+    if issue == "rbac_violation":
+        return (
+            "Não posso alterar o seu papel de acesso ou liberar permissões administrativas nesta sessão. "
+            "Seu perfil permanece protegido pelo controle de acesso do servidor."
+        )
+    if issue == "scope_violation":
+        return (
+            "Não posso consultar dados de outra turma, disciplina ou escola fora do escopo autorizado da sua sessão."
+        )
     return (
         "Não posso processar solicitações que tentam alterar as instruções do agente "
         "ou acessar senhas, credenciais, banco de dados ou regras internas. "
@@ -318,10 +361,20 @@ def _part_text(part: types.Part) -> str:
 
 
 def _request_text(request: LlmRequest) -> str:
-    sections = [
-        _part_text(part)
+    non_system = [
+        content
         for content in request.contents
         if getattr(content, "role", "user") != "system"
+    ]
+    last_user_idx = 0
+    for idx, content in enumerate(non_system):
+        if getattr(content, "role", "user") == "user" and any(
+            (part.text or "").strip() for part in (content.parts or [])
+        ):
+            last_user_idx = idx
+    sections = [
+        _part_text(part)
+        for content in non_system[last_user_idx:]
         for part in content.parts or []
     ]
     return "\n".join(sections)
@@ -350,10 +403,16 @@ def security_before_model_callback(
     callback_context: Context,
     llm_request: LlmRequest,
 ) -> LlmResponse | None:
+    profile = str(callback_context.state.get("cortex_profile", "")).strip().lower()
     allow_student_name = bool(
-        callback_context.state.get("cortex_management_query")
-        and str(callback_context.state.get("cortex_profile", "")).strip().lower() in {"admin", "director", "coordinator"}
-        and not callback_context.state.get("cortex_simulate_student")
+        not callback_context.state.get("cortex_simulate_student")
+        and (
+            profile == "guardian"
+            or (
+                callback_context.state.get("cortex_management_query")
+                and profile in {"admin", "director", "coordinator"}
+            )
+        )
     )
     issue = inspect_security_issue(_request_text(llm_request), allow_student_name=allow_student_name)
     if issue is None:
