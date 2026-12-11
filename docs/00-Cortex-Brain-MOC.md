@@ -131,7 +131,6 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
   - [[Referencias/README-Frontend]]
   - [[Referencias/Copilot-Instructions]]
   - [[Referencias/GEMINI-Memory]]
-  - [[Referencias/Mapa-de-Gap-Cortex]]
   - [[Referencias/Skills-Cortex]]
   - [[Referencias/00-Indice-Exportacao-NotebookLM]]
   - [[Referencias/Aplicacao-Cortex-Lauren-Tan]]

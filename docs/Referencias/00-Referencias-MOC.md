@@ -24,7 +24,6 @@ Tags: #cortex/referencia #cortex/mapa #status/dev
 - [[Referencias/README-Frontend]] — Guia do Frontend React & PWA (`frontend/README.md`)
 - [[Referencias/Copilot-Instructions]] — Instruções Oficiais do Repositório (`.github/copilot-instructions.md`)
 - [[Referencias/GEMINI-Memory]] — Memória Persistente do Workspace (Antigravity) (`GEMINI.md`)
-- [[Referencias/Mapa-de-Gap-Cortex]] — Mapa de Gap Cortéx (Referência Histórica) (`referencias/fragmentos/cortex-gap-map.md`)
 - [[Referencias/Skills-Cortex]] — Skills Oficiais do Projeto Cortéx (8 skills)
 
 ## Base de Conhecimento & Estudos (NotebookLM)

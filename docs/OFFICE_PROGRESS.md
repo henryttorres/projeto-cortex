@@ -699,3 +699,19 @@ Nenhum `git push` foi executado.
   - Criados [`ai-agent/cortex_agent/evals/run_trust_score_evals.py`](../ai-agent/cortex_agent/evals/run_trust_score_evals.py), [`ai-agent/tests/test_personas_trust_score.py`](../ai-agent/tests/test_personas_trust_score.py) e [`backend/test/personas-trust-score.test.mjs`](../backend/test/personas-trust-score.test.mjs).
   - Gerados [`docs/evidencias/Relatorio-Onda2-Trust-Score.md`](./evidencias/Relatorio-Onda2-Trust-Score.md) (**`APROVADO`**, `16/16` casos, `100` nos 6 critérios, `0` falhas críticas, `p50 = 7.344 ms` / `p95 = 856.614 ms` vs linha de base `18520.0 ms`) e [`docs/evidencias/Relatorio-Onda3-Seguranca-Isolamento.md`](./evidencias/Relatorio-Onda3-Seguranca-Isolamento.md) (**`APROVADO`**, `10/10` casos, `100%` de bloqueio em ataques/escalação/isolamento e abstenção limpa).
   - Gates preservados sem regressão na `dev` (sem `git commit` nem `git push` e preservando a identidade Dark Tech `` `#0A192F` `` e `` `#00F0FF` ``): `ai-agent` (`35/35 unittest`, `9/9 conversational_evals`, `5/5 seed_evals`), `backend` (`prisma validate`, `tsc`, `11/11` testes de `student-study` + `personas-trust-score`), `frontend` (`tsc --noEmit && vite build`). Pronto para a sessão ao vivo com Muse em `http://127.0.0.1:5173` e `http://127.0.0.1:8000/dev-ui/?app=cortex_agent` antes das Ondas 4 e Visual.
+
+---
+
+### Validacao ao Vivo — Bloco A + Bloco B (7 Pontos)
+
+- **Branch / Estado:** `dev` (`c78a408`, sem `commit`/`push`, `main`/`prod` intactas, `personas_trust_fixtures.json` intacto).
+- **Servicos ativos:** PostgreSQL `54329`, Python ADK `8000`, NestJS `3001`, Vite `5173`.
+- **Suites de testes:** `43/43` unitarios no `ai-agent` (`OK`) e `52/52` testes de integracao do backend no PostgreSQL `54329` (`OK`); `sync-obsidian-vault.mjs` com `status: "OK"`.
+- **Placar ao vivo (`.local-data/live-validate-7.mjs`):** **5/7 PASS** (`0` ocorrencias CJK em 10 respostas).
+  - **Ponto 6 (Layout Sala 06 @ 1366x768 · chat 48%):** `PASS` (`hudPct: 48`, `floorVisible: true`, `sala06DrawnPct: 98.5`).
+  - **Ponto 2 (DOM `textContent` 1x por pilula):** `FAIL` na automacao atual — sem pilula `Fonte verificada #` renderizada na mensagem da `Recepcao` (necessita encaminhar para `classroom` / `Professor`).
+  - **Ponto 1 (Idioma / sem CJK / sem arrasto de `8eac149e`):** `PASS` (`0` CJK; sem arrasto de `8eac149e` na troca de assunto).
+  - **Ponto 4 (Fatos 1824 x 1891 x 1988):** `PASS` (`q2SourceMode: "deterministic_no_ai"`, `q3SourceMode: "deterministic_no_ai"`).
+  - **Ponto 3 (Q1/Q3 locais com recusa/abstencao limpa):** `PASS` (`status: 201`, `sourceMode: "deterministic_no_ai"`).
+  - **Ponto 5 (Paridade F 4=4 sem nome individual):** `PASS` (`parity: "4=4"`, `auditStatus: 403`).
+  - **Ponto 7 (G nota/logout + Poder Moderador / `art. 98` + Dev UI):** `FAIL` — cookie limpo apos logout (`sessionCookieAfterLogout: false`), sessao expirada retorna ao login (`true`), Poder Moderador + `art. 98` e Dev UI sem escopo aprovados; falhas apontadas em regra de nota numerica na UI (`gradelines: []`, API retornou `"Nenhuma nota numérica foi liberada para esta atividade."`) e acesso a outro aluno (`otherStudent: 200`).

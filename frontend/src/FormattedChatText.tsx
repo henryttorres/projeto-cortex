@@ -1,9 +1,11 @@
 import { Fragment, ReactNode } from 'react';
 
-const INLINE_TOKEN_PATTERN = /(\[(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{6,128}\])|(\*\*[^*\r\n]+\*\*)|(https:\/\/[^\s)\]]+)/g;
+const INLINE_TOKEN_PATTERN = /(\[(?:(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{6,128}|[^\]]*?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\])|(Fonte\s+verificada\s+#([0-9a-f]{6,12})\b)|(\*\*[^*\r\n]+\*\*)|(https:\/\/[^\s)\]]+)/gi;
 
 function normalizeCitationId(raw: string): string {
   const inner = raw.slice(1, -1).trim();
+  const uuidMatch = inner.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+  if (uuidMatch) return uuidMatch[1];
   for (const prefix of ['chunkId=', 'chunk_id=', 'id=']) {
     if (inner.startsWith(prefix)) return inner.slice(prefix.length).trim();
   }
@@ -23,11 +25,12 @@ function renderInlineLine(line: string, seenIds: Set<string>, lineKey: string): 
     }
 
     const full = match[0];
-    if (match[1]) {
-      const cid = normalizeCitationId(full);
-      if (!seenIds.has(cid)) {
-        seenIds.add(cid);
-        const shortId = cid.length > 8 ? cid.slice(0, 8) : cid;
+    if (match[1] || match[2]) {
+      const cid = match[1] ? normalizeCitationId(full) : match[3];
+      const shortId = cid.length > 8 ? cid.slice(0, 8) : cid;
+      const key = shortId.toLowerCase();
+      if (!seenIds.has(key)) {
+        seenIds.add(key);
         nodes.push(
           <span
             key={`${lineKey}-cit-${partIdx++}`}
@@ -37,14 +40,16 @@ function renderInlineLine(line: string, seenIds: Set<string>, lineKey: string): 
             Fonte verificada #{shortId}
           </span>,
         );
+      } else if (nodes.length > 0 && typeof nodes[nodes.length - 1] === 'string') {
+        nodes[nodes.length - 1] = (nodes[nodes.length - 1] as string).replace(/[ \t]+$/, '');
       }
-    } else if (match[2]) {
+    } else if (match[4]) {
       nodes.push(
         <strong key={`${lineKey}-b-${partIdx++}`}>
           {full.slice(2, -2)}
         </strong>,
       );
-    } else if (match[3]) {
+    } else if (match[5]) {
       const trailingMatch = full.match(/[.,;!?]+$/);
       const trailing = trailingMatch ? trailingMatch[0] : '';
       const cleanUrl = trailing ? full.slice(0, -trailing.length) : full;
@@ -79,17 +84,18 @@ export default function FormattedChatText({ text }: { text: string }) {
   const paragraphs = text.split(/\n\s*\n/).filter(block => block.trim().length > 0);
   if (!paragraphs.length) return <div className="office-chat__formatted" />;
 
+  const seenInMessage = new Set<string>();
+
   return (
     <div className="office-chat__formatted">
       {paragraphs.map((block, blockIndex) => {
-        const seenInBlock = new Set<string>();
         const lines = block.split('\n');
         return (
           <p key={`p-${blockIndex}`}>
             {lines.map((line, lineIndex) => (
               <Fragment key={`l-${blockIndex}-${lineIndex}`}>
                 {lineIndex > 0 && <br />}
-                {renderInlineLine(line, seenInBlock, `${blockIndex}-${lineIndex}`)}
+                {renderInlineLine(line, seenInMessage, `${blockIndex}-${lineIndex}`)}
               </Fragment>
             ))}
           </p>
