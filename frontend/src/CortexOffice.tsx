@@ -386,7 +386,7 @@ export function StudentStudyInsightsPanel({ classId, subjectId, onSessionExpired
           <article key={record.id}>
             <div className="office-study-insights__record-head">
               <div>
-                <strong>{record.student.name} · {record.subject.name}</strong>
+                <strong>{canAudit ? record.student.name : 'Estudante matriculado'} · {record.subject.name}</strong>
                 <span>{record.topic} · {signalLabels[record.signalType]} · {new Date(record.createdAt).toLocaleString('pt-BR')}</span>
               </div>
               <span className="office-study-insights__status">{statusLabels[record.status]}</span>
@@ -1223,7 +1223,7 @@ export default function CortexOffice({
           role: 'assistant',
           local: true,
           agentLabel: 'Customer · 03 Inteligência do Aluno',
-          text: `O acervo de **${discipline}** tem **${info.ragChunkCount}** trecho(s) indexado(s). Caderno ativo: **${isOwn ? 'próprio da disciplina' : 'base oficial Cortéx'}** (${info.notebookLmUrl}).\n\nFaça uma pergunta e eu trago o contexto verificado para o Professor.`,
+          text: `O **Acervo RAG** de **${discipline}** possui **${info.ragChunkCount}** trecho(s) indexado(s) nesta turma (única base usada nas citações verificadas). ${isOwn ? `Caderno externo próprio da disciplina: ${info.notebookLmUrl}.` : `Esta matéria não possui caderno externo próprio; o link padrão (${info.notebookLmUrl}) é o caderno institucional **Workshop Cortéx** (documentação do projeto, não indexada no RAG da disciplina).`}\n\nObservação técnica: sessões abertas diretamente na **ADK Dev UI (:8000/dev-ui)** operam sem escopo de turma/disciplina e não acessam estes ${info.ragChunkCount} trecho(s).`,
         }]);
         promptRef.current?.focus();
       } catch (err) {
@@ -1313,19 +1313,21 @@ export default function CortexOffice({
             target="_blank"
             rel="noopener noreferrer"
             className={`office-nb-link${nbUnreachable ? ' office-nb-link--attention' : ''}`}
-            title={notebookSpace?.status || 'Abrir caderno da disciplina no NotebookLM'}
+            title={hasOwnNotebook
+              ? (notebookSpace?.status || 'Abrir caderno próprio da disciplina no NotebookLM')
+              : `Acervo RAG local da disciplina (${sourceCount} trechos no PostgreSQL). Sem link próprio na matéria, este atalho abre o caderno institucional Workshop Cortéx (externo ao RAG; ADK Dev UI :8000 opera sem escopo).`}
           >
             <span className="office-nb-link__dot" aria-hidden="true">{nbUnreachable ? '◐' : '●'}</span>
-            {hasOwnNotebook ? 'NotebookLM Próprio' : 'NotebookLM'} · {sourceCount} {sourceCount === 1 ? 'trecho' : 'trechos'} ↗
+            {hasOwnNotebook ? 'NotebookLM Próprio' : 'Acervo RAG'} · {sourceCount} {sourceCount === 1 ? 'trecho' : 'trechos'} ↗
           </a>
           <a
             href={OFFICIAL_NOTEBOOKLM_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="office-nb-secondary"
-            title="Caderno Institucional / Workshop Cortéx"
+            title="Caderno Institucional Workshop Cortéx (documentação do projeto, separado do Acervo RAG da disciplina e da ADK Dev UI :8000 sem escopo)"
           >
-            Institucional ↗
+            Workshop Cortéx ↗
           </a>
         </div>
       </div>
@@ -1439,6 +1441,7 @@ export default function CortexOffice({
           activeRoute={activeRoute}
           agentLatencies={effectiveAgentLatencies}
           lastLatencyMs={lastLatencyMs}
+          chatExpanded={chatExpanded}
           showRoster={showRoster}
           showActivity={showActivity}
           showHud={showHud}

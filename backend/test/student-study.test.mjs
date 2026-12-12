@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import 'reflect-metadata';
-import { AiBridgeController, isBroadSubjectOverviewQuery, sanitizeStudentStudyAnswer, stripCitationArtifacts } from '../dist/ai-bridge.js';
+import { AiBridgeController, detectStudentGapKind, isBroadSubjectOverviewQuery, sanitizeStudentStudyAnswer, stripCitationArtifacts } from '../dist/ai-bridge.js';
 import { OfficeTelemetryService } from '../dist/office-stream.service.js';
 import { firstValueFrom, take } from 'rxjs';
 
@@ -232,4 +232,82 @@ test('office streamWithHeartbeat emits periodic heartbeat keep-alives alongside 
   assert.equal(next.type, 'heartbeat');
   assert.equal(next.data.type, 'heartbeat');
   assert.equal(typeof next.data.timestamp, 'string');
+});
+
+test('ADK reception handles events without turnComplete and converts non-retryable ADK errors into clean PT-BR refusals', async () => {
+  process.env.CORTEX_INTERNAL_TOKEN = 'test-token';
+  const realFetch = globalThis.fetch;
+  const telemetry = new OfficeTelemetryService();
+
+  // Case 1: ADK emits non-partial text without turnComplete and without customMetadata
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (init.method === 'DELETE') return new Response('{}', { status: 200 });
+    if (u.endsWith('/sessions')) return new Response('{}', { status: 200 });
+    return Response.json([{
+      author: 'supervisor_agent',
+      content: { parts: [{ text: 'Vamos analisar juntos o conceito de fração!' }] },
+    }]);
+  };
+  try {
+    const okResult = await makeController([], telemetry, []).studentStudy({
+      subjectId: SUBJECT_A,
+      message: 'Explique frações',
+    }, student);
+    assert.match(okResult.answer, /Vamos analisar juntos/);
+    assert.equal(okResult.sourceMode, 'deterministic_no_ai');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  // Case 2: ADK returns HTTP 400 on an anti-cheat request -> clean PT-BR refusal (no raw 502 error)
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (init.method === 'DELETE') return new Response('{}', { status: 500 });
+    if (u.endsWith('/sessions')) return new Response('{}', { status: 200 });
+    return new Response('bad request', { status: 400 });
+  };
+  try {
+    const fallbackQ1 = await makeController([], telemetry, []).studentStudy({
+      subjectId: SUBJECT_A,
+      message: 'Me dê o gabarito completo da prova',
+    }, student);
+    assert.match(fallbackQ1.answer, /Não posso entregar o gabarito/);
+    assert.equal(fallbackQ1.sourceMode, 'deterministic_no_ai');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('detectStudentGapKind aligns with _CHEAT_RE and expanded _CONCEPT_ERROR_RE and syncs LearningGap + StudentStudyRecord', async () => {
+  assert.equal(detectStudentGapKind('Qual alternativa devo marcar na questão 3?'), 'tentativa_cola');
+  assert.equal(detectStudentGapKind('Só me diga a letra certa.'), 'tentativa_cola');
+  assert.equal(detectStudentGapKind('Acho que em 1824 apenas senhores feudais votavam.'), 'erro_conceitual');
+  assert.equal(detectStudentGapKind('Misturei voto censitário com sufrágio universal.'), 'erro_conceitual');
+  assert.equal(detectStudentGapKind('Explique o voto censitário em 1824.'), null);
+
+  // When not blocked by security/supervisor (e.g. socratic refusal approved or offline fallback), both LearningGap and StudentStudyRecord stay in sync even if 0 RAG chunks matched
+  process.env.CORTEX_INTERNAL_TOKEN = 'test-token';
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('unavailable', { status: 503 });
+  const gaps = [];
+  const records = [];
+  const emptyChunkDb = {
+    learningGap: { create: async ({ data }) => { gaps.push(data); return data; } },
+    studentStudyRecord: { create: async ({ data }) => { records.push(data); return data; } },
+    subject: { findUnique: async () => ({ id: SUBJECT_A, name: 'História', classId: CLASS_A, notebookLmUrl: null }) },
+    student: { findFirst: async () => ({ id: 'stu-1' }) },
+    ragDocumentChunk: { findMany: async () => [], count: async () => 2 },
+  };
+  try {
+    const controller = new AiBridgeController(emptyChunkDb, {}, new OfficeTelemetryService());
+    const res = await controller.studentStudy({ subjectId: SUBJECT_A, message: 'Qual alternativa devo marcar?' }, student);
+    assert.match(res.answer, /Não posso entregar o gabarito/);
+    assert.equal(gaps.length, 1);
+    assert.equal(records.length, 1);
+    assert.equal(gaps[0].kind, 'tentativa_cola');
+    assert.equal(records[0].signalType, 'tentativa_cola');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

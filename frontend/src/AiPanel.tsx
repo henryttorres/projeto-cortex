@@ -362,7 +362,7 @@ export default function AiPanel({
           </div>
           <FormattedChatText text={response.answer} />
           {response.citations.length > 0
-            ? <div><h4>Trechos consultados</h4><ul>{response.citations.map(citation => <li key={citation.id}>
+            ? <div><h4>Trechos consultados</h4><ul>{Array.from(new Map(response.citations.map(citation => [citation.id, citation])).values()).map(citation => <li key={citation.id}>
               <span>{citation.title} · {citation.sourceName} · trecho {citation.chunkIndex + 1}</span> <code>{citation.id}</code>
             </li>)}</ul></div>
             : <p className="ai-panel__note">Nenhuma citação do acervo foi encontrada; confirme as afirmações em fontes confiáveis antes de usar.</p>}

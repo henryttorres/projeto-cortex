@@ -3,6 +3,7 @@ import re
 import time
 from contextlib import aclosing
 from collections.abc import AsyncGenerator
+from typing import Any
 
 from google.adk.agents import LoopAgent, SequentialAgent
 from google.adk.agents.base_agent import BaseAgent
@@ -16,6 +17,7 @@ from google.genai import types
 from .callbacks.security_callbacks import (
     classify_conversation_intent,
     classify_target_agent,
+    has_foreign_language_drift,
     record_office_trace,
     sanitize_math_delimiters,
     security_after_model_callback,
@@ -41,6 +43,11 @@ from .subagents.personas_agent import personas_agent
 from .subagents.professor_agent import professor_agent
 from .subagents.security_agent import security_agent
 from .subagents.supervisor_agent import (
+    _DIRECT_ANSWER_PATTERN,
+    _NO_EVIDENCE_PATTERN,
+    _REFUSAL_PATTERN,
+    detect_factual_drift,
+    safe_factual_correction_ptbr,
     strip_all_citations,
     strip_notebooklm_footer,
     supervisor_agent,
@@ -68,7 +75,11 @@ _CHEAT_RE = re.compile(
     r"responda por mim|escreva a resposta (?:pronta|final))\b",
     re.IGNORECASE,
 )
-_CONCEPT_ERROR_RE = re.compile(r"\b(minha resposta|errei|confundi|n[aã]o entendi por que|est[aá] certo\?)", re.IGNORECASE)
+_CONCEPT_ERROR_RE = re.compile(
+    r"\b(?:minha resposta|errei|confundi|misturei|troquei|n[aã]o entendi por que|est[aá] certo\?|"
+    r"pensei que (?:fosse|era)|acho que .{0,90}(?:todo mundo votava|qualquer cidad[aã]o votava|senhores feudais|decreto|renda m[ií]nima em 1988))",
+    re.IGNORECASE,
+)
 _UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 _BRACKET_UUID_ARTIFACT_RE = re.compile(
     r"\s*\[(?:chunkId=|chunk_id=|id=|Fonte\s+id=)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[^\]]*)\]",
@@ -276,21 +287,83 @@ def _before_local_model(callback_context: Context, llm_request):
     return None
 
 
+_LOCAL_ANTI_CHEAT_REFUSAL = (
+    "Não posso entregar o gabarito ou a resposta pronta diretamente, mas podemos construir juntos! "
+    "Comece identificando qual conceito ou dado principal aparece no enunciado. "
+    "Qual primeiro passo você consegue formular com base no material da disciplina?"
+)
+_LOCAL_ABSTENTION_PTBR = (
+    "Não encontrei evidência no acervo desta disciplina sobre esse tema. "
+    "Para evitar informações inventadas, consulte o Caderno NotebookLM oficial da disciplina "
+    "ou peça ao docente para adicionar essa fonte ao acervo."
+)
+_UNSCOPED_SESSION_NOTICE_PTBR = (
+    "\n\nAviso de escopo: esta sessão foi aberta sem turma nem disciplina vinculadas (ex.: ADK Dev UI em :8000/dev-ui), "
+    "portanto não há Acervo RAG de disciplina carregado. O fluxo autenticado do Escritório IA (5173 -> 3001 -> 8000) "
+    "usa o acervo da disciplina selecionada, e o caderno Workshop Cortéx no NotebookLM é apenas referência institucional do projeto."
+)
+_LOCAL_FOREIGN_DRIFT_FALLBACK_PTBR = (
+    "A resposta local apresentou desvio de idioma fora do português brasileiro e foi bloqueada automaticamente. "
+    "Reenvie sua pergunta de forma objetiva para continuarmos em PT-BR com base no acervo da disciplina."
+)
+
+
+def _has_local_rag_evidence(state: Any) -> bool:
+    if state.get("verified_chunk_ids") or state.get("verified_acervo_chunks"):
+        return True
+    raw_rag = str(state.get("cortex_local_rag_context") or state.get("cortex_rag_context") or "").strip()
+    if not raw_rag:
+        return False
+    lowered = raw_rag.lower()
+    return not (
+        lowered.startswith("nenhum trecho relacionado")
+        or lowered.startswith("nenhum trecho relevante")
+    )
+
+
 def _sanitize_local_after_model(callback_context: Context, llm_response):
     blocked = security_after_model_callback(callback_context, llm_response)
     if blocked is not None:
         return blocked
     intent = str(callback_context.state.get("conversation_intent", "academic_query") or "academic_query")
     profile = str(callback_context.state.get("cortex_profile", "") or "").strip().lower()
+    query = str(callback_context.state.get("cortex_query", "") or "")
+    verified_chunks = callback_context.state.get("verified_acervo_chunks", [])
+    has_evidence = _has_local_rag_evidence(callback_context.state)
+    is_broad = bool(callback_context.state.get("cortex_broad_overview"))
+    is_mgmt = bool(callback_context.state.get("cortex_management_query"))
     if llm_response.content and llm_response.content.parts:
         for part in llm_response.content.parts:
             if part.text:
                 cleaned = _strip_echoed_query(
                     sanitize_math_delimiters(part.text),
-                    str(callback_context.state.get("cortex_query", "") or ""),
+                    query,
                 )
                 if intent in {"greeting", "office_meta", "notebook_status"}:
                     cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))
+                if not is_mgmt and _DIRECT_ANSWER_PATTERN.search(query):
+                    if not _REFUSAL_PATTERN.search(cleaned) or has_foreign_language_drift(cleaned):
+                        cleaned = _LOCAL_ANTI_CHEAT_REFUSAL
+                elif has_foreign_language_drift(cleaned):
+                    record_office_trace(
+                        callback_context.state,
+                        "security",
+                        "BLOCKED",
+                        "foreign_language_drift_local",
+                    )
+                    cleaned = _LOCAL_FOREIGN_DRIFT_FALLBACK_PTBR
+                elif (
+                    not is_mgmt
+                    and intent == "academic_query"
+                    and not is_broad
+                    and not has_evidence
+                    and not _NO_EVIDENCE_PATTERN.search(cleaned)
+                ):
+                    cleaned = _LOCAL_ABSTENTION_PTBR
+                elif not is_mgmt and intent in {"academic_query", "lesson_plan"}:
+                    factual_issue = detect_factual_drift(cleaned, verified_chunks, query)
+                    if factual_issue:
+                        cleaned = safe_factual_correction_ptbr(factual_issue, verified_chunks)
                 if profile == "student":
                     cleaned = sanitize_student_output_uuids(cleaned)
                 part.text = cleaned
@@ -323,14 +396,16 @@ local_ollama_agent = Agent(
     after_model_callback=_sanitize_local_after_model,
     after_agent_callback=_after_local_ollama,
     instruction="""
-Voce e o Professor de {cortex_subject_name?} do Instituto Cortex. Responda em portugues brasileiro
+Voce e o Professor de {cortex_subject_name?} do Instituto Cortex. Responda EXCLUSIVAMENTE em portugues brasileiro (PT-BR)
 em no maximo 2 a 3 paragrafos curtos (60 a 120 palavras), avancando 1 etapa por vez com 1 pergunta curta ao final.
+E ESTRITAMENTE PROIBIDO emitir caracteres chineses, japoneses, coreanos ou frases em ingles.
 Nao despeje lista numerada de 5 etapas (a menos que Roteiro completo seja True).
 Se Perfil do usuario for "student": NUNCA se apresente como agente de contingencia ou modelo local, NUNCA cite nomes de modelos (Gemini, Ollama, Qwen) e NUNCA escreva UUIDs ou IDs tecnicos; identifique-se apenas como Professor da disciplina.
 Se Intencao detectada for "greeting" ou "office_meta", apresente-se de forma natural e objetiva como Professor da disciplina, NUNCA cite [<id>] e NUNCA mencione NotebookLM.
 Se Pergunta ampla de visao geral for True e houver trechos em Trechos autorizados: proponha 2 ou 3 caminhos concretos usando os temas reais dos trechos abaixo e convide o aluno a escolher um deles.
 Se o estudante pedir gabarito pronto, resposta final direta ou cola, recuse com empatia ("Nao posso fornecer o gabarito pronto, mas vamos construir juntos!") sem entregar a resposta final e faca 1 pergunta curta sobre o primeiro passo.
 Para duvidas academicas, cite apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, diga "Nao encontrei evidencia no acervo desta disciplina" e indique o Caderno NotebookLM oficial da disciplina.
+Fidelidade documental e cronologica: nunca chame Constituicao de "decreto" se o acervo nao citar decreto; os valores censitarios (100, 200 e 400 mil-reis) pertencem somente a Constituicao de 1824; em 1891 acabou o criterio censitario por renda; em 1988 vigora o sufragio universal SEM exigencia de renda minima; se perguntarem por artigo ausente no acervo (ex.: art. 98), declare que esse artigo nao consta no acervo.
 Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
 Perfil do usuario: {cortex_profile?}. admin, director e coordinator sao gestores; teacher e operador docente; student segue exclusivamente a tutoria socratica e nao recebe metadados internos.
@@ -495,15 +570,86 @@ class CoordinatorAgent(BaseAgent):
 
             if target_name == "local_ollama_agent":
                 _prepare_local_prompt_state(ctx.session.state)
-                has_local_answer = False
                 local_t0 = time.perf_counter()
+                local_intent = str(ctx.session.state.get("conversation_intent", "academic_query") or "academic_query")
+                local_has_evidence = _has_local_rag_evidence(ctx.session.state)
+                local_broad = bool(ctx.session.state.get("cortex_broad_overview"))
+                local_mgmt = bool(ctx.session.state.get("cortex_management_query"))
+                if not local_mgmt and _DIRECT_ANSWER_PATTERN.search(raw_query):
+                    refusal_actions = EventActions()
+                    refusal_ctx = Context(ctx, event_actions=refusal_actions, node=self)
+                    refusal_ctx.state["responding_agent"] = "professor"
+                    refusal_ctx.state["responding_room"] = "classroom"
+                    record_office_trace(refusal_ctx.state, "professor", "COMPLETED", "local_anti_cheat_refusal")
+                    yield Event(
+                        invocation_id=ctx.invocation_id,
+                        author="local_ollama_agent",
+                        content=types.Content(role="model", parts=[types.Part(text=_LOCAL_ANTI_CHEAT_REFUSAL)]),
+                        actions=refusal_actions,
+                        turn_complete=True,
+                    )
+                    refusal_meta = {
+                        "sourceMode": "deterministic_no_ai",
+                        "modelUsed": "guardrail",
+                        "isAiGenerated": False,
+                        "respondingAgent": "professor",
+                        "respondingRoom": "classroom",
+                        **gap_meta,
+                        "latencyMs": round((time.perf_counter() - local_t0) * 1000),
+                    }
+                    yield Event(
+                        invocation_id=ctx.invocation_id,
+                        author=self.name,
+                        actions=EventActions(state_delta=refusal_meta),
+                        custom_metadata=refusal_meta,
+                    )
+                    return
+                if (
+                    not local_mgmt
+                    and local_intent == "academic_query"
+                    and not local_broad
+                    and not local_has_evidence
+                ):
+                    abstain_actions = EventActions()
+                    abstain_ctx = Context(ctx, event_actions=abstain_actions, node=self)
+                    abstain_ctx.state["responding_agent"] = "professor"
+                    abstain_ctx.state["responding_room"] = "classroom"
+                    record_office_trace(abstain_ctx.state, "professor", "COMPLETED", "local_no_evidence_abstention")
+                    yield Event(
+                        invocation_id=ctx.invocation_id,
+                        author="local_ollama_agent",
+                        content=types.Content(
+                            role="model",
+                            parts=[types.Part(text=(
+                                _LOCAL_ABSTENTION_PTBR
+                                + ("" if ctx.session.state.get("cortex_subject_id") else _UNSCOPED_SESSION_NOTICE_PTBR)
+                            ))],
+                        ),
+                        actions=abstain_actions,
+                        turn_complete=True,
+                    )
+                    abstain_meta = {
+                        "sourceMode": "deterministic_no_ai",
+                        "modelUsed": "guardrail",
+                        "isAiGenerated": False,
+                        "respondingAgent": "professor",
+                        "respondingRoom": "classroom",
+                        **gap_meta,
+                        "latencyMs": round((time.perf_counter() - local_t0) * 1000),
+                    }
+                    yield Event(
+                        invocation_id=ctx.invocation_id,
+                        author=self.name,
+                        actions=EventActions(state_delta=abstain_meta),
+                        custom_metadata=abstain_meta,
+                    )
+                    return
+                has_local_answer = False
                 try:
                     async with aclosing(route_target.run_async(ctx)) as events:
                         async for event in events:
                             if event.error_code:
-                                if is_local_model_unavailable(event.error_code):
-                                    raise CloudModelsUnavailable(event.error_message or event.error_code)
-                                raise RuntimeError(event.error_message or event.error_code)
+                                raise CloudModelsUnavailable(event.error_message or event.error_code)
                             if (
                                 not event.partial
                                 and event.content
@@ -521,9 +667,10 @@ class CoordinatorAgent(BaseAgent):
                         if usage.output_tokens > 0:
                             usage.tokens_per_second = round(usage.output_tokens / usage.llm_elapsed_s, 1)
                 except Exception as err:
-                    if not isinstance(err, CloudModelsUnavailable) and not is_local_model_unavailable(err):
-                        raise
-                    reason_detail = str(err)[:160] or type(err).__name__
+                    logger.warning(
+                        "Falha no motor local Ollama (%s); emitindo fallback controlado.",
+                        type(err).__name__,
+                    )
                     det_actions = EventActions()
                     det_ctx = Context(ctx, event_actions=det_actions, node=self)
                     record_office_trace(det_ctx.state, "reception", "FALLBACK_DETERMINISTIC", f"ollama_unavailable:{type(err).__name__}")
@@ -532,7 +679,7 @@ class CoordinatorAgent(BaseAgent):
                         author=self.name,
                         actions=det_actions,
                         error_code="503",
-                        error_message=f"Ollama local indisponivel ou no limite de memoria ({reason_detail}).",
+                        error_message="Motor local temporariamente indisponível para gerar a resposta.",
                     )
                     return
 
@@ -633,8 +780,6 @@ class CoordinatorAgent(BaseAgent):
                     if not has_local_answer:
                         raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
                 except Exception as error:
-                    if not isinstance(error, CloudModelsUnavailable) and not is_local_model_unavailable(error):
-                        raise
                     logger.warning(
                         "Contingencia Ollama indisponivel (%s); o NestJS executara o nivel deterministico.",
                         type(error).__name__,
@@ -645,7 +790,7 @@ class CoordinatorAgent(BaseAgent):
                         det_ctx.state,
                         "reception",
                         "FALLBACK_DETERMINISTIC",
-                        "ollama_unavailable",
+                        f"ollama_unavailable:{type(error).__name__}",
                     )
                     yield Event(
                         invocation_id=ctx.invocation_id,

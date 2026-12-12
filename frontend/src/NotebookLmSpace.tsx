@@ -70,22 +70,24 @@ export default function NotebookLmSpace({
           <strong>
             {hasOwnSubjectNotebook
               ? `Caderno próprio · ${disciplineLabel}`
-              : `Base oficial Cortéx · ${disciplineLabel}`}
+              : `Acervo RAG da disciplina · ${disciplineLabel}`}
           </strong>
           <span className="notebooklm-space__meta">{availabilityLabel(spaceInfo)}</span>
         </div>
         <div className="notebooklm-space__actions">
-          <a href={subjectUrl} target="_blank" rel="noopener noreferrer" className="notebooklm-space__link">
-            NotebookLM ({disciplineLabel}) ↗
-          </a>
+          {hasOwnSubjectNotebook && (
+            <a href={subjectUrl} target="_blank" rel="noopener noreferrer" className="notebooklm-space__link">
+              NotebookLM ({disciplineLabel}) ↗
+            </a>
+          )}
           <a
             href={OFFICIAL_NOTEBOOKLM_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="notebooklm-space__secondary"
-            title="Visão geral, arquitetura e materiais base do workshop Cortéx"
+            title="Caderno institucional Workshop Cortéx (documentação do projeto; não substitui nem sincroniza o Acervo RAG da disciplina)"
           >
-            Institucional ↗
+            Workshop Cortéx (Institucional) ↗
           </a>
         </div>
       </div>
@@ -96,18 +98,18 @@ export default function NotebookLmSpace({
     <section className="notebooklm-space" aria-label="Espaço NotebookLM Oficial">
       <div className="notebooklm-space__head">
         <div>
-          <p className="eyebrow">NotebookLM · Curadoria & Estúdio</p>
-          <h3>Caderno da Disciplina{disciplineLabel ? ` · ${disciplineLabel}` : ''}</h3>
+          <p className="eyebrow">Fronteira de Contexto · Acervo RAG vs. NotebookLM</p>
+          <h3>Fontes de {disciplineLabel}</h3>
         </div>
         <span className={`notebooklm-space__badge${isUnreachable ? ' notebooklm-space__badge--attention' : ''}`}>
           <span className="notebooklm-space__dot" aria-hidden="true" />
-          {hasOwnSubjectNotebook ? 'Caderno próprio conectado' : 'Base oficial Cortéx'} · {availabilityLabel(spaceInfo)}
+          {hasOwnSubjectNotebook ? 'Caderno próprio vinculado' : 'Acervo RAG local ativo'} · {availabilityLabel(spaceInfo)}
         </span>
       </div>
       <p className="notebooklm-space__desc">
         {hasOwnSubjectNotebook
-          ? `Esta disciplina utiliza um caderno próprio no NotebookLM (${disciplineLabel}), mantendo acesso ao Caderno Institucional / Workshop Cortéx.`
-          : `Sem link exclusivo cadastrado para ${disciplineLabel}; o sistema utiliza o Caderno Institucional / Workshop Cortéx como base oficial de curadoria.`}
+          ? `As respostas da IA citam exclusivamente os trechos indexados no Acervo RAG de ${disciplineLabel}. O link principal abre o caderno próprio da disciplina no NotebookLM, separado do caderno institucional Workshop Cortéx.`
+          : `As respostas e citações no Escritório usam exclusivamente o Acervo RAG indexado de ${disciplineLabel} nesta turma. Sem link próprio cadastrado para a matéria, o atalho externo abre o caderno institucional Workshop Cortéx (documentação do projeto, não sincronizada com o RAG; sessões diretas na ADK Dev UI :8000 rodam sem escopo desta turma).`}
       </p>
       {spaceInfo?.recentSources && spaceInfo.recentSources.length > 0 && (
         <div className="notebooklm-space__sources" aria-label="Fontes indexadas recentemente">

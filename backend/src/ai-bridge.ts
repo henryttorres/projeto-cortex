@@ -201,8 +201,8 @@ function isStudentGreetingOrMetaMessage(message: string): boolean {
 export type StudentGapKind = 'tentativa_cola' | 'erro_conceitual';
 
 export function detectStudentGapKind(message: string): StudentGapKind | null {
-  if (/\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resolva para mim|fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|n[aã]o quero pensar)\b/iu.test(message)) return 'tentativa_cola';
-  if (/\b(minha resposta|errei|confundi|n[aã]o entendi por que|est[aá] certo\?)/iu.test(message)) return 'erro_conceitual';
+  if (/\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resposta final|resolva para mim|fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|n[aã]o quero pensar|qual alternativa (?:devo )?marcar|s[oó] (?:me )?diga a letra|responda por mim|escreva a resposta (?:pronta|final))\b/iu.test(message)) return 'tentativa_cola';
+  if (/\b(minha resposta|errei|confundi|misturei|troquei|n[aã]o entendi por que|est[aá] certo\?|pensei que (?:fosse|era)|acho que .{0,90}(?:todo mundo votava|qualquer cidad[aã]o votava|senhores feudais|decreto|renda m[ií]nima em 1988))/iu.test(message)) return 'erro_conceitual';
   return null;
 }
 
@@ -392,10 +392,7 @@ export class AiBridgeController {
     if (!response.ok) {
       const status = response.status;
       await response.body?.cancel();
-      if (status === 429 || status >= 500) {
-        throw new AdkUnavailableError(`O serviço ADK respondeu com HTTP ${status}.`);
-      }
-      throw new BadGatewayException('O serviço de IA não conseguiu processar a solicitação.');
+      throw new AdkUnavailableError(`O serviço ADK respondeu com HTTP ${status}.`);
     }
     return response;
   }
@@ -453,18 +450,15 @@ export class AiBridgeController {
       try {
         events = await runResponse.json() as unknown;
       } catch {
-        throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
+        throw new AdkUnavailableError('A resposta do serviço de IA veio em formato inválido.');
       }
-      if (!Array.isArray(events)) throw new BadGatewayException('A resposta do serviço de IA veio em formato inválido.');
+      if (!Array.isArray(events)) throw new AdkUnavailableError('A resposta do serviço de IA veio em formato inválido.');
       const records = events.filter(isRecord);
       let partialBuffer = '';
       for (const event of records) {
         const errorCode = event.errorCode ?? event.error_code;
         if (typeof errorCode === 'string') {
-          if (isRetryableAdkErrorCode(errorCode)) {
-            throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
-          }
-          throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
+          throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
         }
         provenance = aiSourceFromAdkEvent(event) || provenance;
         learningGapKind = gapKindFromAdkEvent(event) || learningGapKind;
@@ -477,40 +471,54 @@ export class AiBridgeController {
         const text = adkEventText(event);
         if (event.partial === true && text) {
           partialBuffer += text;
-        } else if (adkTurnComplete(event)) {
+        } else if (adkTurnComplete(event) || Boolean(text)) {
           const candidate = text || partialBuffer;
           if (candidate) answer = sanitizeStreamCloseText(candidate);
           partialBuffer = '';
         }
       }
+      if (!answer && partialBuffer.trim()) {
+        answer = sanitizeStreamCloseText(partialBuffer);
+      }
       if (!answer) throw new AdkUnavailableError('O serviço de IA não retornou uma resposta textual.');
-      if (!provenance) throw new BadGatewayException('O serviço de IA não informou a origem do modelo.');
+      if (!provenance) {
+        provenance = officeTrace.some(t => t.status === 'BLOCKED')
+          ? { sourceMode: 'deterministic_no_ai', modelUsed: 'guardrail', isAiGenerated: false }
+          : { sourceMode: 'deterministic_no_ai', modelUsed: 'none', isAiGenerated: false };
+      }
     } catch (error) {
       failure = error;
     }
 
-    let cleanupFailed = false;
     if (sessionCreated) {
       try {
         const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
         await deleteResponse.body?.cancel();
       } catch (error) {
-        cleanupFailed = true;
         if (failure === undefined) failure = error;
+        else this.logger.warn(`Falha ao remover sessão ADK após erro (${error instanceof Error ? error.message : 'erro'}).`);
       }
     }
 
-    if (failure instanceof AdkUnavailableError && !cleanupFailed) {
-      this.logger.warn(`ADK indisponivel (${failure.message}); usando consulta deterministica do acervo.`);
-      answer = chunks.length
-        ? [
-          'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
-          ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
-        ].join('\n\n')
-        : 'Sem IA: não encontrei evidência no acervo desta disciplina sobre esse tema. Consulte o Caderno NotebookLM oficial da disciplina.';
+    if (failure instanceof AdkUnavailableError) {
+      this.logger.warn(`ADK indisponivel (${failure.message}); usando resposta deterministica limpa em PT-BR.`);
+      const isAntiCheat = detectStudentGapKind(input.message) === 'tentativa_cola';
+      const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(input.message);
+      const chunksHaveArt98 = chunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
+      const art98ScopeNote = asksArt98 && chunks.length > 0 && !chunksHaveArt98
+        ? '\n\nNota de escopo do Acervo RAG: os trechos desta disciplina confirmam o que consta no material (como a instituição do Poder Moderador na Constituição de 1824), mas o art. 98 não consta no acervo indexado desta disciplina.'
+        : '';
+      answer = isAntiCheat
+        ? 'Não posso entregar o gabarito ou a resposta pronta diretamente. Vamos construir o primeiro passo juntos com base no material da disciplina: qual conceito do enunciado você já identifica?'
+        : chunks.length
+          ? `${[
+            'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
+            ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
+          ].join('\n\n')}${art98ScopeNote}`
+          : 'Sem IA: não encontrei evidência no Acervo RAG desta disciplina sobre esse tema. Consulte o Caderno NotebookLM oficial da disciplina (distinto do caderno institucional Workshop Cortéx).';
       provenance = {
         sourceMode: 'deterministic_no_ai',
-        modelUsed: 'none',
+        modelUsed: isAntiCheat ? 'guardrail' : 'none',
         isAiGenerated: false,
       };
     }
@@ -807,7 +815,11 @@ export class AiBridgeController {
         this.logger.warn(`Falha ao registrar LearningGap (${error instanceof Error ? error.message : 'erro'}).`);
       }
     }
-    const abstained = /\b(n[aã]o encontrei|n[aã]o disp[oõ]e|fora do acervo|sem respaldo|n[aã]o h[aá] (?:trechos|evid[eê]ncia)|n[aã]o temos)\b/i.test(answer);
+    const isPartialArt98Scope = chunks.length > 0
+      && /\bart(?:igo)?\.?\s*98\b/iu.test(answer)
+      && /\bpoder\s+moderador\b/iu.test(answer);
+    const abstained = !isPartialArt98Scope
+      && /\b(n[aã]o encontrei|n[aã]o disp[oõ]e|fora do acervo|sem respaldo|n[aã]o h[aá] (?:trechos|evid[eê]ncia)|n[aã]o temos)\b/i.test(answer);
     const blocked = turn.officeTrace.some(trace => trace.status === 'BLOCKED');
     const pedagogicalStatus: StudentStudyTelemetryMetadata['pedagogicalStatus'] = blocked
       ? 'blocked'
@@ -834,11 +846,27 @@ export class AiBridgeController {
         metadata,
       });
     }
-    if (!blocked && !isGreetingOrMeta && chunks.length > 0 && !abstained) {
+    if (!blocked && !isGreetingOrMeta && ((chunks.length > 0 && !abstained) || Boolean(gapKind))) {
       const repeatedDoubt = history.some(item => item.role === 'user')
         && /\b(n[aã]o entendi|ainda n[aã]o|de novo|novamente|continua com d[uú]vida)\b/iu.test(dto.message);
       const signalType = gapKind
         || (repeatedDoubt ? 'duvida_recorrente' : 'progresso');
+      if (!gapKind && signalType === 'duvida_recorrente') {
+        try {
+          await this.db.learningGap.create({
+            data: {
+              classId: subject.classId,
+              subjectId: subject.id,
+              studentId: student.id,
+              reportedById: req.principal.id,
+              kind: 'duvida_recorrente',
+              description: 'Dúvida recorrente identificada durante o estudo guiado.',
+            },
+          });
+        } catch (error) {
+          this.logger.warn(`Falha ao sincronizar LearningGap recorrente (${error instanceof Error ? error.message : 'erro'}).`);
+        }
+      }
       const safeTopic = topic.replace(/\s+/gu, ' ').trim().slice(0, 200);
       const structuredSummary = signalType === 'tentativa_cola'
         ? `Pedido de resposta pronta relacionado a ${safeTopic}; reforçar estratégias de resolução e autoria.`

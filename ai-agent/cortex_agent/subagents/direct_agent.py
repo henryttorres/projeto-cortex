@@ -1,3 +1,4 @@
+import re
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -135,6 +136,34 @@ def build_role_card(role: str, state: Any) -> str:
     return _profile_line(state) + _build_role_card_body(role, state)
 
 
+_GUARDIAN_OTHER_STUDENT_RE = re.compile(
+    r"\b(?:alun[oa]|colega|estudante|filh[oa]\s+d[eoa])\s+([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{2,})\b"
+)
+_GUARDIAN_GRADE_IN_TEXT_RE = re.compile(
+    r"\bnota(?:\s+num[eé]rica|\s+liberada|\s+final)?\s*[:=]\s*(\d{1,2}(?:[.,]\d{1,2})?(?:\s*/\s*10)?)\b",
+    re.IGNORECASE,
+)
+_GUARDIAN_NON_NAME_WORDS = {
+    "historia", "história", "matematica", "matemática", "biologia", "geografia",
+    "escola", "turma", "professor", "professora", "cortex", "cortéx",
+}
+
+
+def _extract_guardian_grade(item: dict[str, Any]) -> str | None:
+    for key in ("numericGrade", "grade", "nota"):
+        raw_val = item.get(key)
+        if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+            formatted = f"{raw_val:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+            return formatted
+        if isinstance(raw_val, str) and raw_val.strip():
+            return raw_val.strip()
+    summary_text = str(item.get("structuredSummary") or "")
+    match = _GUARDIAN_GRADE_IN_TEXT_RE.search(summary_text)
+    if match:
+        return match.group(1).strip()
+    return None
+
+
 def _guardian_card_body(state: Any, subject: str) -> str:
     query = str(state.get("cortex_query", "") or "")
     query_lower = query.lower()
@@ -147,6 +176,13 @@ def _guardian_card_body(state: Any, subject: str) -> str:
         name in query_lower and name != dependent_lower
         for name in known_other_names
     )
+    if not mentions_other_name:
+        for match in _GUARDIAN_OTHER_STUDENT_RE.finditer(query):
+            candidate = match.group(1).strip().lower()
+            if candidate not in _GUARDIAN_NON_NAME_WORDS and candidate != dependent_lower:
+                mentions_other_name = True
+                break
+
     if any(term in query_lower for term in other_student_terms) or mentions_other_name:
         return (
             "Por respeito à privacidade e às regras de proteção de dados da escola, "
@@ -156,9 +192,10 @@ def _guardian_card_body(state: Any, subject: str) -> str:
 
     feedback_items = state.get("cortex_guardian_feedback")
     lines: list[str] = [
-        f"Em **{subject}**, a IA atua apenas com perguntas e pistas para ajudar {dependent} a pensar passo a passo, "
-        "sem entregar respostas prontas de provas ou tarefas e sem expor dados pessoais."
+        f"Em **{subject}**, a IA apoia {dependent} apenas com perguntas e pistas para pensar passo a passo, "
+        "sem entregar respostas prontas de atividades e sem expor conversas privadas."
     ]
+    released_grades: list[str] = []
     if isinstance(feedback_items, list) and feedback_items:
         bullets: list[str] = []
         for item in feedback_items[:3]:
@@ -167,13 +204,31 @@ def _guardian_card_body(state: Any, subject: str) -> str:
             topic = str(item.get("topic") or "Tema estudado").strip()
             summary = str(item.get("structuredSummary") or "").strip()
             guidance = str(item.get("guidance") or "").strip()
-            bullets.append(f"- **{topic}:** {summary}" + (f" ({guidance})" if guidance else ""))
+            grade_str = _extract_guardian_grade(item)
+            if grade_str:
+                released_grades.append(f"{topic}: **{grade_str}**")
+            bullets.append(
+                f"- **{topic}:** {summary}"
+                + (f" — Nota liberada: **{grade_str}**." if grade_str else "")
+                + (f" ({guidance})" if guidance else "")
+            )
         if bullets:
             lines.append("**Resumo aprovado pela equipe pedagógica:**\n" + "\n".join(bullets))
     else:
         lines.append(
             f"Ainda não há novos resumos liberados para a família sobre {dependent} nesta disciplina; "
             "assim que a coordenação revisar e liberar, eles aparecem aqui."
+        )
+
+    explicit_grade = state.get("cortex_guardian_numeric_grade")
+    if isinstance(explicit_grade, (int, float)) and not isinstance(explicit_grade, bool):
+        fmt_grade = f"{explicit_grade:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+        lines.append(f"**Nota numérica liberada:** **{fmt_grade}**.")
+    elif released_grades:
+        lines.append("**Notas numéricas liberadas:** " + "; ".join(released_grades) + ".")
+    else:
+        lines.append(
+            f"**Avaliação numérica:** nenhuma nota numérica foi liberada para {dependent} até o momento nesta disciplina."
         )
     return "\n\n".join(lines)
 

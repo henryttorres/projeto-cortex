@@ -28,7 +28,17 @@ export async function restoreSession() {
   csrfToken = session.csrfToken;
   return session.user;
 }
-export async function endSession() {
-  await api('/auth/logout', { method: 'POST' });
+export function clearCsrfToken() {
   csrfToken = '';
+}
+export async function endSession() {
+  try {
+    await api('/auth/logout', { method: 'POST' });
+  } catch (err) {
+    if (!(err instanceof ApiError && (err.status === 401 || err.status === 403))) {
+      throw err;
+    }
+  } finally {
+    csrfToken = '';
+  }
 }

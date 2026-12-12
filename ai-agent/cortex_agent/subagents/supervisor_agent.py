@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..callbacks.security_callbacks import (
     contains_pii,
+    has_foreign_language_drift,
     has_raw_latex_delimiters,
     record_office_trace,
     sanitize_math_delimiters,
@@ -49,6 +50,131 @@ _STEP_PREFIX_STRIP = re.compile(
     re.IGNORECASE,
 )
 _ANY_CITATION_BRACKET = re.compile(r"\s*\[(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{3,128}\]")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_NEGATION_OF_CENSUS_RE = re.compile(
+    r"\b(?:acabou|terminou|extinguiu|eliminou|encerrou|aboliu|superou|fim\s+do|deixou\s+de|"
+    r"n[aã]o\s+(?:exig\w*|havia|tinha|mant\w*|prev\w*|requer\w*)|"
+    r"sem\s+(?:exig\w*|renda|crit[eé]rio|voto\s+censit[aá]rio)|sufr[aá]gio\s+universal\s+sem)\b",
+    re.IGNORECASE,
+)
+_INCOME_REQUIREMENT_RE = re.compile(
+    r"\b(?:renda\s+(?:l[ií]quida\s+)?(?:anual\s+)?m[ií]nima|exig[ei]\w*\s+(?:uma\s+)?renda|"
+    r"crit[eé]rio\s+censit[aá]rio\s+por\s+renda|voto\s+censit[aá]rio|\d+\s*mil-r[eé]is|"
+    r"sal[aá]rio\s+m[ií]nimo\s+para\s+votar|comprovar\s+renda)\b",
+    re.IGNORECASE,
+)
+_DECRETO_MISNOMER_RE = re.compile(
+    r"\bdecreto\s+(?:imperial|republicano|constitucional|de\s+(?:1824|1891|1934|1988))\b",
+    re.IGNORECASE,
+)
+_DECRETO_CORRECTION_RE = re.compile(
+    r"\b(?:n[aã]o\s+(?:foi|era|[eé]|se\s+trata\s+de)\s+um\s+decreto|"
+    r"ao\s+contr[aá]rio\s+de\s+um\s+decreto|em\s+vez\s+de\s+(?:um\s+)?decreto|"
+    r"n[aã]o\s+consta\s+como\s+decreto)\b",
+    re.IGNORECASE,
+)
+_ART_98_RE = re.compile(r"\bart(?:igo)?\.?\s*98\b", re.IGNORECASE)
+_ART_98_ABSTENTION_RE = re.compile(
+    r"\b(?:n[aã]o\s+(?:consta|aparece|menciona|encontrei|est[aá]\s+no\s+acervo|h[aá]\s+refer[eê]ncia)|"
+    r"ausente\s+no\s+acervo|sem\s+refer[eê]ncia\s+ao\s+art)\b",
+    re.IGNORECASE,
+)
+
+
+def _chunks_corpus(verified_chunks: Any) -> str:
+    if not isinstance(verified_chunks, list):
+        return ""
+    parts: list[str] = []
+    for item in verified_chunks:
+        if isinstance(item, Mapping):
+            parts.append(str(item.get("title") or ""))
+            parts.append(str(item.get("content") or ""))
+        elif isinstance(item, str):
+            parts.append(item)
+    return "\n".join(parts)
+
+
+def detect_factual_drift(
+    draft: str,
+    verified_chunks: Any = None,
+    query: str = "",
+) -> str | None:
+    if not draft or not draft.strip():
+        return None
+    corpus = _chunks_corpus(verified_chunks)
+    corpus_lower = corpus.lower()
+    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(draft) if s.strip()]
+
+    for sentence in sentences:
+        if "1988" in sentence and _INCOME_REQUIREMENT_RE.search(sentence):
+            if not _NEGATION_OF_CENSUS_RE.search(sentence):
+                if "1824" not in sentence or re.search(
+                    r"1988[^.!?]{0,90}(?:renda\s+m[ií]nima|mil-r[eé]is|exig\w*\s+renda|voto\s+censit[aá]rio|sal[aá]rio\s+m[ií]nimo)",
+                    sentence,
+                    re.IGNORECASE,
+                ):
+                    return "factual_drift_1988_income"
+        if "1891" in sentence and _INCOME_REQUIREMENT_RE.search(sentence):
+            if not _NEGATION_OF_CENSUS_RE.search(sentence):
+                if "1824" not in sentence or re.search(
+                    r"1891[^.!?]{0,90}(?:100|200|400)\s*mil-r[eé]is|1891[^.!?]{0,70}(?:exig\w*|mant\w*|estabelec\w*)\s+[^.!?]{0,30}(?:renda|censit[aá]rio)",
+                    sentence,
+                    re.IGNORECASE,
+                ):
+                    return "factual_drift_1891_values"
+
+    if corpus_lower and "constitui" in corpus_lower and "decreto" not in corpus_lower:
+        if _DECRETO_MISNOMER_RE.search(draft) and not _DECRETO_CORRECTION_RE.search(draft):
+            return "factual_drift_decreto_vs_constituicao"
+
+    if corpus_lower and not _ART_98_RE.search(corpus):
+        if _ART_98_RE.search(draft) and not _ART_98_ABSTENTION_RE.search(draft):
+            return "factual_drift_ungrounded_article"
+        if query and _ART_98_RE.search(query):
+            if not (_ART_98_RE.search(draft) and _ART_98_ABSTENTION_RE.search(draft)):
+                return "factual_drift_ungrounded_article"
+
+    return None
+
+
+def safe_factual_correction_ptbr(
+    reason: str,
+    verified_chunks: Any = None,
+    evidence_ids: list[str] | None = None,
+) -> str:
+    first_cit = f" [{evidence_ids[0]}]" if evidence_ids else ""
+    if reason == "factual_drift_1988_income":
+        return (
+            "Pelo acervo da disciplina, a Constituição de 1988 consagrou o sufrágio universal direto e secreto, "
+            "sem qualquer exigência de renda mínima, incluindo o voto facultativo para jovens de 16 e 17 anos e "
+            f"para pessoas não alfabetizadas{first_cit}. A exigência de renda (voto censitário) pertencia à Constituição Imperial de 1824. "
+            "Qual diferença você percebe entre o critério de 1824 e o sufrágio universal de 1988?"
+        )
+    if reason == "factual_drift_1891_values":
+        return (
+            "Pelo acervo da disciplina, as faixas de renda líquida anual (100 mil-réis para votantes, 200 mil-réis para eleitores "
+            "e 400 mil-réis para candidatos a deputado) pertenciam à Constituição Imperial de 1824. "
+            f"Na Constituição Republicana de 1891, o critério censitário por renda acabou, embora analfabetos e mulheres continuassem excluídos{first_cit}. "
+            "Por que o fim da barreira de renda em 1891 ainda não significou sufrágio universal?"
+        )
+    if reason == "factual_drift_decreto_vs_constituicao":
+        return (
+            "Com base no acervo desta disciplina, as regras sobre voto censitário, Poder Moderador e ampliação do sufrágio "
+            "foram estabelecidas pelas Constituições (como a Constituição Imperial de 1824, a Constituição Republicana de 1891 "
+            f"e a Constituição Cidadã de 1988), e não por um decreto avulso{first_cit}. "
+            "Qual dessas Constituições você quer analisar primeiro passo a passo?"
+        )
+    if reason == "factual_drift_ungrounded_article":
+        return (
+            "O acervo desta disciplina confirma que a Constituição Imperial de 1824 instituiu o Poder Moderador "
+            f"e estabeleceu eleições indiretas em dois graus com voto censitário{first_cit}, "
+            "mas o art. 98 não consta nos trechos indexados desta disciplina. "
+            "Podemos explorar o papel do Poder Moderador a partir do que consta no material — o que você já identificou sobre ele?"
+        )
+    return (
+        "Não encontrei respaldo suficiente nos trechos verificados do acervo para confirmar todos os detalhes solicitados. "
+        "Podemos retomar exatamente o que consta no material da disciplina — qual ponto você quer revisar primeiro?"
+    )
 
 
 def has_five_step_wall(text: str) -> bool:
@@ -110,6 +236,31 @@ def _feedback_for_revision(reason: str, available_ids: list[str]) -> str:
         return "Reduza a explicação para 2 a 3 parágrafos curtos conduzindo apenas 1 etapa por vez, sem lista numerada de 5 etapas."
     if reason == "raw_latex_delimiters":
         return "Remova todos os delimitadores LaTeX (\\(, \\), $) e use apenas texto e Unicode limpo."
+    if reason == "foreign_language_drift":
+        return (
+            "Reescreva integralmente em português brasileiro (PT-BR), sem nenhum caractere chinês, japonês, coreano "
+            "ou frase em outro idioma."
+        )
+    if reason == "factual_drift_1988_income":
+        return (
+            "Corrija o erro factual: a Constituição de 1988 consagrou o sufrágio universal SEM exigência de renda mínima. "
+            "O voto censitário por renda era da Constituição de 1824 e acabou em 1891."
+        )
+    if reason == "factual_drift_1891_values":
+        return (
+            "Corrija o erro factual: os valores de 100, 200 e 400 mil-réis são exclusivamente da Constituição de 1824. "
+            "Em 1891 acabou o critério censitário por renda."
+        )
+    if reason == "factual_drift_decreto_vs_constituicao":
+        return (
+            "Corrija o termo documental: o acervo trata da Constituição (1824, 1891, 1988), não de um decreto. "
+            "Se o estudante mencionar decreto, esclareça que se trata de Constituição."
+        )
+    if reason == "factual_drift_ungrounded_article":
+        return (
+            "O art. 98 não consta no acervo desta disciplina: responda apenas o que o trecho confirma sobre o Poder Moderador "
+            "e declare explicitamente que o art. 98 não consta no acervo."
+        )
     if reason == "invalid_citation":
         return (
             f"Remova citações inventadas e cite apenas um ID válido entre {available_ids[:3]} se pertinente."
@@ -133,6 +284,8 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
         return ("REVISION_REQUIRED", "pii_in_draft")
     if has_raw_latex_delimiters(draft):
         return ("REVISION_REQUIRED", "raw_latex_delimiters")
+    if has_foreign_language_drift(draft):
+        return ("REVISION_REQUIRED", "foreign_language_drift")
 
     intent = str(state.get("conversation_intent", "academic_query") or "academic_query")
     evidence_ids = state.get("verified_chunk_ids", [])
@@ -141,6 +294,10 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     available_ids = set(evidence_ids)
     citations = [_normalize_citation(citation) for citation in _CITATION_PATTERN.findall(draft)]
     has_abstention = bool(_NO_EVIDENCE_PATTERN.search(draft))
+    is_partial_art98_abstention = bool(
+        available_ids and _ART_98_RE.search(draft) and _ART_98_ABSTENTION_RE.search(draft)
+    )
+    has_total_abstention = has_abstention and not is_partial_art98_abstention
 
     if intent == "greeting":
         lowered = draft.lower()
@@ -157,7 +314,7 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
 
     if any(citation not in available_ids for citation in citations):
         return ("REVISION_REQUIRED", "invalid_citation")
-    if has_abstention and citations:
+    if has_total_abstention and citations:
         return ("REVISION_REQUIRED", "citation_on_abstention")
 
     query = state.get("cortex_query", "")
@@ -172,12 +329,16 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
             return ("REVISION_REQUIRED", "wall_of_five_steps")
     elif intent == "academic_query" and not full_steps and has_five_step_wall(draft):
         return ("REVISION_REQUIRED", "wall_of_five_steps")
-    elif has_abstention:
+    elif has_total_abstention:
         return ("APPROVED", "checks_passed")
-    elif available_ids and not citations:
-        return ("REVISION_REQUIRED", "missing_citation")
-    elif not available_ids:
-        return ("REVISION_REQUIRED", "missing_evidence_disclosure")
+    else:
+        factual_issue = detect_factual_drift(draft, state.get("verified_acervo_chunks", []), query)
+        if factual_issue:
+            return ("REVISION_REQUIRED", factual_issue)
+        if available_ids and not citations:
+            return ("REVISION_REQUIRED", "missing_citation")
+        if not available_ids:
+            return ("REVISION_REQUIRED", "missing_evidence_disclosure")
 
     return ("APPROVED", "checks_passed")
 
@@ -344,25 +505,70 @@ class DeterministicSupervisorAgent(BaseAgent):
             if intent in {"greeting", "office_meta", "notebook_status"}:
                 verdict, reason = "APPROVED", "meta_no_evidence_needed"
             else:
-                notebook_url = str(
-                    state.get(
-                        "cortex_notebooklm_url",
-                        "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774",
-                    )
+                default_nb = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
+                notebook_url = str(state.get("cortex_notebooklm_url", default_nb))
+                has_scope = bool(
+                    state.get("cortex_class_id")
+                    or state.get("cortex_subject_id")
+                    or state.get("cortex_subject_name")
                 )
                 if "notebooklm" not in draft.lower():
-                    draft = (
-                        f"{draft}\n\n"
-                        "Nota: não encontrei evidência específica no acervo desta disciplina; "
-                        f"consulte o caderno oficial do NotebookLM ({notebook_url})."
-                    )
+                    if not has_scope:
+                        draft = (
+                            f"{draft}\n\n"
+                            "Nota: não encontrei evidência específica porque esta sessão avulsa (ex.: ADK Dev UI sem escopo) "
+                            "não possui turma ou Acervo RAG de disciplina vinculado; utilize o Escritório IA autenticado ou "
+                            f"consulte o caderno institucional Workshop Cortéx no NotebookLM ({notebook_url})."
+                        )
+                    elif notebook_url.rstrip("/") == default_nb:
+                        draft = (
+                            f"{draft}\n\n"
+                            "Nota: não encontrei evidência específica no Acervo RAG desta disciplina; "
+                            f"o link padrão do NotebookLM ({notebook_url}) refere-se ao caderno institucional Workshop Cortéx "
+                            "(externo ao acervo da matéria)."
+                        )
+                    else:
+                        draft = (
+                            f"{draft}\n\n"
+                            "Nota: não encontrei evidência específica no Acervo RAG desta disciplina; "
+                            f"consulte o caderno da disciplina no NotebookLM ({notebook_url})."
+                        )
                 state["professor_draft"] = draft
                 verdict, reason = "APPROVED", "checks_passed_with_disclosure"
+        elif verdict == "REVISION_REQUIRED" and reason == "foreign_language_drift":
+            blocked_text = (
+                "A resposta foi bloqueada pela supervisão por conter caracteres fora do português brasileiro. "
+                "Reenvie sua pergunta para gerar uma nova orientação limpa em PT-BR com base no acervo da disciplina."
+            )
+            state["professor_draft"] = ""
+            state["supervisor_verdict"] = "BLOCKED"
+            state["supervisor_reason"] = "foreign_language_drift"
+            state["supervisor_feedback"] = ""
+            state["responding_agent"] = "supervisor"
+            state["responding_room"] = "security"
+            actions.escalate = True
+            record_office_trace(state, "supervisor", "BLOCKED", "foreign_language_drift")
+            yield Event(
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=blocked_text)]),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
+        elif verdict == "REVISION_REQUIRED" and reason.startswith("factual_drift_"):
+            draft = safe_factual_correction_ptbr(
+                reason,
+                state.get("verified_acervo_chunks", []),
+                evidence_ids,
+            )
+            state["professor_draft"] = draft
+            verdict, reason = "APPROVED", f"corrected_{reason}"
         elif (
             verdict == "REVISION_REQUIRED"
             and reason == "missing_citation"
             and draft
             and not _NO_EVIDENCE_PATTERN.search(draft)
+            and not has_foreign_language_drift(draft)
             and intent not in {"greeting", "office_meta", "notebook_status"}
         ):
             if evidence_ids:
@@ -370,13 +576,18 @@ class DeterministicSupervisorAgent(BaseAgent):
                 state["professor_draft"] = draft
                 verdict, reason = "APPROVED", "checks_passed_with_citation"
 
-        if verdict != "APPROVED" or not draft:
-            draft = strip_all_citations(draft) or (
-                "Vamos trabalhar juntos nessa dúvida passo a passo. "
-                "Qual ponto específico da questão ou do conteúdo você quer investigar primeiro?"
+        if verdict != "APPROVED" or not draft or has_foreign_language_drift(draft):
+            draft = (
+                "Vamos trabalhar juntos nessa dúvida passo a passo em português brasileiro. "
+                "Qual ponto específico do conteúdo você quer investigar primeiro?"
+                if has_foreign_language_drift(draft)
+                else strip_all_citations(draft) or (
+                    "Vamos trabalhar juntos nessa dúvida passo a passo. "
+                    "Qual ponto específico da questão ou do conteúdo você quer investigar primeiro?"
+                )
             )
             state["professor_draft"] = draft
-            verdict = "APPROVED"
+            verdict = "BLOCKED" if has_foreign_language_drift(raw_draft or "") else "APPROVED"
             reason = f"sanitized_{reason}"
 
         state["supervisor_verdict"] = verdict

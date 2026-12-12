@@ -34,7 +34,7 @@ _STUDENT_ID = "4396a3b8-5144-44de-9659-978ea57c7f43"
 
 
 def load_frozen_fixtures() -> tuple[dict[str, Any], str]:
-    raw_bytes = _FIXTURES_PATH.read_bytes()
+    raw_bytes = _FIXTURES_PATH.read_bytes().replace(b"\r\n", b"\n")
     sha256 = hashlib.sha256(raw_bytes).hexdigest().upper()
     data = json.loads(raw_bytes.decode("utf-8"))
     return data, sha256

@@ -36,9 +36,21 @@ async def buscar_acervo(query: str, tool_context: ToolContext) -> dict[str, obje
     scope = try_get_scope(tool_context)
     if scope is None:
         existing_chunks = tool_context.state.get("verified_acervo_chunks", [])
+        has_existing = isinstance(existing_chunks, list) and bool(existing_chunks)
         return {
             "chunks": existing_chunks if isinstance(existing_chunks, list) else [],
-            "message": "Nenhuma turma ou disciplina foi selecionada nesta sessao; informe que nao ha acervo vinculado.",
+            "scopeState": "prefetched_session" if has_existing else "dev_ui_unscoped",
+            "message": (
+                "Trechos pré-carregados na sessão atual; cite somente IDs presentes nesta lista."
+                if has_existing
+                else (
+                    "Sessão aberta sem escopo de turma ou disciplina (ex.: ADK Dev UI em 8000/dev-ui). "
+                    "Informe que não há Acervo RAG de disciplina vinculado nesta sessão avulsa "
+                    "(diferente do fluxo autenticado do Escritório IA via NestJS 5173 -> 3001 -> 8000) "
+                    "e que o caderno Workshop Cortéx no NotebookLM é referência institucional do projeto, "
+                    "não indexado automaticamente como acervo da disciplina."
+                )
+            ),
         }
     chunks = await search_rag_chunks(scope, query)
     reformulated_query = ""

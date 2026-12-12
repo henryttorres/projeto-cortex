@@ -17,12 +17,17 @@ type StudyMessage = BubbleMessage & { citations?: Citation[]; blocked?: boolean 
 
 const SESSION_MESSAGE = 'Sua sessão mudou ou expirou (outra conta pode ter entrado em outra aba). Recarregue a página ou use uma janela anônima para testar perfis simultâneos.';
 
-function stripCitationArtifacts(text: string): string {
+function stripCitationArtifacts(text: string, stripInlineChips = false): string {
   const preserved: string[] = [];
-  const withPlaceholders = text.replace(/Fonte verificada #[0-9a-f]{8}/gi, match => {
+  const seenChipKeys = new Set<string>();
+  const withPlaceholders = text.replace(/\s*Fonte verificada #([0-9a-f]{8})/gi, (match, id: string) => {
+    if (stripInlineChips) return '';
+    const key = id.toLowerCase();
+    if (seenChipKeys.has(key)) return '';
+    seenChipKeys.add(key);
     const token = `__CORTEX_CHIP_${preserved.length}__`;
-    preserved.push(match);
-    return token;
+    preserved.push(match.trim());
+    return ` ${token}`;
   });
   let cleaned = withPlaceholders
     .replace(/\s*\[(?:Fonte\s+id=)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[;,][^\]]*)?\]/gi, '')
@@ -43,8 +48,19 @@ function stripCitationArtifacts(text: string): string {
   return cleaned;
 }
 
-function renderRich(text: string): ReactNode[] {
-  return stripCitationArtifacts(text).split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) =>
+function dedupeCitations(citations?: Citation[]): Citation[] {
+  if (!citations?.length) return [];
+  const seen = new Set<string>();
+  return citations.filter(citation => {
+    const key = citation.id.slice(0, 8).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function renderRich(text: string, hasFooterCitations = false): ReactNode[] {
+  return stripCitationArtifacts(text, hasFooterCitations).split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) =>
     part.startsWith('**') && part.endsWith('**') && part.length > 4
       ? <strong key={index}>{part.slice(2, -2)}</strong>
       : <span key={index}>{part}</span>);
@@ -169,12 +185,15 @@ export default function StudentStudyView() {
 
     <div className="student-study__chat" role="log" aria-live="polite" aria-label="Conversa de estudo">
       {messages.length === 0 && <p className="student-study__empty">Pergunte sobre {subject?.name}. O tutor guia você passo a passo com base no material da turma.</p>}
-      {messages.map((message, index) => <article key={index} className={`student-study__msg student-study__msg--${message.role}`}>
-        <p>{renderRich(message.text)}</p>
-        {message.role === 'assistant' && !!message.citations?.length && <div className="student-study__sources">
-          {message.citations.map(citation => <span key={citation.id} className="student-study__pill" title={`${citation.title} · ${citation.sourceName}`}>Fonte verificada #{citation.id.slice(0, 8)}</span>)}
-        </div>}
-      </article>)}
+      {messages.map((message, index) => {
+        const uniqueCitations = message.role === 'assistant' ? dedupeCitations(message.citations) : [];
+        return <article key={index} className={`student-study__msg student-study__msg--${message.role}`}>
+          <p>{renderRich(message.text, uniqueCitations.length > 0)}</p>
+          {uniqueCitations.length > 0 && <div className="student-study__sources">
+            {uniqueCitations.map(citation => <span key={citation.id} className="student-study__pill" title={`${citation.title} · ${citation.sourceName}`}>Fonte verificada #{citation.id.slice(0, 8)}</span>)}
+          </div>}
+        </article>;
+      })}
       {sending && <p className="student-study__status" role="status">O professor está preparando a orientação…</p>}
       <div ref={endRef} />
     </div>

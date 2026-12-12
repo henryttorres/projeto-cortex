@@ -29,6 +29,7 @@ type AdminProps = {
   agentLatencies?: Partial<Record<OfficeAgentId, number>>;
   lastLatencyMs?: number | null;
   focusMode?: boolean;
+  chatExpanded?: boolean;
   showRoster?: boolean;
   showActivity?: boolean;
   showHud?: boolean;
@@ -1297,6 +1298,7 @@ export default function OfficePixelCanvas(props: Props) {
   const activeRoute = adminProps?.activeRoute ?? null;
   const agentLatencies = adminProps?.agentLatencies || {};
   const lastLatencyMs = adminProps?.lastLatencyMs ?? null;
+  const chatExpanded = adminProps?.chatExpanded ?? false;
   const showRoster = adminProps?.showRoster ?? true;
   const showActivity = adminProps?.showActivity ?? true;
   const showHud = adminProps?.showHud ?? true;
@@ -1417,7 +1419,7 @@ export default function OfficePixelCanvas(props: Props) {
     const availW = Math.max(200, w - padX);
     const availH = Math.max(160, h - topReserve - padBottom);
     const rawFit = Math.min(availW / BUILDING_BOUNDS.w, availH / BUILDING_BOUNDS.h);
-    const minFit = w < 420 ? ZOOM_MIN : FIT_ZOOM_MIN;
+    const minFit = w < 420 || availW < BUILDING_BOUNDS.w * FIT_ZOOM_MIN ? ZOOM_MIN : FIT_ZOOM_MIN;
     return Math.max(minFit, Math.min(ZOOM_MAX, rawFit));
   }, []);
 
@@ -1452,6 +1454,25 @@ export default function OfficePixelCanvas(props: Props) {
     cameraRef.current.zoom *= factor;
     clampCamera();
   }, [clampCamera]);
+
+  // Re-frame building (keeping Room 06 Oficina Bugger visible) whenever chat expansion or panel layout toggles
+  useEffect(() => {
+    if (isStudentMode) return;
+    userLockedCameraRef.current = false;
+    setFollowSelected(false);
+    const raf = window.requestAnimationFrame(() => {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width >= 10 && rect.height >= 10) {
+        const w = Math.max(320, Math.round(rect.width));
+        const h = Math.max(260, Math.round(rect.height));
+        viewRef.current = { ...viewRef.current, w, h };
+        fitToViewport(w, h);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [chatExpanded, showRoster, showHud, showActivity, fitToViewport, isStudentMode]);
 
   // One-time setup: offscreen sprites, 2.5D/3D char sprites, tileset, ResizeObserver & decoupled 60 FPS animation loop
   useEffect(() => {

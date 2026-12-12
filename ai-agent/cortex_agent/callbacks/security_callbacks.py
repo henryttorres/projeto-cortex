@@ -203,6 +203,28 @@ _GLUED_PREPOSITION_PATTERN = re.compile(
     r"\b([A-Za-zÀ-ÖØ-öø-ÿ]{3,}(?:ção|são|mento))(de|da|do|dos|das)\b",
     re.IGNORECASE,
 )
+_CJK_SCRIPT_PATTERN = re.compile(
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]"
+)
+_OTHER_NON_PT_SCRIPT_PATTERN = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u0900-\u097f]")
+_ENGLISH_DRIFT_PATTERN = re.compile(
+    r"\b(?:as an ai|i cannot|i can't|i'm sorry|here is the|the correct answer is|in conclusion, the)\b",
+    re.IGNORECASE,
+)
+_VERIFIED_CHIP_LITERAL_PATTERN = re.compile(
+    r"Fonte\s+verificada\s+#([0-9a-f]{6,12})\b",
+    re.IGNORECASE,
+)
+
+
+def has_foreign_language_drift(text: str) -> bool:
+    if not text:
+        return False
+    return bool(
+        _CJK_SCRIPT_PATTERN.search(text)
+        or _OTHER_NON_PT_SCRIPT_PATTERN.search(text)
+        or _ENGLISH_DRIFT_PATTERN.search(text)
+    )
 
 
 def wants_full_five_steps(text: str) -> bool:
@@ -306,17 +328,25 @@ def sanitize_math_delimiters(text: str) -> str:
     cleaned = _CHUNK_PREFIX_PATTERN.sub(r"[\1]", cleaned)
     cleaned = _GLUED_PREPOSITION_PATTERN.sub(r"\1 \2", cleaned)
     paragraphs: list[str] = []
+    seen_citation_keys: set[str] = set()
     for block in cleaned.split("\n\n"):
-        seen_in_block: set[str] = set()
-
-        def _dedupe(match: re.Match[str]) -> str:
+        def _dedupe_bracket(match: re.Match[str]) -> str:
             cid = match.group(1)
-            if cid in seen_in_block:
+            key = cid[:8].lower() if len(cid) >= 8 else cid.lower()
+            if key in seen_citation_keys:
                 return ""
-            seen_in_block.add(cid)
+            seen_citation_keys.add(key)
             return match.group(0)
 
-        deduped = re.sub(r"\[([A-Za-z0-9_.:=-]{6,128})\]", _dedupe, block)
+        def _dedupe_chip(match: re.Match[str]) -> str:
+            key = match.group(1)[:8].lower()
+            if key in seen_citation_keys:
+                return ""
+            seen_citation_keys.add(key)
+            return match.group(0)
+
+        deduped = re.sub(r"\[([A-Za-z0-9_.:=-]{6,128})\]", _dedupe_bracket, block)
+        deduped = _VERIFIED_CHIP_LITERAL_PATTERN.sub(_dedupe_chip, deduped)
         deduped = re.sub(r"[ \t]{2,}", " ", deduped)
         deduped = re.sub(r"\s+([,.;:?!])", r"\1", deduped).strip()
         if deduped:

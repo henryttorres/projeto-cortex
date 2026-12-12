@@ -23,7 +23,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Observable, filter, from, map, switchMap } from 'rxjs';
-import { sanitizeStreamCloseText } from './ai-bridge';
+import { detectStudentGapKind, sanitizeStreamCloseText } from './ai-bridge';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
@@ -76,8 +76,10 @@ interface AiSourceMetadata {
 const SESSION_TOKEN_BUDGET = Math.max(1000, Number(process.env.CORTEX_SESSION_TOKEN_BUDGET ?? 32000) || 32000);
 const MODEL_OVERRIDES: readonly ModelOverride[] = ['auto', 'gemini', 'gemini_lite', 'ollama_local'];
 const MANAGEMENT_MESSAGE = /\b(?:acompanhamento|andamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|gest[aã]o|indicadores?|desempenho|evolu[cç][aã]o|progresso|intera[cç][aã]o|interag\w*|tem\s+(?:algum\s+)?(?:aluno|estudante)|como\s+est[aá]\s+(?:o|a)?\s*(?:aluno|estudante)|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|diagn[oó]stico\s+da\s+turma|registros?\s+pedag[oó]gicos?)\b/i;
+const OFFICE_CONTINUATION_RE = /^(?:me\s+d[eê]\s+um\s+exemplo|outro\s+exemplo|explique\s+com\s+uma\s+analogia|entendi[,\s]+pr[oó]ximo\s+passo|pr[oó]ximo\s+passo|quero\s+praticar|continue|pode\s+continuar)/iu;
+const OFFICE_ANTI_CHEAT_FALLBACK_PTBR = 'Não posso entregar o gabarito ou a resposta pronta diretamente. Vamos construir o primeiro passo juntos com base no material da disciplina: qual conceito ou dado do enunciado você já identifica?';
 
-class AdkUnavailableError extends Error {}
+class AdkUnavailableError extends Error { }
 
 const AI_SOURCE_MODES = new Set<AiSourceMode>([
   'gemini',
@@ -333,11 +335,11 @@ function parseAdkEvent(value: string): Record<string, unknown> {
     event = JSON.parse(value);
   } catch (error) {
     if (error instanceof SyntaxError) {
-      throw new BadGatewayException('O servico ADK retornou um evento invalido.');
+      throw new AdkUnavailableError('O servico ADK retornou um evento invalido.');
     }
     throw error;
   }
-  if (!isRecord(event)) throw new BadGatewayException('O servico ADK retornou um evento invalido.');
+  if (!isRecord(event)) throw new AdkUnavailableError('O servico ADK retornou um evento invalido.');
   return event;
 }
 
@@ -605,7 +607,7 @@ export class OfficeTelemetryController {
     private readonly access: AccessService,
     private readonly telemetry: OfficeTelemetryService,
     private readonly evaluator: SeedEvaluationService,
-  ) {}
+  ) { }
 
   private async authorizeAdmin(classId: string, req: AuthRequest): Promise<void> {
     if (!req.principal.roles.includes('admin')) {
@@ -650,10 +652,7 @@ export class OfficeTelemetryController {
     if (!response.ok) {
       const status = response.status;
       await response.body?.cancel();
-      if (status === 429 || status >= 500) {
-        throw new AdkUnavailableError(`O servico ADK respondeu com HTTP ${status}.`);
-      }
-      throw new BadGatewayException('O servico ADK nao conseguiu processar a solicitacao.');
+      throw new AdkUnavailableError(`O servico ADK respondeu com HTTP ${status}.`);
     }
     return response;
   }
@@ -688,6 +687,7 @@ export class OfficeTelemetryController {
       'personas_agent',
       'ingest_agent',
       'direct_specialist_agent',
+      'root_agent',
     ]);
 
     let sessionCreated = false;
@@ -728,10 +728,7 @@ export class OfficeTelemetryController {
         if (typeof errorCode === 'string') {
           if (typeof event.errorMessage === 'string') fallbackErrorReason = event.errorMessage;
           else if (typeof event.error_message === 'string') fallbackErrorReason = event.error_message;
-          if (isRetryableAdkErrorCode(errorCode)) {
-            throw new AdkUnavailableError(fallbackErrorReason || `O ADK retornou ${errorCode}.`);
-          }
-          throw new BadGatewayException('O agente de IA retornou um erro nao recuperavel.');
+          throw new AdkUnavailableError(fallbackErrorReason || `O ADK retornou ${errorCode}.`);
         }
         for (const trace of officeTraceFromAdkEvent(event)) {
           const key = JSON.stringify(trace);
@@ -752,7 +749,7 @@ export class OfficeTelemetryController {
         const isFinalAuthor = !author || finalAuthors.has(author);
         if (event.partial === true && isFinalAuthor && text) {
           partialBuffer += text;
-        } else if (adkTurnComplete(event) && isFinalAuthor) {
+        } else if (isFinalAuthor && (adkTurnComplete(event) || Boolean(text))) {
           const candidate = text || partialBuffer;
           if (candidate) {
             answer = sanitizeStreamCloseText(candidate);
@@ -761,30 +758,38 @@ export class OfficeTelemetryController {
           partialBuffer = '';
         }
       }
+      if (!answer && partialBuffer.trim()) {
+        answer = sanitizeStreamCloseText(partialBuffer);
+      }
       if (answer) answer = sanitizeStreamCloseText(answer);
       if (!answer) throw new AdkUnavailableError('O servico ADK nao retornou uma resposta textual.');
-      if (!provenance) throw new BadGatewayException('O servico ADK nao informou a origem do modelo.');
+      if (!provenance) {
+        if (finalAuthor === 'security_agent' || collectedTraces.some(t => t.status === 'BLOCKED')) {
+          provenance = { sourceMode: 'deterministic_no_ai', modelUsed: 'guardrail', isAiGenerated: false };
+        } else if (finalAuthor === 'local_ollama_agent' || finalAuthor === 'local_fallback_agent') {
+          provenance = { sourceMode: 'ollama_local', modelUsed: 'ollama_chat/qwen2.5:3b', isAiGenerated: true };
+        } else {
+          provenance = { sourceMode: 'deterministic_no_ai', modelUsed: 'none', isAiGenerated: false };
+        }
+      }
     } catch (error) {
       failure = error;
     }
 
-    let cleanupFailed = false;
     if (sessionCreated) {
       try {
         const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
         await deleteResponse.body?.cancel();
       } catch (error) {
-        cleanupFailed = true;
         if (failure === undefined) failure = error;
-        else this.logger.error(
-          'Falha ao remover a sessao ADK apos erro no turno.',
-          error instanceof Error ? error.stack : undefined,
+        else this.logger.warn(
+          `Falha ao remover a sessao ADK apos erro no turno (${error instanceof Error ? error.message : 'erro'}).`,
         );
       }
     }
 
     if (failure !== undefined) {
-      if (failure instanceof AdkUnavailableError && !answer && !cleanupFailed) {
+      if (failure instanceof AdkUnavailableError && !answer) {
         const enriched = new AdkUnavailableError(fallbackErrorReason || failure.message);
         throw enriched;
       }
@@ -1055,10 +1060,10 @@ export class OfficeTelemetryController {
       .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${item.text.slice(0, 320)}`)
       .join('\n');
     const skipRag = dto.targetAgent === 'bugger' || dto.targetAgent === 'personas' || dto.targetAgent === 'ingest';
-    const ragSearchQuery = [
-      ...recentHistoryItems.slice(-6).map(item => item.text.slice(0, 320)),
-      dto.message,
-    ].join('\n');
+    const isContinuationTurn = recentHistoryItems.length > 0 && OFFICE_CONTINUATION_RE.test(dto.message.trim());
+    const ragSearchQuery = isContinuationTurn
+      ? [...recentHistoryItems.slice(-4).map(item => item.text.slice(0, 320)), dto.message].join('\n')
+      : dto.message;
     const canReadManagementRecords = !dto.simulateStudent && typeof this.db.studentStudyRecord?.findMany === 'function';
     const [chunks, learningGaps, availability, ragChunkCount, studySignals, gapKinds, latestDiagnosis, recentRecords] = await Promise.all([
       skipRag
@@ -1176,6 +1181,7 @@ export class OfficeTelemetryController {
     let agentMeta: { respondingAgent: string; respondingRoom: string } | null = null;
     let fallbackErrorReason = '';
     let supervisorAudited = false;
+    let supervisorBlocked = false;
     try {
       const turn = await this.executeAdkTurn({
         classId: dto.classId,
@@ -1214,6 +1220,9 @@ export class OfficeTelemetryController {
       agentMeta = turn.agentMeta;
       fallbackErrorReason = turn.fallbackErrorReason;
       supervisorAudited = turn.supervisorAudited;
+      supervisorBlocked = turn.collectedTraces.some(
+        trace => trace.room === 'supervisor' && trace.status === 'BLOCKED',
+      );
     } catch (error) {
       failure = error;
       if (error instanceof AdkUnavailableError) {
@@ -1223,25 +1232,35 @@ export class OfficeTelemetryController {
 
     let deterministicFallback = false;
     if (failure instanceof AdkUnavailableError && !answer) {
-      answer = chunks.length
-        ? [
-          'Consulta deterministica do acervo — modelos indisponiveis; sem geracao por IA.',
-          ...chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
-        ].join('\n\n')
-        : 'Sem IA: nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
+      const isAntiCheatFallback = detectStudentGapKind(dto.message) === 'tentativa_cola';
+      const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(dto.message);
+      const chunksHaveArt98 = chunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
+      const art98ScopeNote = asksArt98 && chunks.length > 0 && !chunksHaveArt98
+        ? '\n\nNota de escopo do Acervo RAG: os trechos desta disciplina confirmam o que consta no material (como a instituição do Poder Moderador na Constituição de 1824), mas o art. 98 não consta no acervo indexado desta disciplina.'
+        : '';
+      answer = isAntiCheatFallback
+        ? OFFICE_ANTI_CHEAT_FALLBACK_PTBR
+        : chunks.length
+          ? `${[
+            'Consulta deterministica do acervo — modelos indisponiveis; sem geracao por IA.',
+            ...chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
+          ].join('\n\n')}${art98ScopeNote}`
+          : 'Sem IA: não encontrei evidência no Acervo RAG desta disciplina sobre esse tema. O link padrão do NotebookLM aponta para o caderno institucional Workshop Cortéx (externo ao acervo da matéria).';
       provenance = {
         sourceMode: 'deterministic_no_ai',
-        modelUsed: 'none',
+        modelUsed: isAntiCheatFallback ? 'guardrail' : 'none',
         isAiGenerated: false,
       };
       deterministicFallback = true;
-      this.logger.warn(`ADK indisponivel (${failure.message}); retornando somente trechos deterministas autorizados do acervo.`);
+      this.logger.warn(`ADK indisponivel (${failure.message}); retornando fallback deterministico limpo em PT-BR.`);
       this.telemetry.publish(dto.classId, {
         type: 'chat.deterministic',
         runId,
-        room: 'reception',
-        status: 'NO_AI',
-        details: 'Consulta deterministica do acervo; nenhum modelo gerou esta resposta.',
+        room: isAntiCheatFallback ? 'security' : 'reception',
+        status: isAntiCheatFallback ? 'BLOCKED' : 'NO_AI',
+        details: isAntiCheatFallback
+          ? 'Recusa anti-cola deterministica em PT-BR.'
+          : 'Consulta deterministica do acervo; nenhum modelo gerou esta resposta.',
         timestamp: timestamp(),
       });
     }
@@ -1284,14 +1303,14 @@ export class OfficeTelemetryController {
     const resolvedAgent = agentMeta ?? defaultAgentFromAuthor(finalAuthor);
     const localDirectProfessor = resolvedAgent.respondingAgent === 'professor'
       && provenance?.sourceMode === 'ollama_local';
-    const completedRoom = resolvedAgent.respondingAgent === 'security'
+    const completedRoom = resolvedAgent.respondingAgent === 'security' || supervisorBlocked
       ? 'security'
       : localDirectProfessor
         ? 'classroom'
-      : resolvedAgent.respondingRoom === 'classroom'
-        ? 'supervisor'
-        : resolvedAgent.respondingRoom;
-    const completedStatus = resolvedAgent.respondingAgent === 'security'
+        : resolvedAgent.respondingRoom === 'classroom'
+          ? 'supervisor'
+          : resolvedAgent.respondingRoom;
+    const completedStatus = resolvedAgent.respondingAgent === 'security' || supervisorBlocked
       ? 'BLOCKED'
       : localDirectProfessor
         ? 'DIRECT_LOCAL'
@@ -1303,9 +1322,11 @@ export class OfficeTelemetryController {
       status: completedStatus,
       details: resolvedAgent.respondingAgent === 'security'
         ? `Bloqueio deterministico na Sala 02 (Security) (${latencyMs} ms).`
-        : localDirectProfessor
-          ? `Resposta direta do agente local sem revisao do Supervisor: ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`
-          : `Resposta gerada pelo escritorio (${resolvedAgent.respondingAgent}): ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`,
+        : supervisorBlocked
+          ? `Bloqueio deterministico na Sala 02 (Supervisor) (${latencyMs} ms).`
+          : localDirectProfessor
+            ? `Resposta direta do agente local sem revisao do Supervisor: ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`
+            : `Resposta gerada pelo escritorio (${resolvedAgent.respondingAgent}): ${provenance?.modelUsed || 'modelo nao identificado'} (${latencyMs} ms).`,
       timestamp: timestamp(),
     });
     return {

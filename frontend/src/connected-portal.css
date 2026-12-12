@@ -930,8 +930,28 @@
 @keyframes office-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .office-chat__message, .office-chat__chips, .office-chat__pending--live i { animation: none; } }
 @media (max-height: 820px) { .office-hud__selected-meta span { display: none; } .office-hud__selected { padding: .35rem .7rem; } .office-inspector__portrait { width: 2.2rem; height: 2.2rem; } }
-@media (min-width: 1100px) { .office-stage-layout--chat-wide .office-hud { flex: 0 0 clamp(520px, 56vw, 900px); } .office-stage-layout--chat-wide .office-roster { display: none; } }
-@media (max-width: 1099px) { .office-stage-layout--chat-wide .office-floor, .office-stage-layout--chat-wide .office-roster { display: none; } .office-stage-layout--chat-wide .office-hud { flex: 1 1 auto; min-height: 70vh; } .office-chat__messages { min-height: 18rem; max-height: none; } }
+@media (min-width: 1100px) {
+  .office-stage-layout--chat-wide .office-hud { flex: 0 0 48%; max-width: 48%; }
+  .office-stage-layout--chat-wide .office-floor { flex: 1 1 50%; min-width: 480px; }
+  .office-stage-layout--chat-wide .office-roster { display: none; }
+}
+@media (max-width: 1099px) {
+  .office-stage-layout--chat-wide .office-roster { display: none; }
+  .office-stage-layout--chat-wide .office-floor { display: flex; flex: 0 0 auto; }
+  .office-stage-layout--chat-wide .office-pixel-scene__viewport { min-height: 240px; height: 260px; }
+  .office-stage-layout--chat-wide .office-hud { flex: 1 1 auto; min-height: 58vh; }
+  .office-chat__messages { min-height: 16rem; max-height: none; }
+}
+.guardian-progress__grade {
+  margin: .35rem 0;
+  padding: .35rem .55rem;
+  border-radius: 7px;
+  border: 1px solid rgba(88, 205, 210, 0.38);
+  background: #102640;
+  color: #eef6fc;
+  font-size: .82rem;
+}
+.guardian-progress__grade strong { color: #58cdd2; }
 
 /* Visão dedicada do aluno — StudentStudyView (Dark Mode Cortéx, sem cores quentes) */
 .student-study { display: flex; flex-direction: column; gap: 0.75rem; width: 100%; max-width: 960px; margin: 0 auto; min-width: 0; color: #ffffff; }

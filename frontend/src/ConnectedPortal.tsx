@@ -2,7 +2,7 @@ import ServiceDesk from './ServiceDesk';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import './connected-portal.css';
 
-import { api, ApiError, endSession, User } from './api';
+import { api, ApiError, clearCsrfToken, endSession, User } from './api';
 export { login, restoreSession, ApiError } from './api';
 export type { User } from './api';
 import AiPanel from './AiPanel';
@@ -73,9 +73,11 @@ export default function ConnectedPortal({
           ? 'management-dashboard'
           : user.roles.includes('student')
             ? 'student-study'
-            : user.roles.some(r => ['support', 'supervisor'].includes(r))
-              ? 'support'
-              : 'agenda',
+            : user.roles.includes('guardian')
+              ? 'guardian-progress'
+              : user.roles.some(r => ['support', 'supervisor'].includes(r))
+                ? 'support'
+                : 'agenda',
   );
   const [draftActive, setDraftActive] = useState(false);
   const requestId = useRef(0);
@@ -95,7 +97,11 @@ export default function ConnectedPortal({
   const showSubjectInHeader = canWrite && ['cortex-office', 'ai-panel', 'teacher-dashboard'].includes(section);
 
   const handleError = useCallback((err: unknown) => {
-    if (err instanceof ApiError && err.status === 401) { onLogout(); return; }
+    if (err instanceof ApiError && (err.status === 401 || (err.status === 403 && /sess[aã]o|entre novamente/i.test(err.message)))) {
+      clearCsrfToken();
+      onLogout();
+      return;
+    }
     setError(err instanceof Error ? err.message : 'Conexão indisponível. Tente novamente.');
   }, [onLogout]);
 
@@ -164,8 +170,13 @@ export default function ConnectedPortal({
   }, [selected, refresh, hasClassAccess, handleError]);
 
   async function logout() {
-    try { await endSession(); onLogout(); }
-    catch (err) { handleError(err); }
+    try {
+      await endSession();
+    } catch {
+      clearCsrfToken();
+    } finally {
+      onLogout();
+    }
   }
 
   async function createEvent(event: FormEvent<HTMLFormElement>) {
