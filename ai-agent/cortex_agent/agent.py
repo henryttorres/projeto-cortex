@@ -41,6 +41,7 @@ from .subagents.customer_agent import customer_agent
 from .subagents.ingest_agent import ingest_agent
 from .subagents.personas_agent import personas_agent
 from .subagents.professor_agent import professor_agent
+from .subagents.review_track_graph import review_track_agent
 from .subagents.security_agent import security_agent
 from .subagents.supervisor_agent import (
     _DIRECT_ANSWER_PATTERN,
@@ -81,6 +82,12 @@ _CHEAT_RE = re.compile(
 _CONCEPT_ERROR_RE = re.compile(
     r"\b(?:minha resposta|errei|confundi|misturei|troquei|n[aã]o entendi por que|est[aá] certo\?|"
     r"pensei que (?:fosse|era)|acho que .{0,90}(?:todo mundo votava|qualquer cidad[aã]o votava|senhores feudais|decreto|renda m[ií]nima em 1988))",
+    re.IGNORECASE,
+)
+_REVIEW_TRACK_QUERY_RE = re.compile(
+    r"\b(?:trilha\s+de\s+(?:revis[aã]o|estudo)|revis[aã]o\s+personalizada|pontos\s+a\s+fortalecer|"
+    r"o\s+que\s+(?:eu\s+)?preciso\s+revisar|mont(?:e|ar)\s+(?:minha\s+)?revis[aã]o|"
+    r"diagn[oó]stico\s+(?:dos\s+)?meus\s+pontos)\b",
     re.IGNORECASE,
 )
 _UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
@@ -147,6 +154,8 @@ def _resolve_root_target(
     simulate_student: bool,
 ) -> tuple[str, str, bool]:
     if profile == "student" or simulate_student:
+        if profile == "student" and not simulate_student and _REVIEW_TRACK_QUERY_RE.search(query or ""):
+            return "review_track_agent", "professor", False
         return "ala1_tutoria_flow", "professor", False
     if profile == "guardian":
         return "direct_specialist_agent", "customer", False
@@ -538,6 +547,7 @@ class CoordinatorAgent(BaseAgent):
             "ingest_agent": ingest_agent,
             "direct_specialist_agent": direct_specialist_agent,
             "local_ollama_agent": local_ollama_agent,
+            "review_track_agent": review_track_agent,
         }
 
         usage, token = begin_model_usage(model_override)
@@ -720,6 +730,7 @@ class CoordinatorAgent(BaseAgent):
                                 "personas_agent",
                                 "ingest_agent",
                                 "direct_specialist_agent",
+                                "review_track_agent",
                             }
                             and not event.partial
                             and event.content

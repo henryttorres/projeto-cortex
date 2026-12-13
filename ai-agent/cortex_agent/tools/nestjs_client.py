@@ -1,5 +1,7 @@
 import os
 
+from typing import Any
+
 import httpx
 from google.adk.tools import ToolContext
 from pydantic import TypeAdapter, ValidationError
@@ -74,9 +76,52 @@ async def get_student_context(scope: StudentAgentScope) -> StudentContextRespons
     return StudentContextResponse.model_validate(result)
 
 
+async def _post(path: str, payload: dict[str, Any]) -> object:
+    token = os.environ.get("CORTEX_INTERNAL_TOKEN", "")
+    if not token:
+        raise RuntimeError("CORTEX_INTERNAL_TOKEN não está configurado no agente.")
+    base_url = os.environ.get("CORTEX_BACKEND_URL", "http://127.0.0.1:3001/api").rstrip("/")
+    async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as client:
+        response = await client.post(
+            path,
+            json=payload,
+            headers={"X-Cortex-Internal-Token": token},
+        )
+        response.raise_for_status()
+        return response.json()
+
+
 async def get_class_diagnosis(scope: AgentScope) -> ClassDiagnosis | None:
     result = await _get(
         f"/internal/ai/classes/{scope.class_id}/diagnosis",
         scope,
     )
     return TypeAdapter(ClassDiagnosis | None).validate_python(result)
+
+
+async def get_student_review_context(scope: StudentAgentScope) -> dict[str, Any]:
+    result = await _get(
+        f"/internal/ai/classes/{scope.class_id}/students/{scope.student_id}/review-context",
+        scope,
+    )
+    if not isinstance(result, dict):
+        raise ValueError("Resposta inválida de review-context do NestJS.")
+    return result
+
+
+async def save_student_review_track(
+    scope: StudentAgentScope,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    body = {
+        "userId": str(scope.user_id),
+        "subjectId": str(scope.subject_id),
+        **payload,
+    }
+    result = await _post(
+        f"/internal/ai/classes/{scope.class_id}/students/{scope.student_id}/review-tracks",
+        body,
+    )
+    if not isinstance(result, dict):
+        raise ValueError("Resposta inválida ao salvar StudentReviewTrack no NestJS.")
+    return result

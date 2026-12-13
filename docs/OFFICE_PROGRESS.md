@@ -732,3 +732,29 @@ Nenhum `git push` foi executado.
   - **Live-validate (`.local-data/live-validate-7.mjs`):** **`7/7 PASS`** (`0` CJK em `10` respostas, Sala 06 em `98,5%` com `.office-hud = 48%` em `1366×768`, `counts = { "8eac149e": 1, "9fbd250f": 1 }`, paridade `F 4=4`, `otherStudent = 403`, logout em sessão expirada `OK`, Poder Moderador + abstenção `art. 98` + Dev UI sem escopo `OK`).
   - **Checagem ao vivo de gestão `F`:** consulta natural (*"Qual o resumo agregado dos sinais pedagógicos de História no 2º ano A?"*) → `PASS` (`HTTP 201`, `respondingAgent = "coordinator"`, `4 interação(ões)`, `lucasLeaked = false`).
 - **Pendências registradas:** log detalhado da bateria externa `3/10` ainda ausente no repositório para cruzamento caso a caso sob LLM ativo; `GOOGLE_API_KEY` segue opcional/não configurada localmente.
+
+---
+
+### Fechamento Integrado — Frentes A & B em Grafos de Estado (`feature/grafos-revisao-ingestao`, sobre `78aa5ba` · 13/12/2026)
+
+- **Escopo consolidado (Passos A, B, C1 e C2 na stack atual Prisma/NestJS/Python ADK, sem frameworks externos; `personas_trust_fixtures.json`, `main` e `prod` intactos):**
+  1. **Passo A — Schema Prisma & Migration (`backend/prisma/schema.prisma`, `backend/prisma/migrations/202612130001_rag_document_review_track/migration.sql`):**
+     - Criados enums `RagDocumentStatus`, `LearningGapStatus`, `StudentReviewTrackStatus` e modelos `RagDocument` (`@@unique([classId, subjectId, contentHash])`) e `StudentReviewTrack`.
+     - Evoluídos `RagDocumentChunk` (`documentId`, `pageNumber`, `ingestMode`) e `LearningGap` (`status`, `topic`, `resolvedAt`) com compatibilidade retroativa.
+  2. **Passo B — Ingestão Resiliente Idempotente (`backend/src/rag-ingest.ts`, `backend/test/rag-ingest.test.mjs`):**
+     - Idempotência por SHA-256 em `(classId, subjectId, contentHash)` retornando `deduplicated: true` quando já `COMPLETED` sem duplicar chunks.
+     - Máquina de estados `RECEIVED -> EXTRACTING -> OCR_PENDING -> CHUNKING -> COMPLETED/FAILED`, registrando `lastProcessedPage`/`errorDetail` quando OCR/visão falha e executando fatiamento + commit atômico em `$transaction`.
+  3. **Passo C1 — Single Writer NestJS para Trilhas & Lacunas (`backend/src/review-tracks.ts`, `backend/src/app.ts`, `backend/test/review-tracks.test.mjs`):**
+     - Consolidação de `LearningGap` (`aberta`/`em_revisao`) + `StudentStudyRecord` por `(studentId, classId, subjectId)` agrupada por `topic` com `allowedChunkIds` e sanitização LGPD/pedagógica (zero vazamento de `tentativa_cola`/`erro_conceitual`).
+     - Rotas autenticadas do aluno (`GET/POST /api/student/subjects/:subjectId/review-track`, `POST .../resolve`) com isolamento estrito por `studentId`, e rotas internas do ADK (`X-Cortex-Internal-Token` em `/api/internal/ai/...`).
+     - Persistência atômica de `StudentReviewTrack` (`READY` / `FALLBACK_DETERMINISTIC`) transicionando lacunas `aberta -> em_revisao`, e critério objetivo de resolução (`>= 2` sinais de `progresso` -> `resolvida` com `resolvedAt`).
+  4. **Passo C2 — Grafo de Estado Python ADK (`ai-agent/cortex_agent/tools/nestjs_client.py`, `ai-agent/cortex_agent/subagents/review_track_graph.py`, `ai-agent/cortex_agent/agent.py`, `ai-agent/tests/test_review_track_graph.py`):**
+     - Implementado `ReviewTrackState` com `maxIterations = 2` nos 5 nós (`node_diagnostician` -> `NO_GAPS`, `node_rag_curator` estrito a `allowedChunkIds`, `node_tutor_planner` em 3 passos socráticos, `node_pedagogical_auditor` determinístico com retry ou desvio para `node_deterministic_fallback` -> `FALLBACK_DETERMINISTIC`, e `node_persist_single_writer` via NestJS).
+     - Roteamento em `agent.py` via `_REVIEW_TRACK_QUERY_RE` preservando a barreira prévia `_run_security_gate`.
+- **Placares da Validação Integrada (13/12/2026):**
+  - **Prisma (`backend/`):** `npx prisma validate` **OK** (migration `202612130001_rag_document_review_track` aplicada no PostgreSQL `54329`).
+  - **Backend (`backend/`):** `npm run build` (`tsc`) **OK** · Unitários (`rag-ingest`, `review-tracks`, `student-study`, `personas-trust-score`): **`17/17 PASS`** (`4.36s`) · Integração PostgreSQL (`npm test`): **`30/30 PASS`** (`11.73s`).
+  - **Python (`ai-agent/`):** `unittest` completo (incluindo os 4 cenários do grafo + roteamento): **`48/48 PASS`** (`4.74s`) · `run_trust_score_evals --wave 3`: **`10/10 PASS` (`APROVADO`)**.
+  - **Frontend (`frontend/`):** `tsc --noEmit && vite build` **OK** (`41` módulos, `692 ms`).
+  - **Higiene Git:** `git diff --check` **OK** (sem `commit`/`push` automáticos).
+- **Próximo passo planejado:** Passo D (integração Frontend para Trilha de Revisão do aluno e status de ingestão resiliente) após revisão e commit desta entrega.

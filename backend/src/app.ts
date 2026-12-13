@@ -19,14 +19,15 @@ import { LessonDraftsController } from './lesson-drafts';
 import { RagIngestController } from './rag-ingest';
 import { LearningGapsController } from './learning-gaps';
 import { StudentInsightsController } from './student-insights';
+import { InternalReviewTracksController, ReviewTracksService, StudentReviewTracksController } from './review-tracks';
 import { PedagogicalActionPlansController } from './pedagogical-action-plans';
 import { AiBridgeController, AiIngestClient, AiInternalController, AiInternalGuard } from './ai-bridge';
 import { OfficeTelemetryController, OfficeTelemetryService, SeedEvaluationService } from './office-telemetry';
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60000, limit: 60 }])],
-  controllers: [AuthController, SchoolController, CommunicationsController, TicketsController, OperationsController, TeamsController, ServiceController, SubjectsController, QuestionsController, LessonDraftsController, RagIngestController, LearningGapsController, StudentInsightsController, PedagogicalActionPlansController, AiBridgeController, AiInternalController, OfficeTelemetryController],
-  providers: [PrismaService, SessionGuard, AccessService, AiInternalGuard, AiIngestClient, OfficeTelemetryService, SeedEvaluationService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  controllers: [AuthController, SchoolController, CommunicationsController, TicketsController, OperationsController, TeamsController, ServiceController, SubjectsController, QuestionsController, LessonDraftsController, RagIngestController, LearningGapsController, StudentInsightsController, StudentReviewTracksController, InternalReviewTracksController, PedagogicalActionPlansController, AiBridgeController, AiInternalController, OfficeTelemetryController],
+  providers: [PrismaService, SessionGuard, AccessService, AiInternalGuard, AiIngestClient, OfficeTelemetryService, SeedEvaluationService, ReviewTracksService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 class AppModule {}
 
@@ -40,7 +41,11 @@ export async function createApp() {
   // O front usa proxy de mesma origem; requisições de escrita de outra origem são recusadas.
   app.use((req: any, res: any, next: () => void) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== process.env.WEB_ORIGIN) {
+    if (
+      !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+      && !String(req.path || '').startsWith('/api/internal/ai/')
+      && req.headers.origin !== process.env.WEB_ORIGIN
+    ) {
       return res.status(403).json({ message: 'Origem não permitida.' });
     }
     next();

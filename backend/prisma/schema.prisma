@@ -24,6 +24,24 @@ enum LearningGapKind {
   tentativa_cola
   erro_conceitual
 }
+enum LearningGapStatus {
+  aberta
+  em_revisao
+  resolvida
+}
+enum RagDocumentStatus {
+  RECEIVED
+  EXTRACTING
+  OCR_PENDING
+  CHUNKING
+  COMPLETED
+  FAILED
+}
+enum StudentReviewTrackStatus {
+  ativa
+  concluida
+  pausada
+}
 enum StudentStudySignalType {
   progresso
   duvida_recorrente
@@ -86,6 +104,7 @@ model Student {
   questions TeacherQuestion[]
   learningGaps LearningGap[]
   studyRecords StudentStudyRecord[]
+  reviewTracks StudentReviewTrack[]
 }
 model GuardianLink {
   accountId String @db.Uuid
@@ -107,11 +126,13 @@ model SchoolClass {
   subjects Subject[]
   questions TeacherQuestion[]
   lessonDrafts LessonDraft[]
+  ragDocuments RagDocument[]
   ragChunks RagDocumentChunk[]
   learningGaps LearningGap[]
   diagnoses ClassDiagnosis[]
   agentSeedRuns AgentSeedRun[]
   studyRecords StudentStudyRecord[]
+  reviewTracks StudentReviewTrack[]
   actionPlans PedagogicalActionPlan[]
   @@unique([name, period])
 }
@@ -142,10 +163,12 @@ model Subject {
   schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
   questions TeacherQuestion[]
   lessonDrafts LessonDraft[]
+  ragDocuments RagDocument[]
   ragChunks RagDocumentChunk[]
   learningGaps LearningGap[]
   diagnoses ClassDiagnosis[]
   studyRecords StudentStudyRecord[]
+  reviewTracks StudentReviewTrack[]
   pedagogicalActionPlans PedagogicalActionPlan[]
   @@unique([classId, name])
 }
@@ -197,20 +220,45 @@ model LessonDraft {
   @@index([classId, status, createdAt])
   @@index([subjectId])
 }
-model RagDocumentChunk {
+model RagDocument {
   id String @id @default(uuid()) @db.Uuid
   classId String @db.Uuid
   subjectId String @db.Uuid
   title String @db.VarChar(160)
   sourceName String @db.VarChar(255)
+  mimeType String @db.VarChar(120)
+  contentHash String @db.VarChar(64)
+  status RagDocumentStatus @default(RECEIVED)
+  totalPages Int @default(1)
+  lastProcessedPage Int @default(0)
+  errorDetail String? @db.VarChar(2000)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  chunks RagDocumentChunk[]
+  @@unique([classId, subjectId, contentHash])
+  @@index([classId, subjectId, status, updatedAt])
+}
+model RagDocumentChunk {
+  id String @id @default(uuid()) @db.Uuid
+  classId String @db.Uuid
+  subjectId String @db.Uuid
+  documentId String? @db.Uuid
+  title String @db.VarChar(160)
+  sourceName String @db.VarChar(255)
   chunkIndex Int
+  pageNumber Int?
+  ingestMode String? @db.VarChar(40)
   content String @db.Text
   embeddingJson Json? @db.JsonB
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
   subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  document RagDocument? @relation(fields: [documentId], references: [id], onDelete: Cascade)
   @@index([classId, subjectId, createdAt])
   @@index([subjectId, chunkIndex])
+  @@index([documentId, chunkIndex])
 }
 model LearningGap {
   id String @id @default(uuid()) @db.Uuid
@@ -219,7 +267,10 @@ model LearningGap {
   studentId String? @db.Uuid
   reportedById String @db.Uuid
   kind LearningGapKind
+  status LearningGapStatus @default(aberta)
+  topic String? @db.VarChar(200)
   description String @db.VarChar(3000)
+  resolvedAt DateTime? @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
   subject Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
@@ -227,6 +278,24 @@ model LearningGap {
   reportedBy Account @relation("LearningGapReporter", fields: [reportedById], references: [id], onDelete: Restrict)
   @@index([classId, subjectId, kind, createdAt])
   @@index([studentId, createdAt])
+  @@index([studentId, subjectId, status])
+}
+model StudentReviewTrack {
+  id String @id @default(uuid()) @db.Uuid
+  studentId String @db.Uuid
+  classId String @db.Uuid
+  subjectId String @db.Uuid
+  targetTopic String @db.VarChar(200)
+  stateJson Json @db.JsonB
+  status StudentReviewTrackStatus @default(ativa)
+  iterationCount Int @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  @@index([studentId, subjectId, status, updatedAt])
+  @@index([classId, subjectId, status])
 }
 model StudentStudyRecord {
   id String @id @default(uuid()) @db.Uuid
