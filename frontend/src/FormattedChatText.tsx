@@ -1,10 +1,10 @@
 import { Fragment, ReactNode } from 'react';
 
-const INLINE_TOKEN_PATTERN = /(\[(?:(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{6,128}|[^\]]*?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\])|(Fonte\s+verificada\s+#([0-9a-f]{6,12})\b)|(\*\*[^*\r\n]+\*\*)|(https:\/\/[^\s)\]]+)/gi;
+const INLINE_TOKEN_PATTERN = /(\[(?:(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{6,128}|[^\]]*?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[^\]]*)\])|(Fonte\s+verificada\s+#([0-9a-f]{6,12})\b)|(\*\*[^*\r\n]+\*\*)|(https:\/\/[^\s)\]]+)/gi;
 
 function normalizeCitationId(raw: string): string {
   const inner = raw.slice(1, -1).trim();
-  const uuidMatch = inner.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+  const uuidMatch = inner.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
   if (uuidMatch) return uuidMatch[1];
   for (const prefix of ['chunkId=', 'chunk_id=', 'id=']) {
     if (inner.startsWith(prefix)) return inner.slice(prefix.length).trim();

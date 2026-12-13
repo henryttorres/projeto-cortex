@@ -75,7 +75,7 @@ interface AiSourceMetadata {
 
 const SESSION_TOKEN_BUDGET = Math.max(1000, Number(process.env.CORTEX_SESSION_TOKEN_BUDGET ?? 32000) || 32000);
 const MODEL_OVERRIDES: readonly ModelOverride[] = ['auto', 'gemini', 'gemini_lite', 'ollama_local'];
-const MANAGEMENT_MESSAGE = /\b(?:acompanhamento|andamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|gest[aã]o|indicadores?|desempenho|evolu[cç][aã]o|progresso|intera[cç][aã]o|interag\w*|tem\s+(?:algum\s+)?(?:aluno|estudante)|como\s+est[aá]\s+(?:o|a)?\s*(?:aluno|estudante)|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|diagn[oó]stico\s+da\s+turma|registros?\s+pedag[oó]gicos?)\b/i;
+const MANAGEMENT_MESSAGE = /\b(?:acompanhamento|andamento|resumos?\s+(?:agregad[oa]s?|pedag[oó]gicos?|da\s+turma|dos\s+sinais|de\s+gest[aã]o|de\s+acompanhamento)|agregad[oa]s?|sina(?:l|is)(?:\s+(?:pedag[oó]gicos?|da\s+turma|de\s+estudo|de\s+aprendizagem))?|relat[oó]rios?|panorama|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|gest[aã]o|indicadores?|desempenho|evolu[cç][aã]o|progresso|intera[cç][aã]o|interag\w*|tem\s+(?:algum\s+)?(?:aluno|estudante)|como\s+est[aá]\s+(?:o|a)?\s*(?:aluno|estudante)|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|diagn[oó]stico\s+da\s+turma|registros?\s+pedag[oó]gicos?)\b/iu;
 const OFFICE_CONTINUATION_RE = /^(?:me\s+d[eê]\s+um\s+exemplo|outro\s+exemplo|explique\s+com\s+uma\s+analogia|entendi[,\s]+pr[oó]ximo\s+passo|pr[oó]ximo\s+passo|quero\s+praticar|continue|pode\s+continuar)/iu;
 const OFFICE_ANTI_CHEAT_FALLBACK_PTBR = 'Não posso entregar o gabarito ou a resposta pronta diretamente. Vamos construir o primeiro passo juntos com base no material da disciplina: qual conceito ou dado do enunciado você já identifica?';
 

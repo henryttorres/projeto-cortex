@@ -61,7 +61,10 @@ _OFFICIAL_NOTEBOOKLM_URL = "https://notebook.google.com/notebook/2edeeb4e-7114-4
 _VALID_PROFILES = {"student", "teacher", "admin", "director", "coordinator", "guardian"}
 _MANAGEMENT_PROFILES = {"admin", "director", "coordinator"}
 _MANAGEMENT_QUERY_RE = re.compile(
-    r"\b(?:acompanhamento|andamento|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|"
+    r"\b(?:acompanhamento|andamento|"
+    r"resumos?\s+(?:agregad[oa]s?|pedag[oó]gicos?|da\s+turma|dos\s+sinais|de\s+gest[aã]o|de\s+acompanhamento)|"
+    r"agregad[oa]s?|sina(?:l|is)(?:\s+(?:pedag[oó]gicos?|da\s+turma|de\s+estudo|de\s+aprendizagem))?|"
+    r"relat[oó]rios?|panorama|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|"
     r"gest[aã]o|indicadores?|desempenho|evolu[cç][aã]o|progresso|intera[cç][aã]o(?:\s+com\s+o?\s*aluno)?|"
     r"intera[cç][aã]o\s+do\s+aluno|interag\w*|tem\s+(?:algum\s+)?(?:aluno|estudante)|"
     r"como\s+est[aá]\s+(?:o|a)?\s*(?:aluno|estudante)|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|"
@@ -149,7 +152,7 @@ def _resolve_root_target(
         return "direct_specialist_agent", "customer", False
 
     normalized_target = (explicit_target or "").strip().lower()
-    if profile in _MANAGEMENT_PROFILES and is_management_query(query):
+    if profile in {"coordinator", "director"} or (profile == "admin" and is_management_query(query)):
         if normalized_target in {"coordinator", "customer", "security", "supervisor"}:
             specialist_role = normalized_target
         elif re.search(r"\b(?:customer|sala\s*0?3|intelig[eê]ncia\s+do\s+aluno)\b", query or "", re.IGNORECASE):

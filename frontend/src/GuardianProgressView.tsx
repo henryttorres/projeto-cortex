@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ApiError, api, clearCsrfToken } from './api';
+import { api, clearCsrfToken, isSessionOrCsrfError } from './api';
 
 type GuardianFeedbackItem = {
   id: string;
@@ -31,7 +31,7 @@ export default function GuardianProgressView({ studentId, studentName, onSession
       .then(items => { if (active) setFeedback(items); })
       .catch(err => {
         if (!active) return;
-        if (err instanceof ApiError && (err.status === 401 || (err.status === 403 && /sess[aã]o|entre novamente/i.test(err.message)))) {
+        if (isSessionOrCsrfError(err)) {
           clearCsrfToken();
           onSessionExpired();
           return;

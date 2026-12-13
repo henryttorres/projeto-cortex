@@ -2,7 +2,7 @@ import ServiceDesk from './ServiceDesk';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import './connected-portal.css';
 
-import { api, ApiError, clearCsrfToken, endSession, User } from './api';
+import { api, clearCsrfToken, endSession, isSessionOrCsrfError, User } from './api';
 export { login, restoreSession, ApiError } from './api';
 export type { User } from './api';
 import AiPanel from './AiPanel';
@@ -97,7 +97,7 @@ export default function ConnectedPortal({
   const showSubjectInHeader = canWrite && ['cortex-office', 'ai-panel', 'teacher-dashboard'].includes(section);
 
   const handleError = useCallback((err: unknown) => {
-    if (err instanceof ApiError && (err.status === 401 || (err.status === 403 && /sess[aã]o|entre novamente/i.test(err.message)))) {
+    if (isSessionOrCsrfError(err)) {
       clearCsrfToken();
       onLogout();
       return;

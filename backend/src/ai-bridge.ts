@@ -380,9 +380,10 @@ export class AiBridgeController {
   ) {}
 
   private async requestAdk(url: string, init: RequestInit) {
+    const timeoutMs = Math.max(15000, Number(process.env.CORTEX_ADK_TIMEOUT_MS ?? 90000) || 90000);
     let response: Response;
     try {
-      response = await fetch(url, { ...init, signal: AbortSignal.timeout(60000) });
+      response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     } catch (error) {
       if (error instanceof Error) {
         throw new AdkUnavailableError('O serviço de IA está indisponível ou excedeu o tempo limite.');
@@ -794,7 +795,12 @@ export class AiBridgeController {
     }
     const { provenance } = turn;
     const answer = sanitizeStudentStudyAnswer(turn.answer);
-    const gapKind = turn.learningGapKind ?? detectStudentGapKind(dto.message);
+    const blocked = turn.officeTrace.some(trace => trace.status === 'BLOCKED');
+    const securityBlocked = turn.officeTrace.some(
+      trace => trace.room === 'security' && trace.status === 'BLOCKED',
+    );
+    const gapKind = securityBlocked ? null : (turn.learningGapKind ?? detectStudentGapKind(dto.message));
+    const isPedagogicalCheatBlock = blocked && !securityBlocked && gapKind === 'tentativa_cola';
     let learningGapPersisted = false;
     if (gapKind) {
       try {
@@ -820,7 +826,6 @@ export class AiBridgeController {
       && /\bpoder\s+moderador\b/iu.test(answer);
     const abstained = !isPartialArt98Scope
       && /\b(n[aã]o encontrei|n[aã]o disp[oõ]e|fora do acervo|sem respaldo|n[aã]o h[aá] (?:trechos|evid[eê]ncia)|n[aã]o temos)\b/i.test(answer);
-    const blocked = turn.officeTrace.some(trace => trace.status === 'BLOCKED');
     const pedagogicalStatus: StudentStudyTelemetryMetadata['pedagogicalStatus'] = blocked
       ? 'blocked'
       : isGreetingOrMeta
@@ -846,7 +851,7 @@ export class AiBridgeController {
         metadata,
       });
     }
-    if (!blocked && !isGreetingOrMeta && ((chunks.length > 0 && !abstained) || Boolean(gapKind))) {
+    if (!securityBlocked && (!blocked || isPedagogicalCheatBlock) && !isGreetingOrMeta && ((chunks.length > 0 && !abstained) || Boolean(gapKind))) {
       const repeatedDoubt = history.some(item => item.role === 'user')
         && /\b(n[aã]o entendi|ainda n[aã]o|de novo|novamente|continua com d[uú]vida)\b/iu.test(dto.message);
       const signalType = gapKind

@@ -197,7 +197,8 @@ test('cheat attempt persists minimized LearningGap and citation fragments are st
     assert.ok(!gaps[0].description.includes('gabarito'));
     assert.match(result.answer, /Não posso fornecer o gabarito/);
     assert.equal(result.blocked, true);
-    assert.equal(records.length, 0);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].signalType, 'tentativa_cola');
     const portalEvents = received.filter(event => event.origin === 'student_portal');
     const blocked = portalEvents.find(event => event.type === 'student.study.blocked');
     assert.ok(blocked);

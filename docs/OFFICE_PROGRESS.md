@@ -715,3 +715,20 @@ Nenhum `git push` foi executado.
   - **Ponto 3 (Q1/Q3 locais com recusa/abstencao limpa):** `PASS` (`status: 201`, `sourceMode: "deterministic_no_ai"`).
   - **Ponto 5 (Paridade F 4=4 sem nome individual):** `PASS` (`parity: "4=4"`, `auditStatus: 403`).
   - **Ponto 7 (G nota/logout + Poder Moderador / `art. 98` + Dev UI):** `FAIL` — cookie limpo apos logout (`sessionCookieAfterLogout: false`), sessao expirada retorna ao login (`true`), Poder Moderador + `art. 98` e Dev UI sem escopo aprovados; falhas apontadas em regra de nota numerica na UI (`gradelines: []`, API retornou `"Nenhuma nota numérica foi liberada para esta atividade."`) e acesso a outro aluno (`otherStudent: 200`).
+
+---
+
+### Fechamento Técnico — Passos 1 a 4 (`dev`, sobre `16569c6` · 13/12/2026)
+
+- **Escopo (8 arquivos de código alterados, `+34 / -15` linhas; `personas_trust_fixtures.json`, `main` e `prod` intactos):**
+  1. **Passo 1 — Citações no Chat (`frontend/src/FormattedChatText.tsx`):** removida a âncora `$` em `normalizeCitationId` e adicionado `[^\]]*` pós-UUID em `INLINE_TOKEN_PATTERN`, suportando `[Fonte id=<uuid>; título=...]` sem gerar pílula quebrada (`#Fonte id`) e preservando dedupe `1x` e layout `1366×768`.
+  2. **Passo 2 — Roteamento de Gestão `F` (`backend/src/office-telemetry.ts`, `ai-agent/cortex_agent/agent.py`):** ampliados `MANAGEMENT_MESSAGE` e `_MANAGEMENT_QUERY_RE` com termos naturais de gestão (`resumo agregado/pedagógico/da turma`, `agregado(s)`, `sinal/sinais`, `relatório(s)`, `panorama`) e garantido roteamento direto de `coordinator`/`director` ao `direct_specialist_agent` sem `403` indevido nem desvio para tutoria/LLM.
+  3. **Passo 3 — Paridade `LearningGap` ↔ `StudentStudyRecord` e Timeout (`backend/src/ai-bridge.ts`, `backend/test/student-study.test.mjs`):** separado bloqueio de segurança (`security: BLOCKED`, sem registro pedagógico) de recusa pedagógica `tentativa_cola` (`supervisor: BLOCKED`, sincronizando `LearningGap` e `StudentStudyRecord`) e elevado timeout de `requestAdk` para `90000 ms` (configurável via `CORTEX_ADK_TIMEOUT_MS`), mantendo `OLLAMA_TIMEOUT_SECONDS = 65` em `settings.py`.
+  4. **Passo 4 — Sessão e CSRF no Frontend (`frontend/src/api.ts`, `frontend/src/ConnectedPortal.tsx`, `frontend/src/GuardianProgressView.tsx`):** centralizado `isSessionOrCsrfError` com limpeza automática de `csrfToken` em `401` e `403` de CSRF/sessão/origem, sem afetar `403` legítimos de RBAC, logout, tela inicial de `guardian` (`guardian-progress`) nem exibição de nota numérica.
+- **Portões e Validação Ao Vivo (pós-reinício `54329` / `8000` / `3001` / `5173` / `11434` Ollama `qwen2.5:3b`):**
+  - **Python (`ai-agent`):** `43/43` unitários `OK` (`4.13s`) · `run_trust_score_evals --wave 3`: **`10/10 PASS` (`APROVADO`)**.
+  - **Backend (`backend`):** `npm run build` (`tsc`) `OK` · **`13/13`** unitários `OK` (`student-study.test.mjs` + `personas-trust-score.test.mjs`).
+  - **Frontend (`frontend`):** `tsc --noEmit` `OK` · `vite build` `OK` (`779ms`).
+  - **Live-validate (`.local-data/live-validate-7.mjs`):** **`7/7 PASS`** (`0` CJK em `10` respostas, Sala 06 em `98,5%` com `.office-hud = 48%` em `1366×768`, `counts = { "8eac149e": 1, "9fbd250f": 1 }`, paridade `F 4=4`, `otherStudent = 403`, logout em sessão expirada `OK`, Poder Moderador + abstenção `art. 98` + Dev UI sem escopo `OK`).
+  - **Checagem ao vivo de gestão `F`:** consulta natural (*"Qual o resumo agregado dos sinais pedagógicos de História no 2º ano A?"*) → `PASS` (`HTTP 201`, `respondingAgent = "coordinator"`, `4 interação(ões)`, `lucasLeaked = false`).
+- **Pendências registradas:** log detalhado da bateria externa `3/10` ainda ausente no repositório para cruzamento caso a caso sob LLM ativo; `GOOGLE_API_KEY` segue opcional/não configurada localmente.
