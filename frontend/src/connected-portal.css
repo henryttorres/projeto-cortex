@@ -806,6 +806,7 @@
 .ai-checkbox input { width: 1rem; height: 1rem; accent-color: #00f0ff; }
 .ai-ingest-status { display: grid; gap: .5rem; margin-top: .75rem; padding: .68rem .8rem; border-radius: 10px; border: 1px solid #58cdd2; background: #071324; font-size: .8rem; color: #eef6fc; }
 .ai-ingest-status__head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; }
+.ai-ingest-status__meta { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
 .ai-ingest-status__summary { margin: 0; color: #cbd5e1; font-size: .8rem; line-height: 1.45; }
 .ai-ingest-status__actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .office-chat__empty, .office-chat__pending { color: #94a3b8; font-size: .82rem; margin: 0; }
@@ -995,6 +996,21 @@
 .student-study__actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; }
 .student-study__ghost { background: transparent; color: #94a3b8; border: 1px solid rgba(88, 205, 210, 0.3); border-radius: 8px; padding: 0.4rem 0.8rem; cursor: pointer; }
 .student-study__ghost:hover, .student-study__ghost:focus-visible { color: #00f0ff; border-color: #00f0ff; }
+.student-review-track { display: grid; gap: 0.75rem; padding: 0.9rem 1rem; border-radius: 12px; background: #071324; border: 1px solid rgba(0, 240, 255, 0.32); }
+.student-review-track__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.6rem; }
+.student-review-track__head h3 { margin: 0.15rem 0 0; font-size: 1rem; color: #ffffff; }
+.student-review-track__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.student-review-track__topics { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.student-review-track__topic { padding: 0.65rem 0.75rem; border-radius: 10px; background: #0f274a; border: 1px solid rgba(88, 205, 210, 0.25); }
+.student-review-track__topic p { margin: 0.35rem 0 0; color: #cbd5e1; font-size: 0.82rem; line-height: 1.45; }
+.student-review-track__topic-head { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; flex-wrap: wrap; }
+.student-review-track__active { display: grid; gap: 0.6rem; padding-top: 0.6rem; border-top: 1px solid rgba(88, 205, 210, 0.2); }
+.student-review-track__active-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.student-review-track__active-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.student-review-track__summary { margin: 0; color: #cbd5e1; font-size: 0.85rem; line-height: 1.45; }
+.student-review-track__steps { margin: 0; padding-left: 1.15rem; display: grid; gap: 0.55rem; }
+.student-review-track__step { color: #ffffff; }
+.student-review-track__step p { margin: 0.2rem 0 0; color: #cbd5e1; font-size: 0.85rem; line-height: 1.45; }
 @media (max-width: 600px) {
   .student-study__msg { max-width: 100%; }
   .student-study__chat { min-height: 180px; max-height: 44vh; padding: 0.75rem; }

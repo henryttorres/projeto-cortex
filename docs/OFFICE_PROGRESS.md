@@ -758,3 +758,15 @@ Nenhum `git push` foi executado.
   - **Frontend (`frontend/`):** `tsc --noEmit && vite build` **OK** (`41` módulos, `692 ms`).
   - **Higiene Git:** `git diff --check` **OK** (sem `commit`/`push` automáticos).
 - **Próximo passo planejado:** Passo D (integração Frontend para Trilha de Revisão do aluno e status de ingestão resiliente) após revisão e commit desta entrega.
+
+---
+
+### Passo D — Integração Frontend (Trilha de Revisão & Status de Ingestão · `feature/grafos-revisao-ingestao`, sobre `4bf9a67` · 13/12/2026)
+
+- **Arquivos alterados (4 código + 2 docs):**
+  - [`frontend/src/api.ts`](../frontend/src/api.ts): tipos e clientes autenticados `getStudentReviewTrack`, `requestStudentReviewTrack` e `resolveStudentReviewTrack` para `/api/student/subjects/:subjectId/review-track` e `/resolve`.
+  - [`frontend/src/StudentStudyView.tsx`](../frontend/src/StudentStudyView.tsx): painel retrátil **Trilha de revisão** (`#student-review-track-panel`) com tópicos consolidados sanitizados (zero rótulos internos), geração/atualização de trilha, botão `Praticar com Tutor IA`, checagem de conclusão (`>= 2` sinais de progresso) e renderização de passos com pílulas deduplicadas `Fonte verificada #<shortId>`.
+  - [`frontend/src/AiPanel.tsx`](../frontend/src/AiPanel.tsx): cartão `.ai-ingest-status` atualizado com estado do documento (`COMPLETED`/`OCR_PENDING`/etc.), selo de idempotência `SHA-256` sem duplicação, prefixo hash `#<8>` e densidade `chars/pág`.
+  - [`frontend/src/connected-portal.css`](../frontend/src/connected-portal.css): estilos zero-warm Dark Tech (`` `#071324` ``, `` `#0F274A` ``, `` `#58CDD2` ``, `` `#00F0FF` ``) para `.student-review-track` e `.ai-ingest-status__meta`.
+  - [`docs/ui-feature-map.md`](./ui-feature-map.md) e [`docs/OFFICE_PROGRESS.md`](./OFFICE_PROGRESS.md): atualização de UI e registro de progresso.
+- **Validação:** `tsc --noEmit` **OK** · `vite build` **OK** (`41` módulos, `836 ms`).

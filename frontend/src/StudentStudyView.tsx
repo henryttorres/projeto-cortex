@@ -1,5 +1,12 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError } from './api';
+import {
+  api,
+  ApiError,
+  getStudentReviewTrack,
+  requestStudentReviewTrack,
+  resolveStudentReviewTrack,
+  StudentReviewTrackPayload,
+} from './api';
 import { BubbleMessage, resolveKnowledgeBubbles } from './office-knowledge-bubbles';
 import OfficePixelCanvas from './OfficePixelCanvas';
 
@@ -76,6 +83,11 @@ export default function StudentStudyView() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showStudyStage, setShowStudyStage] = useState(true);
+  const [showReviewTrack, setShowReviewTrack] = useState(false);
+  const [reviewTrack, setReviewTrack] = useState<StudentReviewTrackPayload | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const requestRef = useRef(0);
 
@@ -107,10 +119,68 @@ export default function StudentStudyView() {
         ? 'Pronto para o próximo passo!'
         : 'Aguardando sua dúvida';
 
+  const loadReviewTrack = useCallback(async (targetSubjectId: string) => {
+    if (!targetSubjectId) {
+      setReviewTrack(null);
+      return;
+    }
+    setReviewLoading(true);
+    try {
+      const data = await getStudentReviewTrack(targetSubjectId);
+      setReviewTrack(data);
+    } catch {
+      setReviewTrack(null);
+    } finally {
+      setReviewLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     requestRef.current++;
     setMessages([]); setError(''); setNotice(''); setSending(false);
-  }, [subjectId]);
+    setReviewFeedback('');
+    void loadReviewTrack(subjectId);
+  }, [subjectId, loadReviewTrack]);
+
+  async function generateReviewTrack(targetTopic?: string) {
+    if (!subject || reviewBusy) return;
+    setReviewBusy(true);
+    setReviewFeedback('');
+    setError('');
+    try {
+      const saved = await requestStudentReviewTrack(subject.id, targetTopic);
+      await loadReviewTrack(subject.id);
+      setShowReviewTrack(true);
+      const moved = saved.transitionedGapsCount > 0
+        ? ` ${saved.transitionedGapsCount} ponto(s) de estudo entraram em revisão.`
+        : '';
+      setReviewFeedback(`Trilha de revisão preparada para "${saved.track.targetTopic}".${moved}`);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
+  async function checkReviewResolution(targetTopic: string) {
+    if (!subject || reviewBusy) return;
+    setReviewBusy(true);
+    setReviewFeedback('');
+    setError('');
+    try {
+      const result = await resolveStudentReviewTrack(subject.id, targetTopic);
+      await loadReviewTrack(subject.id);
+      if (result.resolved) {
+        setReviewFeedback(`Parabéns! Revisão concluída (${result.progressCount}/${result.requiredProgress} sinais de progresso validados).`);
+      } else {
+        setReviewFeedback(`Progresso atual neste tema: ${result.progressCount}/${result.requiredProgress} sinais validados. Continue praticando no chat para concluir.`);
+      }
+    } catch (err) {
+      fail(err);
+    } finally {
+      setReviewBusy(false);
+    }
+  }
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end' }); }, [messages, sending]);
 
@@ -173,11 +243,130 @@ export default function StudentStudyView() {
         </select>
         <span className="student-study__pill" title="Fontes indexadas da matéria">{sourceCount} {sourceCount === 1 ? 'fonte' : 'fontes'}</span>
         {subject?.notebookLmUrl && <a className="student-study__link" href={subject.notebookLmUrl} target="_blank" rel="noopener noreferrer">Caderno NotebookLM ↗</a>}
+        <button
+          type="button"
+          className="student-study__stage-toggle"
+          aria-expanded={showReviewTrack}
+          aria-controls="student-review-track-panel"
+          onClick={() => setShowReviewTrack(value => !value)}
+        >
+          {showReviewTrack
+            ? 'Ocultar trilha'
+            : `Trilha de revisão${reviewTrack?.consolidatedTopics.length ? ` (${reviewTrack.consolidatedTopics.length})` : ''}`}
+        </button>
         <button type="button" className="student-study__stage-toggle" aria-expanded={showStudyStage} aria-controls="student-office-stage" onClick={() => setShowStudyStage(value => !value)}>
           {showStudyStage ? 'Ocultar ambiente' : 'Mostrar ambiente'}
         </button>
       </div>
     </header>
+
+    {showReviewTrack && (
+      <section id="student-review-track-panel" className="student-review-track" aria-labelledby="student-review-track-title">
+        <div className="student-review-track__head">
+          <div>
+            <p className="eyebrow">Roteiro personalizado · ancorado no acervo</p>
+            <h3 id="student-review-track-title">Trilha de revisão · {subject?.name}</h3>
+          </div>
+          <div className="student-review-track__actions">
+            <button
+              type="button"
+              className="student-study__stage-toggle"
+              disabled={reviewBusy || reviewLoading}
+              onClick={() => void generateReviewTrack(reviewTrack?.primaryTopic)}
+            >
+              {reviewBusy ? 'Atualizando…' : reviewTrack?.activeTrack ? 'Atualizar trilha' : 'Gerar trilha guiada'}
+            </button>
+            <button
+              type="button"
+              className="student-study__ghost"
+              disabled={sending}
+              onClick={() => {
+                setShowReviewTrack(false);
+                void send('Quero minha trilha de revisão personalizada para fortalecer meus pontos principais nesta disciplina.');
+              }}
+            >
+              Praticar com Tutor IA
+            </button>
+          </div>
+        </div>
+
+        {reviewFeedback && <p className="student-study__note" role="status">{reviewFeedback}</p>}
+
+        {reviewLoading ? (
+          <p className="student-study__empty" role="status">Carregando seus pontos de revisão…</p>
+        ) : (
+          <>
+            {reviewTrack && reviewTrack.consolidatedTopics.length > 0 ? (
+              <div className="student-review-track__topics" aria-label="Temas em revisão">
+                {reviewTrack.consolidatedTopics.map(topic => (
+                  <div key={topic.topic} className="student-review-track__topic">
+                    <div className="student-review-track__topic-head">
+                      <strong>{topic.topic}</strong>
+                      <span className="student-study__pill">Progresso {topic.progressCount}/2</span>
+                    </div>
+                    {topic.studentFriendlyNotes?.[0] && <p>{topic.studentFriendlyNotes[0]}</p>}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="student-study__empty">Nenhum ponto pendente de revisão nesta disciplina no momento. Continue praticando no chat!</p>
+            )}
+
+            {reviewTrack?.activeTrack && (
+              <div className="student-review-track__active">
+                <div className="student-review-track__active-head">
+                  <div>
+                    <strong>Foco atual: {reviewTrack.activeTrack.targetTopic}</strong>
+                    <span className="student-study__pill">
+                      {reviewTrack.activeTrack.status === 'concluida'
+                        ? 'Concluída'
+                        : reviewTrack.activeTrack.stateJson?.trackStatus === 'READY'
+                          ? 'Auditada pelo Tutor'
+                          : 'Roteiro determinístico'}
+                    </span>
+                  </div>
+                  {reviewTrack.activeTrack.status === 'ativa' && (
+                    <button
+                      type="button"
+                      className="student-study__ghost"
+                      disabled={reviewBusy}
+                      onClick={() => void checkReviewResolution(reviewTrack.activeTrack!.targetTopic)}
+                    >
+                      Verificar conclusão
+                    </button>
+                  )}
+                </div>
+
+                {reviewTrack.activeTrack.stateJson?.summary && (
+                  <p className="student-review-track__summary">{reviewTrack.activeTrack.stateJson.summary}</p>
+                )}
+
+                {Array.isArray(reviewTrack.activeTrack.stateJson?.steps) && reviewTrack.activeTrack.stateJson.steps.length > 0 && (
+                  <ol className="student-review-track__steps">
+                    {reviewTrack.activeTrack.stateJson.steps.map(step => {
+                      const uniqueChunks = Array.from(new Set((step.chunkIds || []).map(id => id.slice(0, 8).toLowerCase())));
+                      return (
+                        <li key={step.step} className="student-review-track__step">
+                          <strong>Passo {step.step}: {step.title}</strong>
+                          <p>{step.instruction}</p>
+                          {uniqueChunks.length > 0 && (
+                            <div className="student-study__sources">
+                              {uniqueChunks.map(shortId => (
+                                <span key={shortId} className="student-study__pill">Fonte verificada #{shortId}</span>
+                              ))}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    )}
 
     {showStudyStage && <div id="student-office-stage" className="student-study__stage">
       <OfficePixelCanvas mode="student" studentStatus={studentStatus} subjectName={subject?.name || ''} />

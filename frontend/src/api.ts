@@ -52,3 +52,78 @@ export async function endSession() {
     csrfToken = '';
   }
 }
+
+export type ReviewTrackStep = {
+  step: number;
+  title: string;
+  instruction: string;
+  chunkIds?: string[];
+};
+
+export type ConsolidatedReviewTopic = {
+  topic: string;
+  gapIds: string[];
+  statuses: string[];
+  gapCount: number;
+  progressCount: number;
+  isRecurrent: boolean;
+  studentFriendlyNotes: string[];
+};
+
+export type StudentReviewTrackRecord = {
+  id: string;
+  targetTopic: string;
+  status: 'ativa' | 'concluida' | 'arquivada';
+  iterationCount: number;
+  updatedAt: string;
+  stateJson?: {
+    trackStatus?: 'READY' | 'FALLBACK_DETERMINISTIC';
+    summary?: string;
+    steps?: ReviewTrackStep[];
+    allowedChunkIds?: string[];
+    sourceMode?: string;
+    modelUsed?: string;
+  } | null;
+};
+
+export type StudentReviewTrackPayload = {
+  subjectName: string;
+  primaryTopic: string;
+  allowedChunkIds: string[];
+  consolidatedTopics: ConsolidatedReviewTopic[];
+  activeTrack: StudentReviewTrackRecord | null;
+  tracks: StudentReviewTrackRecord[];
+};
+
+export type RequestReviewTrackResponse = {
+  track: StudentReviewTrackRecord;
+  transitionedGapsCount: number;
+  allowedChunkIds: string[];
+  consolidatedTopics: ConsolidatedReviewTopic[];
+};
+
+export type ResolveReviewTrackResponse = {
+  resolved: boolean;
+  resolvedCount: number;
+  resolvedAt?: string;
+  progressCount: number;
+  requiredProgress: number;
+};
+
+export function getStudentReviewTrack(subjectId: string) {
+  return api<StudentReviewTrackPayload>(`/student/subjects/${subjectId}/review-track`);
+}
+
+export function requestStudentReviewTrack(subjectId: string, targetTopic?: string) {
+  return api<RequestReviewTrackResponse>(`/student/subjects/${subjectId}/review-track`, {
+    method: 'POST',
+    body: JSON.stringify(targetTopic ? { targetTopic } : {}),
+  });
+}
+
+export function resolveStudentReviewTrack(subjectId: string, targetTopic: string) {
+  return api<ResolveReviewTrackResponse>(`/student/subjects/${subjectId}/review-track/resolve`, {
+    method: 'POST',
+    body: JSON.stringify({ targetTopic }),
+  });
+}

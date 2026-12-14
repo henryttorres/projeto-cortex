@@ -26,7 +26,12 @@ type Citation = { id: string; title: string; sourceName: string; chunkIndex: num
 type AiSourceMode = 'gemini' | 'gemini_lite' | 'ollama_local' | 'deterministic_no_ai';
 type AiSourceMetadata = { sourceMode: AiSourceMode; modelUsed: string; isAiGenerated: boolean };
 type AssistantResponse = { answer: string; citations: Citation[] } & AiSourceMetadata;
+type RagDocumentStatus = 'RECEIVED' | 'EXTRACTING' | 'OCR_PENDING' | 'CHUNKING' | 'COMPLETED' | 'FAILED';
 type UploadIngestResult = {
+  documentId?: string;
+  contentHash?: string;
+  status?: RagDocumentStatus;
+  deduplicated?: boolean;
   title?: string;
   sourceName?: string;
   summary?: string;
@@ -191,7 +196,11 @@ export default function AiPanel({
           body: formData,
         });
         setUploadSummary(result);
-        setNotice(`${result.totalChunks} trecho(s) indexados a partir de ${selectedFile.name}.`);
+        setNotice(
+          result.deduplicated
+            ? `Arquivo já indexado (idempotente SHA-256): ${result.totalChunks} trecho(s) reutilizados sem duplicação.`
+            : `${result.totalChunks} trecho(s) indexados a partir de ${selectedFile.name}.`,
+        );
         await onRefreshNotebookSpace?.();
       } else {
         const chunks = await api<Array<{ id: string }>>(`/classes/${classId}/rag-chunks`, {
@@ -421,14 +430,23 @@ export default function AiPanel({
             <div className="ai-ingest-status" role="status">
               <div className="ai-ingest-status__head">
                 <span className={`office-source-badge office-source-badge--${aiSourceTone(uploadSummary)}`}>
-                  {uploadSummary.ingestMode === 'multimodal_ai'
-                    ? `Transcrição multimodal · Receptor Data (${uploadSummary.modelUsed})`
-                    : uploadSummary.ingestMode === 'local_condensed'
-                      ? `Condensação local · Receptor Data (${uploadSummary.modelUsed})`
-                      : 'Extração rápida · 0 tokens'}
+                  {uploadSummary.deduplicated
+                    ? 'Idempotente · SHA-256 (sem duplicação)'
+                    : uploadSummary.ingestMode === 'multimodal_ai'
+                      ? `Transcrição multimodal · Receptor Data (${uploadSummary.modelUsed})`
+                      : uploadSummary.ingestMode === 'local_condensed'
+                        ? `Condensação local · Receptor Data (${uploadSummary.modelUsed})`
+                        : 'Extração rápida · 0 tokens'}
                 </span>
                 <span>{uploadSummary.totalChunks} trecho(s) indexados · {uploadSummary.pageCount} pág(s)</span>
               </div>
+              {(uploadSummary.status || uploadSummary.contentHash || uploadSummary.densityCharsPerPage > 0) && (
+                <div className="ai-ingest-status__meta">
+                  {uploadSummary.status && <span className="student-study__pill">Estado: {uploadSummary.status}</span>}
+                  {uploadSummary.contentHash && <span className="student-study__pill">SHA-256 #{uploadSummary.contentHash.slice(0, 8)}</span>}
+                  {uploadSummary.densityCharsPerPage > 0 && <span className="student-study__pill">{uploadSummary.densityCharsPerPage} chars/pág</span>}
+                </div>
+              )}
               {uploadSummary.summary && <p className="ai-ingest-status__summary">{uploadSummary.summary}</p>}
               {uploadSummary.suggestedQuestion && (
                 <div className="ai-ingest-status__actions">
