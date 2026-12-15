@@ -967,7 +967,11 @@ export class AiBridgeController {
 export class AiInternalController {
   constructor(private readonly db: PrismaService, private readonly access: AccessService) {}
 
-  private async authorizeContext(classId: string, dto: AiInternalContextDto, targetStudentId?: string) {
+  private async authorizeContext(
+    classId: string,
+    dto: AiInternalContextDto,
+    targetStudentId?: string,
+  ): Promise<{ isStaff: boolean; studentId: string | null }> {
     const account = await this.db.account.findUnique({
       where: { id: dto.userId },
       select: { id: true, name: true, email: true, active: true, roles: { select: { role: true } } },
@@ -978,6 +982,7 @@ export class AiInternalController {
     if (!account?.active || (!isStaff && !isStudent)) {
       throw new ForbiddenException('Contexto pedagógico inválido.');
     }
+    let resolvedStudentId: string | null = null;
     if (isStaff) {
       const principal = { id: account.id, name: account.name, email: account.email, roles };
       await this.access.requireClass(classId, principal);
@@ -989,10 +994,12 @@ export class AiInternalController {
       if (!enrollment || (targetStudentId && enrollment.studentId !== targetStudentId)) {
         throw new ForbiddenException('Estudante fora do contexto autorizado.');
       }
+      resolvedStudentId = enrollment.studentId;
     }
     if (!await this.db.subject.findFirst({ where: { id: dto.subjectId, classId }, select: { id: true } })) {
       throw new ForbiddenException('Disciplina fora do contexto autorizado.');
     }
+    return { isStaff, studentId: resolvedStudentId };
   }
 
   @Get('classes/:classId/rag-chunks')
@@ -1015,9 +1022,13 @@ export class AiInternalController {
     @Param('classId', ParseUUIDPipe) classId: string,
     @Query() query: AiInternalContextDto,
   ) {
-    await this.authorizeContext(classId, query);
+    const ctx = await this.authorizeContext(classId, query);
     return this.db.learningGap.findMany({
-      where: { classId, subjectId: query.subjectId },
+      where: {
+        classId,
+        subjectId: query.subjectId,
+        ...(!ctx.isStaff && ctx.studentId ? { studentId: ctx.studentId } : {}),
+      },
       select: { kind: true, description: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
       take: 12,
@@ -1029,7 +1040,10 @@ export class AiInternalController {
     @Param('classId', ParseUUIDPipe) classId: string,
     @Query() query: AiInternalContextDto,
   ) {
-    await this.authorizeContext(classId, query);
+    const ctx = await this.authorizeContext(classId, query);
+    if (!ctx.isStaff) {
+      throw new ForbiddenException('Diagnóstico docente restrito à equipe pedagógica.');
+    }
     return this.db.classDiagnosis.findFirst({
       where: { classId, subjectId: query.subjectId },
       select: { summary: true, recommendations: true, indicators: true, createdAt: true },

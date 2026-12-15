@@ -1,7 +1,7 @@
 import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, IsUrl, MaxLength, MinLength } from 'class-validator';
-import { Prisma } from '@prisma/client';
+import { Prisma, RagDocumentStatus } from '@prisma/client';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
@@ -132,7 +132,17 @@ export class SubjectsController {
     const items = await this.db.subject.findMany({
       where: { classId },
       orderBy: { name: 'asc' },
-      include: { _count: { select: { ragChunks: true } } },
+      include: {
+        _count: {
+          select: {
+            ragChunks: {
+              where: {
+                OR: [{ documentId: null }, { document: { status: RagDocumentStatus.COMPLETED } }],
+              },
+            },
+          },
+        },
+      },
     });
     return items.map(({ _count, ...item }) => ({
       ...item,

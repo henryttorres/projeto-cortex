@@ -63,6 +63,7 @@ export class ServiceController {
   constructor(private readonly db: PrismaService) {}
   @Get()
   async queue(@Req() req: AuthRequest) {
+    if (!staff(req.principal)) throw new ForbiddenException();
     const tickets = await this.db.ticket.findMany({ where: ticketScope(req.principal), orderBy: [{ escalationPending: 'desc' }, { updatedAt: 'desc' }], take: 100,
       select: { id: true, title: true, status: true, version: true, teamId: true, team: { select: { name: true } }, requesterId: true, assigneeId: true, escalationRole: true, escalationDueAt: true, escalationPending: true, registeredStudentId: true,
         entries: { where: { action: { in: ['escalate','decision','registration','transfer'] } }, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, action: true, message: true, createdAt: true, author: { select: { name: true } } } } } });
@@ -70,6 +71,7 @@ export class ServiceController {
   }
   @Post(':id')
   async command(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CommandDto, @Req() req: AuthRequest) {
+    if (!staff(req.principal)) throw new ForbiddenException();
     const user = req.principal, admin = user.roles.includes('admin');
     return serial(this.db, async tx => {
       const ticket = await tx.ticket.findFirst({ where: { id, ...ticketScope(user) } });

@@ -499,6 +499,38 @@ export class ReviewTracksService {
   }
 }
 
+export function toStudentTrackResponse(track: {
+  id: string;
+  targetTopic: string;
+  status: StudentReviewTrackStatus;
+  iterationCount: number;
+  updatedAt: Date;
+  stateJson: Prisma.JsonValue;
+} | null) {
+  if (!track) return null;
+  const raw = (track.stateJson && typeof track.stateJson === 'object' && !Array.isArray(track.stateJson))
+    ? track.stateJson as Record<string, unknown>
+    : {};
+  return {
+    id: track.id,
+    targetTopic: track.targetTopic,
+    status: track.status,
+    iterationCount: track.iterationCount,
+    updatedAt: track.updatedAt,
+    stateJson: {
+      ...(raw.trackStatus !== undefined ? { trackStatus: raw.trackStatus } : {}),
+      ...(raw.summary !== undefined ? { summary: raw.summary } : {}),
+      ...(raw.steps !== undefined ? { steps: raw.steps } : {}),
+      ...(raw.allowedChunkIds !== undefined ? { allowedChunkIds: raw.allowedChunkIds } : {}),
+    },
+  };
+}
+
+function toStudentTopicResponse<T extends { gapIds?: string[] }>(topic: T): Omit<T, 'gapIds'> {
+  const { gapIds: _omitted, ...safe } = topic;
+  return safe;
+}
+
 @Controller('student/subjects')
 @UseGuards(SessionGuard)
 export class StudentReviewTracksController {
@@ -533,7 +565,15 @@ export class StudentReviewTracksController {
     @Req() req: AuthRequest,
   ) {
     const scope = await this.resolveEnrolledStudent(subjectId, req);
-    return this.tracks.getStudentTracks(scope);
+    const result = await this.tracks.getStudentTracks(scope);
+    return {
+      subjectName: result.subjectName,
+      primaryTopic: result.primaryTopic,
+      allowedChunkIds: result.allowedChunkIds,
+      consolidatedTopics: result.consolidatedTopics.map(toStudentTopicResponse),
+      activeTrack: toStudentTrackResponse(result.activeTrack),
+      tracks: result.tracks.map(toStudentTrackResponse),
+    };
   }
 
   @Post(':subjectId/review-track')
@@ -561,9 +601,10 @@ export class StudentReviewTracksController {
       modelUsed: 'deterministic',
     });
     return {
-      ...saved,
+      track: toStudentTrackResponse(saved.track),
+      transitionedGapsCount: saved.transitionedGapsCount,
       allowedChunkIds: consolidated.allowedChunkIds,
-      consolidatedTopics: consolidated.consolidatedTopics,
+      consolidatedTopics: consolidated.consolidatedTopics.map(toStudentTopicResponse),
     };
   }
 
@@ -600,6 +641,13 @@ export class InternalReviewTracksController {
     }
     if (isStaff) {
       await this.access.requireClass(classId, { id: account.id, name: account.name, email: account.email, roles });
+      const enrolled = await this.db.enrollment.findFirst({
+        where: { classId, studentId, active: true },
+        select: { studentId: true },
+      });
+      if (!enrolled) {
+        throw new ForbiddenException('Estudante sem matrícula ativa nesta turma.');
+      }
     } else {
       const enrollment = await this.db.enrollment.findFirst({
         where: { classId, active: true, student: { accountId: account.id } },
