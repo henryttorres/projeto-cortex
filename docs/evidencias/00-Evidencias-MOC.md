@@ -22,6 +22,11 @@ Tags: #evidencias/indice #cortex/validacao #status/dev
 - [[evidencias/Progresso CORTEX 05-12-2026]]
 - [[evidencias/Relatorio-Onda2-Trust-Score]]
 - [[evidencias/Relatorio-Onda3-Seguranca-Isolamento]]
+- [[evidencias/Relatorio-Onda4-Agentes-F-G-Supervisor]]
+- [[evidencias/Relatorio-Onda5-Orquestracao-Latencia]]
+- [[evidencias/Relatorio-Onda6-Visual-Escritorio-Vivo]]
+- [[evidencias/Relatorio-Onda7-Scorecard-Final]]
+- [[evidencias/Relatorio-Revalidacao-09-12-2026]]
 
 ## Relatórios & Validações Históricas
 - [[VALIDATION_WAVE_REPORT]]
@@ -34,3 +39,4 @@ Tags: #evidencias/indice #cortex/validacao #status/dev
 - `docs/evidencias/2026-09-29/`
 - `docs/evidencias/2026-10-10/`
 - `docs/evidencias/2026-10-11/`
+- `docs/evidencias/assets/`
