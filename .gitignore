@@ -53,5 +53,9 @@ Thumbs.db
 docs/.obsidian/workspace.json
 docs/.obsidian/workspace-mobile.json
 docs/.obsidian/cache/
-docs/.obsidian/plugins/
-docs/.obsidian/graph.json
+docs/.trash/
+# Cache local do Completr (derivado das notas, nao compartilhar)
+docs/.obsidian/plugins/obsidian-completr/scanned_words.txt
+# Nao versionar notas rascunho
+docs/Sem título*
+docs/.obsidian/cache/
