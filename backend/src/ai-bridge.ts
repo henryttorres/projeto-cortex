@@ -801,6 +801,7 @@ export class AiBridgeController {
     );
     const gapKind = securityBlocked ? null : (turn.learningGapKind ?? detectStudentGapKind(dto.message));
     const isPedagogicalCheatBlock = blocked && !securityBlocked && gapKind === 'tentativa_cola';
+    const safeTopic = topic.replace(/\s+/gu, ' ').trim().slice(0, 200);
     let learningGapPersisted = false;
     if (gapKind) {
       try {
@@ -811,6 +812,7 @@ export class AiBridgeController {
             studentId: student.id,
             reportedById: req.principal.id,
             kind: gapKind,
+            topic: safeTopic,
             description: gapKind === 'tentativa_cola'
               ? 'Tentativa de obter resposta pronta durante o estudo guiado.'
               : 'Possível erro conceitual identificado durante o estudo guiado.',
@@ -865,6 +867,7 @@ export class AiBridgeController {
               studentId: student.id,
               reportedById: req.principal.id,
               kind: 'duvida_recorrente',
+              topic: safeTopic,
               description: 'Dúvida recorrente identificada durante o estudo guiado.',
             },
           });
@@ -872,7 +875,6 @@ export class AiBridgeController {
           this.logger.warn(`Falha ao sincronizar LearningGap recorrente (${error instanceof Error ? error.message : 'erro'}).`);
         }
       }
-      const safeTopic = topic.replace(/\s+/gu, ' ').trim().slice(0, 200);
       const structuredSummary = signalType === 'tentativa_cola'
         ? `Pedido de resposta pronta relacionado a ${safeTopic}; reforçar estratégias de resolução e autoria.`
         : signalType === 'erro_conceitual'

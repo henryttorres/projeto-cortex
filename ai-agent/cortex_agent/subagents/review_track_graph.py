@@ -1,3 +1,4 @@
+import asyncio
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any, Literal
@@ -14,6 +15,7 @@ from ..tools.nestjs_client import get_student_review_context, save_student_revie
 from ..tools.schemas import StudentAgentScope
 
 MAX_REVIEW_ITERATIONS = 2
+DEFAULT_PLANNER_TIMEOUT_SECONDS = 25.0
 
 _CITATION_BRACKET_RE = re.compile(r"\[(?:chunkId=|chunk_id=|id=)?([A-Za-z0-9_.:=-]{6,128})\]")
 _UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
@@ -185,7 +187,7 @@ def node_pedagogical_auditor(state: ReviewTrackState) -> ReviewTrackState:
 
     for found_uuid in _UUID_RE.findall(combined_text):
         lower_uuid = found_uuid.lower()
-        if lower_uuid not in {c.lower() for c in allowed} and lower_uuid != state.student_id.lower():
+        if lower_uuid not in {c.lower() for c in allowed}:
             reasons.append("foreign_id_leak")
 
     if has_foreign_language_drift(combined_text):
@@ -262,6 +264,7 @@ async def run_review_track_graph(
     fetch_context_fn: FetchContextFn = get_student_review_context,
     save_track_fn: SaveTrackFn = save_student_review_track,
     max_iterations: int = MAX_REVIEW_ITERATIONS,
+    planner_timeout_seconds: float = DEFAULT_PLANNER_TIMEOUT_SECONDS,
 ) -> ReviewTrackState:
     state = ReviewTrackState(
         student_id=str(scope.student_id),
@@ -279,7 +282,19 @@ async def run_review_track_graph(
 
     # Ciclo controlado: Nó 3 (Tutor Planejador) <-> Nó 4 (Auditor Pedagógico)
     while True:
-        await node_tutor_planner(state, planner_fn=planner_fn)
+        try:
+            await asyncio.wait_for(
+                node_tutor_planner(state, planner_fn=planner_fn),
+                timeout=planner_timeout_seconds,
+            )
+        except Exception:
+            state.audit_result = ReviewAuditResult(
+                approved=False,
+                reasons=["planner_error_or_timeout"],
+            )
+            node_deterministic_fallback(state)
+            break
+
         node_pedagogical_auditor(state)
         if state.audit_result.approved:
             state.final_status = "READY"
@@ -296,9 +311,16 @@ async def run_review_track_graph(
     return state
 
 
+def _sanitize_student_topic(topic: str) -> str:
+    cleaned = _SENSITIVE_LABEL_RE.sub("estudo guiado", topic or "")
+    cleaned = _UUID_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -:;.,")
+    return cleaned or "o tema em revisão"
+
+
 def format_review_track_for_student(state: ReviewTrackState) -> str:
     if state.final_status == "NO_GAPS":
-        subj = state.subject_name or "esta disciplina"
+        subj = _sanitize_student_topic(state.subject_name) if state.subject_name else "esta disciplina"
         return (
             f"Ótima notícia! Você não tem pontos pendentes de revisão registrados em **{subj}** no momento. "
             "Qual tema da matéria você gostaria de explorar ou praticar agora?"
@@ -306,8 +328,9 @@ def format_review_track_for_student(state: ReviewTrackState) -> str:
 
     draft = state.draft_track or {}
     steps = draft.get("steps") or []
+    safe_topic = _sanitize_student_topic(state.target_topic)
     lines = [
-        f"Preparei sua **Trilha de Revisão Personalizada** em **{state.target_topic}** (3 passos guiados):",
+        f"Preparei sua **Trilha de Revisão Personalizada** em **{safe_topic}** (3 passos guiados):",
     ]
     for step in steps:
         if not isinstance(step, dict):

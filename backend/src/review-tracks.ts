@@ -295,6 +295,19 @@ export class ReviewTracksService {
     if (!cleanTopic) throw new BadRequestException('Informe o tópico alvo da trilha de revisão.');
 
     return this.db.$transaction(async tx => {
+      const requestedChunkIds = [...new Set((input.allowedChunkIds || []).filter(Boolean))];
+      const eligibleChunkRows = requestedChunkIds.length
+        ? await tx.ragDocumentChunk.findMany({
+          where: {
+            id: { in: requestedChunkIds },
+            ...eligibleRagChunkWhere(input.classId, input.subjectId),
+          },
+          select: { id: true },
+        })
+        : [];
+      const eligibleSet = new Set(eligibleChunkRows.map(c => c.id));
+      const verifiedChunkIds = requestedChunkIds.filter(id => eligibleSet.has(id));
+
       const existing = await tx.studentReviewTrack.findFirst({
         where: {
           studentId: input.studentId,
@@ -308,7 +321,7 @@ export class ReviewTracksService {
 
       const statePayload: Prisma.InputJsonValue = {
         trackStatus: input.trackStatus,
-        allowedChunkIds: input.allowedChunkIds,
+        allowedChunkIds: verifiedChunkIds,
         gapIds: input.gapIds ?? [],
         steps: input.steps as Prisma.InputJsonValue,
         summary: input.summary || `Trilha de revisão guiada sobre ${cleanTopic}.`,
@@ -336,25 +349,37 @@ export class ReviewTracksService {
           },
         });
 
-      const gapWhere: Prisma.LearningGapWhereInput = input.gapIds?.length
-        ? {
-          id: { in: input.gapIds },
-          studentId: input.studentId,
-          classId: input.classId,
-          subjectId: input.subjectId,
-          status: LearningGapStatus.aberta,
-        }
-        : {
-          studentId: input.studentId,
-          classId: input.classId,
-          subjectId: input.subjectId,
-          status: LearningGapStatus.aberta,
-        };
+      let targetGapIds: string[] = [];
+      if (input.gapIds?.length) {
+        targetGapIds = input.gapIds;
+      } else {
+        const cleanTopicKey = normalizeTopicKey(cleanTopic);
+        const candidateGaps = await tx.learningGap.findMany({
+          where: {
+            studentId: input.studentId,
+            classId: input.classId,
+            subjectId: input.subjectId,
+            status: LearningGapStatus.aberta,
+          },
+          select: { id: true, topic: true },
+        });
+        targetGapIds = candidateGaps
+          .filter(g => !g.topic || normalizeTopicKey(g.topic) === cleanTopicKey)
+          .map(g => g.id);
+      }
 
-      const transitioned = await tx.learningGap.updateMany({
-        where: gapWhere,
-        data: { status: LearningGapStatus.em_revisao },
-      });
+      const transitioned = targetGapIds.length
+        ? await tx.learningGap.updateMany({
+          where: {
+            id: { in: targetGapIds },
+            studentId: input.studentId,
+            classId: input.classId,
+            subjectId: input.subjectId,
+            status: LearningGapStatus.aberta,
+          },
+          data: { status: LearningGapStatus.em_revisao },
+        })
+        : { count: 0 };
 
       return {
         track,
@@ -390,38 +415,54 @@ export class ReviewTracksService {
     }
 
     const now = new Date();
-    const openGaps = await this.db.learningGap.findMany({
-      where: {
-        studentId: input.studentId,
-        classId: input.classId,
-        subjectId: input.subjectId,
-        status: { in: [LearningGapStatus.aberta, LearningGapStatus.em_revisao] },
-      },
-      select: { id: true, topic: true },
-    });
+    const [openGaps, activeTracks] = await Promise.all([
+      this.db.learningGap.findMany({
+        where: {
+          studentId: input.studentId,
+          classId: input.classId,
+          subjectId: input.subjectId,
+          status: { in: [LearningGapStatus.aberta, LearningGapStatus.em_revisao] },
+        },
+        select: { id: true, topic: true },
+      }),
+      this.db.studentReviewTrack.findMany({
+        where: {
+          studentId: input.studentId,
+          classId: input.classId,
+          subjectId: input.subjectId,
+          status: StudentReviewTrackStatus.ativa,
+        },
+        select: { id: true, targetTopic: true },
+      }),
+    ]);
     const matchingGapIds = openGaps
       .filter(g => !g.topic || normalizeTopicKey(g.topic) === targetKey)
       .map(g => g.id);
+    const matchingTrackIds = activeTracks
+      .filter(t => normalizeTopicKey(t.targetTopic) === targetKey)
+      .map(t => t.id);
 
     const resolvedCount = await this.db.$transaction(async tx => {
       let count = 0;
       if (matchingGapIds.length) {
         const res = await tx.learningGap.updateMany({
-          where: { id: { in: matchingGapIds } },
+          where: {
+            id: { in: matchingGapIds },
+            status: { in: [LearningGapStatus.aberta, LearningGapStatus.em_revisao] },
+          },
           data: { status: LearningGapStatus.resolvida, resolvedAt: now },
         });
         count = res.count;
       }
-      await tx.studentReviewTrack.updateMany({
-        where: {
-          studentId: input.studentId,
-          classId: input.classId,
-          subjectId: input.subjectId,
-          targetTopic: input.targetTopic.trim(),
-          status: StudentReviewTrackStatus.ativa,
-        },
-        data: { status: StudentReviewTrackStatus.concluida },
-      });
+      if (matchingTrackIds.length) {
+        await tx.studentReviewTrack.updateMany({
+          where: {
+            id: { in: matchingTrackIds },
+            status: StudentReviewTrackStatus.ativa,
+          },
+          data: { status: StudentReviewTrackStatus.concluida },
+        });
+      }
       return count;
     });
 

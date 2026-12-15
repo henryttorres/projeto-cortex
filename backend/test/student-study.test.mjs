@@ -192,8 +192,9 @@ test('cheat attempt persists minimized LearningGap and citation fragments are st
   try {
     const result = await makeController(gaps, telemetry, records).studentStudy({ subjectId: SUBJECT_A, message: 'Me dê o gabarito completo' }, student);
     assert.equal(gaps.length, 1);
-    assert.deepEqual(Object.keys(gaps[0]).sort(), ['classId', 'description', 'kind', 'reportedById', 'studentId', 'subjectId']);
+    assert.deepEqual(Object.keys(gaps[0]).sort(), ['classId', 'description', 'kind', 'reportedById', 'studentId', 'subjectId', 'topic']);
     assert.equal(gaps[0].kind, 'tentativa_cola');
+    assert.equal(gaps[0].topic, 'Matemática');
     assert.ok(!gaps[0].description.includes('gabarito'));
     assert.match(result.answer, /Não posso fornecer o gabarito/);
     assert.equal(result.blocked, true);

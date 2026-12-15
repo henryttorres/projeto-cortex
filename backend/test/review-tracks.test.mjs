@@ -52,6 +52,20 @@ function makeMockDb() {
       createdAt: new Date('2026-12-08T12:00:00Z'),
     },
   ];
+  const eligibleChunks = [
+    {
+      id: CHUNK_1824,
+      classId: CLASS_A,
+      subjectId: SUBJECT_HIST,
+      documentId: null,
+      title: 'Constituição de 1824',
+      sourceName: 'hist.pdf',
+      chunkIndex: 0,
+      pageNumber: 1,
+      content: 'A Constituição Imperial de 1824 instituiu o Poder Moderador e o voto censitário.',
+      createdAt: new Date(),
+    },
+  ];
   const tracks = [];
   let seq = 0;
 
@@ -72,28 +86,25 @@ function makeMockDb() {
       findFirst: async ({ where }) => where.student?.accountId === 'acc-lucas' ? { studentId: STU_LUCAS } : null,
     },
     ragDocumentChunk: {
-      findMany: async () => [{
-        id: CHUNK_1824,
-        title: 'Constituição de 1824',
-        sourceName: 'hist.pdf',
-        chunkIndex: 0,
-        pageNumber: 1,
-        content: 'A Constituição Imperial de 1824 instituiu o Poder Moderador e o voto censitário.',
-        createdAt: new Date(),
-      }],
+      findMany: async ({ where } = {}) => eligibleChunks.filter(c => {
+        if (where?.classId && c.classId !== where.classId) return false;
+        if (where?.subjectId && c.subjectId !== where.subjectId) return false;
+        if (where?.id?.in && !where.id.in.includes(c.id)) return false;
+        return true;
+      }),
     },
     learningGap: {
       findMany: async ({ where }) => gaps.filter(g => (
         g.studentId === where.studentId
         && g.classId === where.classId
         && g.subjectId === where.subjectId
-        && (!where.status?.in || where.status.in.includes(g.status))
+        && (!where.status || (typeof where.status === 'string' ? g.status === where.status : where.status.in?.includes(g.status)))
       )),
       updateMany: async ({ where, data }) => {
         let count = 0;
         for (const gap of gaps) {
           const matchId = !where.id?.in || where.id.in.includes(gap.id);
-          const matchStatus = !where.status || gap.status === where.status;
+          const matchStatus = !where.status || (typeof where.status === 'string' ? gap.status === where.status : where.status.in?.includes(gap.status));
           const matchStudent = !where.studentId || gap.studentId === where.studentId;
           if (matchId && matchStatus && matchStudent) {
             Object.assign(gap, data);
@@ -112,7 +123,11 @@ function makeMockDb() {
       )),
     },
     studentReviewTrack: {
-      findMany: async ({ where }) => tracks.filter(t => t.studentId === where.studentId && t.subjectId === where.subjectId),
+      findMany: async ({ where }) => tracks.filter(t => (
+        t.studentId === where.studentId
+        && t.subjectId === where.subjectId
+        && (!where.status || t.status === where.status)
+      )),
       findFirst: async ({ where }) => tracks.find(t => (
         t.studentId === where.studentId
         && t.subjectId === where.subjectId
@@ -136,7 +151,11 @@ function makeMockDb() {
       updateMany: async ({ where, data }) => {
         let count = 0;
         for (const t of tracks) {
-          if (t.studentId === where.studentId && t.targetTopic === where.targetTopic && t.status === where.status) {
+          const matchId = !where.id?.in || where.id.in.includes(t.id);
+          const matchStudent = !where.studentId || t.studentId === where.studentId;
+          const matchTopic = !where.targetTopic || t.targetTopic === where.targetTopic;
+          const matchStatus = !where.status || t.status === where.status;
+          if (matchId && matchStudent && matchTopic && matchStatus) {
             Object.assign(t, data);
             count++;
           }
@@ -241,4 +260,57 @@ test('enforces strict student isolation on student and internal review-track end
   );
   assert.equal(own.track.stateJson.trackStatus, 'FALLBACK_DETERMINISTIC');
   assert.equal(/tentativa_cola/i.test(JSON.stringify(own)), false);
+});
+
+test('saveReviewTrack filters ineligible allowedChunkIds, scopes fallback gap transition to targetTopic, and evaluateAndResolveGaps normalizes accents/case', async () => {
+  const { db, gaps, studyRecords, tracks } = makeMockDb();
+  const FOREIGN_CHUNK = '99999999-9999-4999-8999-999999999999';
+  gaps.push({
+    id: '30000000-0000-4000-8000-000000000099',
+    studentId: STU_LUCAS,
+    classId: CLASS_A,
+    subjectId: SUBJECT_HIST,
+    kind: 'duvida_recorrente',
+    status: 'aberta',
+    topic: 'Constituição de 1988',
+    description: 'Dúvida sobre sufrágio universal.',
+    resolvedAt: null,
+    createdAt: new Date('2026-12-08T13:00:00Z'),
+  });
+
+  const service = new ReviewTracksService(db);
+  const saved = await service.saveReviewTrack({
+    studentId: STU_LUCAS,
+    classId: CLASS_A,
+    subjectId: SUBJECT_HIST,
+    targetTopic: 'Constituição de 1824',
+    trackStatus: 'READY',
+    allowedChunkIds: [CHUNK_1824, FOREIGN_CHUNK],
+    steps: [{ step: 1, title: 'Base', instruction: 'Releia o trecho.', chunkIds: [CHUNK_1824] }],
+  });
+
+  assert.deepEqual(saved.track.stateJson.allowedChunkIds, [CHUNK_1824]);
+  assert.equal(saved.transitionedGapsCount, 2);
+  assert.equal(gaps.find(g => g.topic === 'Constituição de 1988')?.status, 'aberta');
+
+  studyRecords.push({
+    id: 'rec-2',
+    studentId: STU_LUCAS,
+    classId: CLASS_A,
+    subjectId: SUBJECT_HIST,
+    topic: 'constituicao de 1824',
+    signalType: 'progresso',
+    createdAt: new Date('2026-12-08T14:00:00Z'),
+  });
+
+  const resolved = await service.evaluateAndResolveGaps({
+    studentId: STU_LUCAS,
+    classId: CLASS_A,
+    subjectId: SUBJECT_HIST,
+    targetTopic: 'constituicao de 1824',
+  });
+  assert.equal(resolved.resolved, true);
+  assert.equal(resolved.resolvedCount, 2);
+  assert.equal(tracks[0].status, 'concluida');
+  assert.equal(gaps.find(g => g.topic === 'Constituição de 1988')?.status, 'aberta');
 });
