@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
+import { eligibleRagChunkWhere } from './rag-ingest';
 
 export const OFFICIAL_NOTEBOOKLM_URL =
   process.env.CORTEX_DEFAULT_NOTEBOOKLM_URL
@@ -156,9 +157,9 @@ export class SubjectsController {
     if (!subject) throw new NotFoundException('Disciplina não encontrada nesta turma.');
     const notebookLmUrl = resolveSubjectNotebookUrl(subject.notebookLmUrl);
     const [ragChunkCount, chunkRecords, availability] = await Promise.all([
-      this.db.ragDocumentChunk.count({ where: { classId, subjectId } }),
+      this.db.ragDocumentChunk.count({ where: eligibleRagChunkWhere(classId, subjectId) }),
       this.db.ragDocumentChunk.findMany({
-        where: { classId, subjectId },
+        where: eligibleRagChunkWhere(classId, subjectId),
         orderBy: [{ createdAt: 'desc' }, { chunkIndex: 'asc' }],
         take: 250,
         select: { id: true, title: true, sourceName: true, chunkIndex: true, createdAt: true },

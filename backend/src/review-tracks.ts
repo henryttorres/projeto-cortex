@@ -25,7 +25,7 @@ import { AccessService } from './access.service';
 import { AiInternalGuard } from './ai-bridge';
 import { AuthRequest, SessionGuard } from './auth';
 import { PrismaService } from './prisma.service';
-import { searchRagChunks } from './rag-ingest';
+import { eligibleRagChunkWhere, searchRagChunks } from './rag-ingest';
 
 const INTERNAL_LABEL_RE = /\b(tentativa_cola|erro_conceitual|duvida_recorrente|gabarito|resposta\s+pronta|cola)\b/gi;
 const REQUIRED_PROGRESS_FOR_RESOLUTION = 2;
@@ -256,7 +256,7 @@ export class ReviewTracksService {
     });
     if (!chunks.length) {
       chunks = await this.db.ragDocumentChunk.findMany({
-        where: { classId: input.classId, subjectId: input.subjectId },
+        where: eligibleRagChunkWhere(input.classId, input.subjectId),
         orderBy: [{ chunkIndex: 'asc' }, { createdAt: 'asc' }],
         take: 6,
       });

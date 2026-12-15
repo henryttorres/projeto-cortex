@@ -16,7 +16,7 @@ import { OperationsController } from './operations';
 import { SubjectsController } from './subjects';
 import { QuestionsController } from './questions';
 import { LessonDraftsController } from './lesson-drafts';
-import { RagIngestController } from './rag-ingest';
+import { RagIngestController, RagIngestService } from './rag-ingest';
 import { LearningGapsController } from './learning-gaps';
 import { StudentInsightsController } from './student-insights';
 import { InternalReviewTracksController, ReviewTracksService, StudentReviewTracksController } from './review-tracks';
@@ -27,7 +27,7 @@ import { OfficeTelemetryController, OfficeTelemetryService, SeedEvaluationServic
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60000, limit: 60 }])],
   controllers: [AuthController, SchoolController, CommunicationsController, TicketsController, OperationsController, TeamsController, ServiceController, SubjectsController, QuestionsController, LessonDraftsController, RagIngestController, LearningGapsController, StudentInsightsController, StudentReviewTracksController, InternalReviewTracksController, PedagogicalActionPlansController, AiBridgeController, AiInternalController, OfficeTelemetryController],
-  providers: [PrismaService, SessionGuard, AccessService, AiInternalGuard, AiIngestClient, OfficeTelemetryService, SeedEvaluationService, ReviewTracksService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [PrismaService, SessionGuard, AccessService, AiInternalGuard, AiIngestClient, OfficeTelemetryService, SeedEvaluationService, RagIngestService, ReviewTracksService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 class AppModule {}
 

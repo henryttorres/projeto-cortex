@@ -1,9 +1,12 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
+  Injectable,
   NotFoundException,
+  Optional,
   Param,
   ParseUUIDPipe,
   PayloadTooLargeException,
@@ -15,7 +18,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { RagDocumentStatus } from '@prisma/client';
+import { Prisma, RagDocumentStatus } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import mammoth from 'mammoth';
@@ -140,12 +143,23 @@ function normalizedWords(value: string) {
     .match(/[\p{L}\p{N}]{3,}/gu) || [];
 }
 
+export function eligibleRagChunkWhere(classId: string, subjectId: string) {
+  return {
+    classId,
+    subjectId,
+    OR: [
+      { documentId: null },
+      { document: { status: RagDocumentStatus.COMPLETED } },
+    ],
+  };
+}
+
 export async function searchRagChunks(
   db: PrismaService,
   input: { classId: string; subjectId: string; query?: string; limit?: number },
 ) {
   const records = await db.ragDocumentChunk.findMany({
-    where: { classId: input.classId, subjectId: input.subjectId },
+    where: eligibleRagChunkWhere(input.classId, input.subjectId),
     orderBy: [{ createdAt: 'desc' }, { chunkIndex: 'asc' }],
     take: 300,
   });
@@ -186,14 +200,212 @@ export function estimateChunkPageNumber(chunkIndex: number, totalChunks: number,
   return Math.min(safePages, Math.max(1, Math.floor((chunkIndex * safePages) / safeTotal) + 1));
 }
 
+export const ALLOWED_RAG_TRANSITIONS: Record<RagDocumentStatus, RagDocumentStatus[]> = {
+  [RagDocumentStatus.RECEIVED]: [RagDocumentStatus.EXTRACTING, RagDocumentStatus.CHUNKING, RagDocumentStatus.FAILED],
+  [RagDocumentStatus.EXTRACTING]: [RagDocumentStatus.OCR_PENDING, RagDocumentStatus.CHUNKING, RagDocumentStatus.FAILED],
+  [RagDocumentStatus.OCR_PENDING]: [RagDocumentStatus.OCR_PENDING, RagDocumentStatus.CHUNKING, RagDocumentStatus.FAILED],
+  [RagDocumentStatus.CHUNKING]: [RagDocumentStatus.COMPLETED, RagDocumentStatus.FAILED],
+  [RagDocumentStatus.COMPLETED]: [],
+  [RagDocumentStatus.FAILED]: [RagDocumentStatus.RECEIVED],
+};
+
+const IN_FLIGHT_RAG_STATUSES = new Set<RagDocumentStatus>([
+  RagDocumentStatus.RECEIVED,
+  RagDocumentStatus.EXTRACTING,
+  RagDocumentStatus.CHUNKING,
+]);
+
+function isUniqueConstraintError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return true;
+  return Boolean(error && typeof error === 'object' && (error as { code?: unknown }).code === 'P2002');
+}
+
+@Injectable()
+export class RagIngestService {
+  constructor(private readonly db: PrismaService) {}
+
+  async acquireDocument(input: {
+    classId: string;
+    subjectId: string;
+    contentHash: string;
+    title: string;
+    sourceName: string;
+    mimeType: string;
+    totalPages?: number;
+  }) {
+    const existing = await this.db.ragDocument.findUnique({
+      where: {
+        classId_subjectId_contentHash: {
+          classId: input.classId,
+          subjectId: input.subjectId,
+          contentHash: input.contentHash,
+        },
+      },
+      include: {
+        chunks: {
+          orderBy: { chunkIndex: 'asc' },
+          select: { id: true, subjectId: true, documentId: true, title: true, sourceName: true, chunkIndex: true, pageNumber: true, ingestMode: true, content: true, createdAt: true },
+        },
+      },
+    });
+
+    if (existing && existing.status === RagDocumentStatus.COMPLETED && existing.chunks.length > 0) {
+      return { deduplicated: true as const, document: existing };
+    }
+
+    if (existing && IN_FLIGHT_RAG_STATUSES.has(existing.status)) {
+      throw new ConflictException('Este material já está em processamento para esta disciplina. Aguarde a conclusão antes de reenviar.');
+    }
+
+    if (existing) {
+      const claimed = await this.db.ragDocument.updateMany({
+        where: { id: existing.id, status: existing.status },
+        data: {
+          title: input.title,
+          sourceName: input.sourceName,
+          mimeType: input.mimeType,
+          status: RagDocumentStatus.RECEIVED,
+          totalPages: input.totalPages ?? existing.totalPages ?? 1,
+          lastProcessedPage: 0,
+          errorDetail: null,
+        },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('Este material já está em processamento para esta disciplina. Aguarde a conclusão antes de reenviar.');
+      }
+      return {
+        deduplicated: false as const,
+        document: {
+          ...existing,
+          title: input.title,
+          sourceName: input.sourceName,
+          mimeType: input.mimeType,
+          status: RagDocumentStatus.RECEIVED,
+          totalPages: input.totalPages ?? existing.totalPages ?? 1,
+          lastProcessedPage: 0,
+          errorDetail: null,
+        },
+      };
+    }
+
+    try {
+      const created = await this.db.ragDocument.create({
+        data: {
+          classId: input.classId,
+          subjectId: input.subjectId,
+          title: input.title,
+          sourceName: input.sourceName,
+          mimeType: input.mimeType,
+          contentHash: input.contentHash,
+          status: RagDocumentStatus.RECEIVED,
+          totalPages: input.totalPages ?? 1,
+          lastProcessedPage: 0,
+        },
+      });
+      return { deduplicated: false as const, document: created };
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new ConflictException('Este material já está em processamento para esta disciplina. Aguarde a conclusão antes de reenviar.');
+      }
+      throw error;
+    }
+  }
+
+  async transitionStatus(
+    documentId: string,
+    fromStatus: RagDocumentStatus,
+    toStatus: RagDocumentStatus,
+    extraData: Partial<{ totalPages: number; lastProcessedPage: number; errorDetail: string | null }> = {},
+  ): Promise<RagDocumentStatus> {
+    if (!ALLOWED_RAG_TRANSITIONS[fromStatus]?.includes(toStatus)) {
+      throw new ConflictException(`Transição de estado inválida para o documento: ${fromStatus} -> ${toStatus}.`);
+    }
+    const updated = await this.db.ragDocument.updateMany({
+      where: { id: documentId, status: fromStatus },
+      data: { status: toStatus, ...extraData },
+    });
+    if (updated.count === 0) {
+      throw new ConflictException('O estado do documento foi alterado concorrentemente durante a ingestão.');
+    }
+    return toStatus;
+  }
+
+  async commitChunksAndComplete(input: {
+    documentId: string;
+    classId: string;
+    subjectId: string;
+    title: string;
+    sourceName: string;
+    chunks: string[];
+    pageCount: number;
+    ingestMode: 'deterministic' | 'multimodal_ai' | 'local_condensed';
+  }) {
+    try {
+      return await this.db.$transaction(async tx => {
+        await tx.ragDocumentChunk.deleteMany({ where: { documentId: input.documentId } });
+        const createdChunks = [];
+        for (let chunkIndex = 0; chunkIndex < input.chunks.length; chunkIndex++) {
+          createdChunks.push(await tx.ragDocumentChunk.create({
+            data: {
+              classId: input.classId,
+              subjectId: input.subjectId,
+              documentId: input.documentId,
+              title: input.title,
+              sourceName: input.sourceName,
+              chunkIndex,
+              pageNumber: estimateChunkPageNumber(chunkIndex, input.chunks.length, input.pageCount),
+              ingestMode: input.ingestMode,
+              content: input.chunks[chunkIndex],
+            },
+            select: { id: true, subjectId: true, documentId: true, title: true, sourceName: true, chunkIndex: true, pageNumber: true, ingestMode: true, content: true, createdAt: true },
+          }));
+        }
+        const completed = await tx.ragDocument.updateMany({
+          where: { id: input.documentId, status: RagDocumentStatus.CHUNKING },
+          data: {
+            status: RagDocumentStatus.COMPLETED,
+            totalPages: input.pageCount,
+            lastProcessedPage: input.pageCount,
+            errorDetail: null,
+          },
+        });
+        if (completed.count === 0) {
+          throw new ConflictException('O estado do documento foi alterado concorrentemente antes da conclusão.');
+        }
+        return createdChunks;
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message.slice(0, 1800) : 'Falha ao persistir os trechos indexados.';
+      try {
+        await this.db.ragDocument.updateMany({
+          where: { id: input.documentId, status: RagDocumentStatus.CHUNKING },
+          data: {
+            status: RagDocumentStatus.FAILED,
+            totalPages: input.pageCount,
+            errorDetail: detail,
+          },
+        });
+      } catch {
+        // Preserva o erro original caso o banco também falhe ao gravar FAILED.
+      }
+      throw error;
+    }
+  }
+}
+
 @Controller() @UseGuards(SessionGuard)
 export class RagIngestController {
+  private readonly ingestService: RagIngestService;
+
   constructor(
     private readonly db: PrismaService,
     private readonly access: AccessService,
     private readonly telemetry: OfficeTelemetryService,
     private readonly ingestClient: AiIngestClient,
-  ) { }
+    @Optional() ingestService?: RagIngestService,
+  ) {
+    this.ingestService = ingestService ?? new RagIngestService(db);
+  }
 
   private async requireWriter(classId: string, subjectId: string, req: AuthRequest) {
     if (!req.principal.roles.some(role => role === 'teacher' || role === 'admin')) {
@@ -209,19 +421,21 @@ export class RagIngestController {
     await this.requireWriter(classId, dto.subjectId, req);
     if (dto.content.length > MAX_SOURCE_CHARS) throw new BadRequestException(`O trecho deve ter no máximo ${MAX_SOURCE_CHARS} caracteres.`);
     const contentHash = computeRagContentHash(dto.content);
-    const existing = await this.db.ragDocument.findUnique({
-      where: { classId_subjectId_contentHash: { classId, subjectId: dto.subjectId, contentHash } },
-      include: {
-        chunks: {
-          orderBy: { chunkIndex: 'asc' },
-          select: { id: true, subjectId: true, documentId: true, title: true, sourceName: true, chunkIndex: true, pageNumber: true, ingestMode: true, content: true, createdAt: true },
-        },
-      },
+    const acquired = await this.ingestService.acquireDocument({
+      classId,
+      subjectId: dto.subjectId,
+      contentHash,
+      title: dto.title,
+      sourceName: dto.sourceName,
+      mimeType: 'text/plain',
+      totalPages: 1,
     });
-    if (existing && existing.status === RagDocumentStatus.COMPLETED && existing.chunks.length > 0) {
-      return existing.chunks;
+    if (acquired.deduplicated) {
+      return acquired.document.chunks;
     }
 
+    const document = acquired.document;
+    let currentStatus: RagDocumentStatus = RagDocumentStatus.RECEIVED;
     const runId = randomUUID();
     this.telemetry.publish(classId, {
       type: 'ingest.started',
@@ -232,67 +446,25 @@ export class RagIngestController {
       timestamp: new Date().toISOString(),
     });
 
-    const document = await this.db.ragDocument.upsert({
-      where: { classId_subjectId_contentHash: { classId, subjectId: dto.subjectId, contentHash } },
-      update: {
-        title: dto.title,
-        sourceName: dto.sourceName,
-        mimeType: 'text/plain',
-        status: RagDocumentStatus.RECEIVED,
-        totalPages: 1,
-        lastProcessedPage: 0,
-        errorDetail: null,
-      },
-      create: {
-        classId,
-        subjectId: dto.subjectId,
-        title: dto.title,
-        sourceName: dto.sourceName,
-        mimeType: 'text/plain',
-        contentHash,
-        status: RagDocumentStatus.RECEIVED,
-        totalPages: 1,
-        lastProcessedPage: 0,
-      },
-    });
-
-    await this.db.ragDocument.update({
-      where: { id: document.id },
-      data: { status: RagDocumentStatus.CHUNKING },
-    });
+    currentStatus = await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.EXTRACTING);
+    currentStatus = await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.CHUNKING);
     const chunks = splitRagContent(dto.content);
     if (!chunks.length) {
-      await this.db.ragDocument.update({
-        where: { id: document.id },
-        data: { status: RagDocumentStatus.FAILED, errorDetail: 'O conteúdo não contém texto para indexar.' },
+      await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.FAILED, {
+        errorDetail: 'O conteúdo não contém texto para indexar.',
       });
       throw new BadRequestException('O conteúdo não contém texto para indexar.');
     }
 
-    const created = await this.db.$transaction(async tx => {
-      await tx.ragDocumentChunk.deleteMany({ where: { documentId: document.id } });
-      const savedChunks = [];
-      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-        savedChunks.push(await tx.ragDocumentChunk.create({
-          data: {
-            classId,
-            subjectId: dto.subjectId,
-            documentId: document.id,
-            title: dto.title,
-            sourceName: dto.sourceName,
-            chunkIndex,
-            pageNumber: 1,
-            ingestMode: 'deterministic',
-            content: chunks[chunkIndex],
-          },
-          select: { id: true, subjectId: true, documentId: true, title: true, sourceName: true, chunkIndex: true, pageNumber: true, ingestMode: true, content: true, createdAt: true },
-        }));
-      }
-      await tx.ragDocument.update({
-        where: { id: document.id },
-        data: { status: RagDocumentStatus.COMPLETED, totalPages: 1, lastProcessedPage: 1, errorDetail: null },
-      });
-      return savedChunks;
+    const created = await this.ingestService.commitChunksAndComplete({
+      documentId: document.id,
+      classId,
+      subjectId: dto.subjectId,
+      title: dto.title,
+      sourceName: dto.sourceName,
+      chunks,
+      pageCount: 1,
+      ingestMode: 'deterministic',
     });
 
     const summary = buildIngestSummary(dto.content, dto.title);
@@ -352,17 +524,17 @@ export class RagIngestController {
     const forceAi = dto.transcribeWithAi === 'true' || dto.transcribeWithAi === '1';
     const preferLocal = dto.preferLocal === 'true' || dto.preferLocal === '1';
     const contentHash = computeRagContentHash(file.buffer);
-
-    const existing = await this.db.ragDocument.findUnique({
-      where: { classId_subjectId_contentHash: { classId, subjectId: dto.subjectId, contentHash } },
-      include: {
-        chunks: {
-          orderBy: { chunkIndex: 'asc' },
-          select: { id: true, subjectId: true, documentId: true, title: true, sourceName: true, chunkIndex: true, pageNumber: true, ingestMode: true, content: true, createdAt: true },
-        },
-      },
+    const acquired = await this.ingestService.acquireDocument({
+      classId,
+      subjectId: dto.subjectId,
+      contentHash,
+      title,
+      sourceName,
+      mimeType,
+      totalPages: 1,
     });
-    if (existing && existing.status === RagDocumentStatus.COMPLETED && existing.chunks.length > 0) {
+    if (acquired.deduplicated) {
+      const existing = acquired.document;
       const joinedExisting = existing.chunks.map(chunk => chunk.content).join('\n\n');
       const existingMode = (existing.chunks[0]?.ingestMode as 'deterministic' | 'multimodal_ai' | 'local_condensed' | undefined) || 'deterministic';
       return {
@@ -386,27 +558,8 @@ export class RagIngestController {
       };
     }
 
-    const document = await this.db.ragDocument.upsert({
-      where: { classId_subjectId_contentHash: { classId, subjectId: dto.subjectId, contentHash } },
-      update: {
-        title,
-        sourceName,
-        mimeType,
-        status: RagDocumentStatus.RECEIVED,
-        errorDetail: null,
-      },
-      create: {
-        classId,
-        subjectId: dto.subjectId,
-        title,
-        sourceName,
-        mimeType,
-        contentHash,
-        status: RagDocumentStatus.RECEIVED,
-        totalPages: 1,
-        lastProcessedPage: 0,
-      },
-    });
+    const document = acquired.document;
+    let currentStatus: RagDocumentStatus = RagDocumentStatus.RECEIVED;
 
     this.telemetry.publish(classId, {
       type: 'ingest.started',
@@ -417,10 +570,7 @@ export class RagIngestController {
       timestamp: new Date().toISOString(),
     });
 
-    await this.db.ragDocument.update({
-      where: { id: document.id },
-      data: { status: RagDocumentStatus.EXTRACTING },
-    });
+    currentStatus = await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.EXTRACTING);
 
     let extractedText = '';
     let pageCount = 1;
@@ -443,10 +593,7 @@ export class RagIngestController {
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 1800) : 'Falha ao extrair conteúdo do arquivo.';
-      await this.db.ragDocument.update({
-        where: { id: document.id },
-        data: { status: RagDocumentStatus.FAILED, errorDetail: detail },
-      });
+      await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.FAILED, { errorDetail: detail });
       this.telemetry.publish(classId, {
         type: 'ingest.failed',
         runId,
@@ -472,9 +619,10 @@ export class RagIngestController {
     let isAiGenerated = false;
 
     if (needsMultimodal || (preferLocal && normalizedExtracted.length >= 40)) {
-      await this.db.ragDocument.update({
-        where: { id: document.id },
-        data: { status: RagDocumentStatus.OCR_PENDING, totalPages: pageCount, lastProcessedPage: 0, errorDetail: null },
+      currentStatus = await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.OCR_PENDING, {
+        totalPages: pageCount,
+        lastProcessedPage: 0,
+        errorDetail: null,
       });
       try {
         const aiResult = await this.ingestClient.transcribeDocument({
@@ -519,14 +667,10 @@ export class RagIngestController {
             timestamp: new Date().toISOString(),
           });
         } else {
-          await this.db.ragDocument.update({
-            where: { id: document.id },
-            data: {
-              status: RagDocumentStatus.OCR_PENDING,
-              totalPages: pageCount,
-              lastProcessedPage: 0,
-              errorDetail: errDetail,
-            },
+          await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.OCR_PENDING, {
+            totalPages: pageCount,
+            lastProcessedPage: 0,
+            errorDetail: errDetail,
           });
           this.telemetry.publish(classId, {
             type: 'ingest.failed',
@@ -541,18 +685,17 @@ export class RagIngestController {
       }
     }
 
-    await this.db.ragDocument.update({
-      where: { id: document.id },
-      data: { status: RagDocumentStatus.CHUNKING, totalPages: pageCount },
+    currentStatus = await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.CHUNKING, {
+      totalPages: pageCount,
     });
 
     const truncatedToCap = finalText.length > MAX_SOURCE_CHARS;
     const boundedText = truncatedToCap ? finalText.slice(0, MAX_SOURCE_CHARS) : finalText;
     const chunks = splitRagContent(boundedText);
     if (!chunks.length) {
-      await this.db.ragDocument.update({
-        where: { id: document.id },
-        data: { status: RagDocumentStatus.FAILED, totalPages: pageCount, errorDetail: 'O arquivo não gerou trechos indexáveis.' },
+      await this.ingestService.transitionStatus(document.id, currentStatus, RagDocumentStatus.FAILED, {
+        totalPages: pageCount,
+        errorDetail: 'O arquivo não gerou trechos indexáveis.',
       });
       this.telemetry.publish(classId, {
         type: 'ingest.failed',
@@ -565,35 +708,15 @@ export class RagIngestController {
       throw new BadRequestException('O arquivo não contém texto ou conteúdo visual legível para indexar.');
     }
 
-    const saved = await this.db.$transaction(async tx => {
-      await tx.ragDocumentChunk.deleteMany({ where: { documentId: document.id } });
-      const createdChunks = [];
-      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-        createdChunks.push(await tx.ragDocumentChunk.create({
-          data: {
-            classId,
-            subjectId: dto.subjectId,
-            documentId: document.id,
-            title,
-            sourceName,
-            chunkIndex,
-            pageNumber: estimateChunkPageNumber(chunkIndex, chunks.length, pageCount),
-            ingestMode,
-            content: chunks[chunkIndex],
-          },
-          select: { id: true, subjectId: true, documentId: true, title: true, sourceName: true, chunkIndex: true, pageNumber: true, ingestMode: true, content: true, createdAt: true },
-        }));
-      }
-      await tx.ragDocument.update({
-        where: { id: document.id },
-        data: {
-          status: RagDocumentStatus.COMPLETED,
-          totalPages: pageCount,
-          lastProcessedPage: pageCount,
-          errorDetail: null,
-        },
-      });
-      return createdChunks;
+    const saved = await this.ingestService.commitChunksAndComplete({
+      documentId: document.id,
+      classId,
+      subjectId: dto.subjectId,
+      title,
+      sourceName,
+      chunks,
+      pageCount,
+      ingestMode,
     });
     const summary = buildIngestSummary(boundedText, title);
     const suggestedQuestion = buildSuggestedQuestion(title, boundedText);

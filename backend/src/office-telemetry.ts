@@ -28,7 +28,7 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
-import { searchRagChunks } from './rag-ingest';
+import { eligibleRagChunkWhere, searchRagChunks } from './rag-ingest';
 import { checkNotebookLmAvailability, resolveSubjectNotebookUrl } from './subjects';
 
 export { OfficeTelemetryService };
@@ -1082,7 +1082,7 @@ export class OfficeTelemetryController {
       }),
       checkNotebookLmAvailability(notebookLmUrl),
       this.db.ragDocumentChunk.count({
-        where: { classId: dto.classId, subjectId: dto.subjectId },
+        where: eligibleRagChunkWhere(dto.classId, dto.subjectId),
       }),
       this.db.studentStudyRecord.groupBy({
         by: ['signalType'],

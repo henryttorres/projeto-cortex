@@ -6,7 +6,7 @@ import { Request } from 'express';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
-import { searchRagChunks } from './rag-ingest';
+import { eligibleRagChunkWhere, searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
 import { OfficeTelemetryService, type StudentStudyTelemetryMetadata } from './office-stream.service';
 
@@ -680,7 +680,7 @@ export class AiBridgeController {
           query: ragQueryText,
           limit: 8,
         }),
-      this.db.ragDocumentChunk.count({ where: { classId: subject.classId, subjectId: subject.id } }),
+      this.db.ragDocumentChunk.count({ where: eligibleRagChunkWhere(subject.classId, subject.id) }),
       typeof this.db.learningGap?.findMany === 'function'
         ? this.db.learningGap.findMany({
           where: { studentId: student.id, classId: subject.classId, subjectId: subject.id },
@@ -692,7 +692,7 @@ export class AiBridgeController {
     ]);
     const chunks = !searchedChunks.length && totalChunks > 0 && (isBroadOverview || isContinuationWithHistory)
       ? await this.db.ragDocumentChunk.findMany({
-        where: { classId: subject.classId, subjectId: subject.id },
+        where: eligibleRagChunkWhere(subject.classId, subject.id),
         orderBy: [{ chunkIndex: 'asc' }, { createdAt: 'asc' }],
         take: 6,
       })
