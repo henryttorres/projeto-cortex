@@ -639,10 +639,10 @@ export class OfficeTelemetryController {
     return managerRole;
   }
 
-  private async requestAdk(url: string, init: RequestInit): Promise<Response> {
+  private async requestAdk(url: string, init: RequestInit, timeoutOverrideMs?: number): Promise<Response> {
     let response: Response;
     try {
-      response = await fetch(url, { ...init, signal: AbortSignal.timeout(75000) });
+      response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutOverrideMs ?? 75000) });
     } catch (error) {
       if (error instanceof Error) {
         throw new AdkUnavailableError('O servico ADK esta indisponivel ou excedeu o tempo limite.');
@@ -778,7 +778,7 @@ export class OfficeTelemetryController {
 
     if (sessionCreated) {
       try {
-        const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
+        const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers }, 5000);
         await deleteResponse.body?.cancel();
       } catch (error) {
         if (failure === undefined) failure = error;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import 'reflect-metadata';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, InternalServerErrorException } from '@nestjs/common';
 import {
   computeRagContentHash,
   eligibleRagChunkWhere,
@@ -9,6 +9,7 @@ import {
   RagIngestController,
   RagIngestService,
   searchRagChunks,
+  STALE_IN_FLIGHT_MS,
 } from '../dist/rag-ingest.js';
 import { OfficeTelemetryService } from '../dist/office-stream.service.js';
 
@@ -53,7 +54,8 @@ function makeInMemoryDb({ failCommitTx = false } = {}) {
         for (const [k, doc] of docs.entries()) {
           const idMatches = !where.id || doc.id === where.id;
           const statusMatches = !where.status || doc.status === where.status;
-          if (idMatches && statusMatches) {
+          const updatedAtMatches = !where.updatedAt || new Date(doc.updatedAt).getTime() === new Date(where.updatedAt).getTime();
+          if (idMatches && statusMatches && updatedAtMatches) {
             const updated = { ...doc, ...data, updatedAt: new Date() };
             docs.set(k, updated);
             if (data.status) transitions.push(data.status);
@@ -248,27 +250,69 @@ test('concurrent duplicate upload while in-flight returns 409 Conflict without r
   assert.equal(chunks.length, 1);
 });
 
-test('transaction failure during CHUNKING transitions RagDocument to FAILED with errorDetail and leaves zero orphan chunks', async () => {
+test('transaction failure during CHUNKING transitions RagDocument to FAILED with errorDetail, publishes SSE ingest.failed, and returns clean HTTP 500', async () => {
   const { db, docs, chunks, transitions } = makeInMemoryDb({ failCommitTx: true });
+  const telemetry = new OfficeTelemetryService();
+  const events = [];
+  const sub = telemetry.stream(CLASS_A).subscribe(ev => events.push(ev.data));
   const service = new RagIngestService(db);
-  const controller = new RagIngestController(db, { requireClass: async () => {} }, new OfficeTelemetryService(), {}, service);
+  const controller = new RagIngestController(db, { requireClass: async () => {} }, telemetry, {}, service);
   const buf = Buffer.from('Constituição de 1988 garantiu sufrágio universal sem exigência de renda mínima.', 'utf8');
 
-  await assert.rejects(
-    () => controller.uploadFile(
-      CLASS_A,
-      { originalname: 'falha-chunking.txt', mimetype: 'text/plain', size: buf.length, buffer: buf },
-      { subjectId: SUBJECT_A, title: 'Falha em Chunking' },
-      teacherReq,
-    ),
-    /Simulated PostgreSQL transaction failure/,
-  );
+  try {
+    await assert.rejects(
+      () => controller.uploadFile(
+        CLASS_A,
+        { originalname: 'falha-chunking.txt', mimetype: 'text/plain', size: buf.length, buffer: buf },
+        { subjectId: SUBJECT_A, title: 'Falha em Chunking' },
+        teacherReq,
+      ),
+      err => err instanceof InternalServerErrorException && /Não foi possível concluir a indexação/.test(err.message),
+    );
+  } finally {
+    sub.unsubscribe();
+  }
 
   const [failedDoc] = [...docs.values()];
   assert.equal(failedDoc.status, 'FAILED');
   assert.match(failedDoc.errorDetail, /Simulated PostgreSQL transaction failure/);
   assert.equal(chunks.length, 0);
   assert.deepEqual(transitions, ['RECEIVED', 'EXTRACTING', 'CHUNKING', 'FAILED']);
+  assert.ok(events.some(e => e.type === 'ingest.failed' && e.status === 'ALERT'));
+});
+
+test('stale in-flight document older than STALE_IN_FLIGHT_MS is reclaimed atomically without 409 deadlock', async () => {
+  const { db, docs, chunks } = makeInMemoryDb();
+  const buf = Buffer.from('A Constituição de 1891 instituiu a República federativa no Brasil.', 'utf8');
+  const hash = computeRagContentHash(buf);
+  const staleDate = new Date(Date.now() - STALE_IN_FLIGHT_MS - 10_000);
+  docs.set(`${CLASS_A}:${SUBJECT_A}:${hash}`, {
+    id: 'doc-stale',
+    classId: CLASS_A,
+    subjectId: SUBJECT_A,
+    title: 'Stale',
+    sourceName: 'stale.txt',
+    mimeType: 'text/plain',
+    contentHash: hash,
+    status: 'EXTRACTING',
+    totalPages: 1,
+    lastProcessedPage: 0,
+    errorDetail: null,
+    createdAt: staleDate,
+    updatedAt: staleDate,
+  });
+
+  const service = new RagIngestService(db);
+  const controller = new RagIngestController(db, { requireClass: async () => {} }, new OfficeTelemetryService(), {}, service);
+  const recovered = await controller.uploadFile(
+    CLASS_A,
+    { originalname: 'stale.txt', mimetype: 'text/plain', size: buf.length, buffer: buf },
+    { subjectId: SUBJECT_A, title: 'Recuperado após crash' },
+    teacherReq,
+  );
+  assert.equal(recovered.status, 'COMPLETED');
+  assert.equal(recovered.documentId, 'doc-stale');
+  assert.equal(chunks.length, 1);
 });
 
 test('searchRagChunks returns only COMPLETED and legacy (documentId=null) chunks within (classId, subjectId)', async () => {

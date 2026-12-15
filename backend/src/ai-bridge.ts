@@ -236,14 +236,16 @@ function officeTraceFromAdkEvent(value: unknown): AdkOfficeTrace[] {
   return stateDelta.office_trace.filter(isAdkOfficeTrace);
 }
 
+export const ADK_SESSION_CLEANUP_TIMEOUT_MS = 5000;
+
 @Injectable()
 export class AiIngestClient {
   private readonly logger = new Logger(AiIngestClient.name);
 
-  private async requestAdk(url: string, init: RequestInit) {
+  private async requestAdk(url: string, init: RequestInit, timeoutOverrideMs?: number) {
     let response: Response;
     try {
-      response = await fetch(url, { ...init, signal: AbortSignal.timeout(70000) });
+      response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutOverrideMs ?? 70000) });
     } catch (error) {
       if (error instanceof Error) {
         throw new AdkUnavailableError('O serviço multimodal está indisponível ou excedeu o tempo limite.');
@@ -343,7 +345,7 @@ export class AiIngestClient {
     } finally {
       if (sessionCreated) {
         try {
-          const del = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
+          const del = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers }, ADK_SESSION_CLEANUP_TIMEOUT_MS);
           await del.body?.cancel();
         } catch {
           // Session cleanup failure should not mask primary result.
@@ -379,8 +381,9 @@ export class AiBridgeController {
     private readonly telemetry: OfficeTelemetryService,
   ) {}
 
-  private async requestAdk(url: string, init: RequestInit) {
-    const timeoutMs = Math.max(15000, Number(process.env.CORTEX_ADK_TIMEOUT_MS ?? 90000) || 90000);
+  private async requestAdk(url: string, init: RequestInit, timeoutOverrideMs?: number) {
+    const defaultTimeoutMs = Math.max(15000, Number(process.env.CORTEX_ADK_TIMEOUT_MS ?? 90000) || 90000);
+    const timeoutMs = timeoutOverrideMs ?? defaultTimeoutMs;
     let response: Response;
     try {
       response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
@@ -493,7 +496,7 @@ export class AiBridgeController {
 
     if (sessionCreated) {
       try {
-        const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers });
+        const deleteResponse = await this.requestAdk(sessionItemUrl, { method: 'DELETE', headers }, ADK_SESSION_CLEANUP_TIMEOUT_MS);
         await deleteResponse.body?.cancel();
       } catch (error) {
         if (failure === undefined) failure = error;
@@ -802,39 +805,93 @@ export class AiBridgeController {
     const gapKind = securityBlocked ? null : (turn.learningGapKind ?? detectStudentGapKind(dto.message));
     const isPedagogicalCheatBlock = blocked && !securityBlocked && gapKind === 'tentativa_cola';
     const safeTopic = topic.replace(/\s+/gu, ' ').trim().slice(0, 200);
-    let learningGapPersisted = false;
-    if (gapKind) {
-      try {
-        await this.db.learningGap.create({
-          data: {
-            classId: subject.classId,
-            subjectId: subject.id,
-            studentId: student.id,
-            reportedById: req.principal.id,
-            kind: gapKind,
-            topic: safeTopic,
-            description: gapKind === 'tentativa_cola'
-              ? 'Tentativa de obter resposta pronta durante o estudo guiado.'
-              : 'Possível erro conceitual identificado durante o estudo guiado.',
-          },
-        });
-        learningGapPersisted = true;
-      } catch (error) {
-        this.logger.warn(`Falha ao registrar LearningGap (${error instanceof Error ? error.message : 'erro'}).`);
-      }
-    }
     const isPartialArt98Scope = chunks.length > 0
       && /\bart(?:igo)?\.?\s*98\b/iu.test(answer)
       && /\bpoder\s+moderador\b/iu.test(answer);
     const abstained = !isPartialArt98Scope
       && /\b(n[aã]o encontrei|n[aã]o disp[oõ]e|fora do acervo|sem respaldo|n[aã]o h[aá] (?:trechos|evid[eê]ncia)|n[aã]o temos)\b/i.test(answer);
-    const pedagogicalStatus: StudentStudyTelemetryMetadata['pedagogicalStatus'] = blocked
-      ? 'blocked'
-      : isGreetingOrMeta
-        ? 'answered'
-        : chunks.length === 0 || abstained
-          ? 'evidence_missing'
-          : 'answered';
+    const shouldPersistStudyRecord = !securityBlocked
+      && (!blocked || isPedagogicalCheatBlock)
+      && !isGreetingOrMeta
+      && ((chunks.length > 0 && !abstained) || Boolean(gapKind));
+    const repeatedDoubt = history.some(item => item.role === 'user')
+      && /\b(n[aã]o entendi|ainda n[aã]o|de novo|novamente|continua com d[uú]vida)\b/iu.test(dto.message);
+    const signalType = gapKind || (repeatedDoubt ? 'duvida_recorrente' : 'progresso');
+    const gapToPersist = gapKind
+      ? {
+        kind: gapKind,
+        description: gapKind === 'tentativa_cola'
+          ? 'Tentativa de obter resposta pronta durante o estudo guiado.'
+          : 'Possível erro conceitual identificado durante o estudo guiado.',
+      }
+      : shouldPersistStudyRecord && signalType === 'duvida_recorrente'
+        ? {
+          kind: 'duvida_recorrente' as const,
+          description: 'Dúvida recorrente identificada durante o estudo guiado.',
+        }
+        : null;
+    const structuredSummary = signalType === 'tentativa_cola'
+      ? `Pedido de resposta pronta relacionado a ${safeTopic}; reforçar estratégias de resolução e autoria.`
+      : signalType === 'erro_conceitual'
+        ? `Sinal de possível confusão conceitual em ${safeTopic}; revisar o passo relacionado antes de avançar.`
+        : signalType === 'duvida_recorrente'
+          ? `Dúvida sobre ${safeTopic} retomada; verificar a compreensão com um exemplo guiado.`
+          : `Orientação baseada no acervo sobre ${safeTopic}; a compreensão ainda requer verificação pedagógica.`;
+
+    let learningGapPersisted = false;
+    let studyRecordFailed = false;
+    if (gapToPersist || shouldPersistStudyRecord) {
+      const executePersistence = async (writer: Pick<PrismaService, 'learningGap' | 'studentStudyRecord'>) => {
+        if (gapToPersist) {
+          await writer.learningGap.create({
+            data: {
+              classId: subject.classId,
+              subjectId: subject.id,
+              studentId: student.id,
+              reportedById: req.principal.id,
+              kind: gapToPersist.kind,
+              topic: safeTopic,
+              description: gapToPersist.description,
+            },
+          });
+        }
+        if (shouldPersistStudyRecord) {
+          await writer.studentStudyRecord.create({
+            data: {
+              studentId: student.id,
+              classId: subject.classId,
+              subjectId: subject.id,
+              topic: safeTopic,
+              signalType,
+              structuredSummary,
+              rawQuestion: dto.message,
+              rawAnswer: answer,
+            },
+          });
+        }
+      };
+      try {
+        if (typeof this.db.$transaction === 'function') {
+          await this.db.$transaction(async tx => executePersistence(tx));
+        } else {
+          await executePersistence(this.db);
+        }
+        learningGapPersisted = Boolean(gapToPersist);
+      } catch (error) {
+        studyRecordFailed = shouldPersistStudyRecord;
+        this.logger.warn(`Falha ao persistir registro pedagógico/lacuna (${error instanceof Error ? error.message : 'erro'}).`);
+      }
+    }
+
+    const pedagogicalStatus: StudentStudyTelemetryMetadata['pedagogicalStatus'] = studyRecordFailed
+      ? 'failed'
+      : blocked
+        ? 'blocked'
+        : isGreetingOrMeta
+          ? 'answered'
+          : chunks.length === 0 || abstained
+            ? 'evidence_missing'
+            : 'answered';
     const metadata = {
       ...telemetryContext,
       pedagogicalStatus,
@@ -853,62 +910,18 @@ export class AiBridgeController {
         metadata,
       });
     }
-    if (!securityBlocked && (!blocked || isPedagogicalCheatBlock) && !isGreetingOrMeta && ((chunks.length > 0 && !abstained) || Boolean(gapKind))) {
-      const repeatedDoubt = history.some(item => item.role === 'user')
-        && /\b(n[aã]o entendi|ainda n[aã]o|de novo|novamente|continua com d[uú]vida)\b/iu.test(dto.message);
-      const signalType = gapKind
-        || (repeatedDoubt ? 'duvida_recorrente' : 'progresso');
-      if (!gapKind && signalType === 'duvida_recorrente') {
-        try {
-          await this.db.learningGap.create({
-            data: {
-              classId: subject.classId,
-              subjectId: subject.id,
-              studentId: student.id,
-              reportedById: req.principal.id,
-              kind: 'duvida_recorrente',
-              topic: safeTopic,
-              description: 'Dúvida recorrente identificada durante o estudo guiado.',
-            },
-          });
-        } catch (error) {
-          this.logger.warn(`Falha ao sincronizar LearningGap recorrente (${error instanceof Error ? error.message : 'erro'}).`);
-        }
-      }
-      const structuredSummary = signalType === 'tentativa_cola'
-        ? `Pedido de resposta pronta relacionado a ${safeTopic}; reforçar estratégias de resolução e autoria.`
-        : signalType === 'erro_conceitual'
-          ? `Sinal de possível confusão conceitual em ${safeTopic}; revisar o passo relacionado antes de avançar.`
-          : signalType === 'duvida_recorrente'
-            ? `Dúvida sobre ${safeTopic} retomada; verificar a compreensão com um exemplo guiado.`
-            : `Orientação baseada no acervo sobre ${safeTopic}; a compreensão ainda requer verificação pedagógica.`;
-      try {
-        await this.db.studentStudyRecord.create({
-          data: {
-            studentId: student.id,
-            classId: subject.classId,
-            subjectId: subject.id,
-            topic: safeTopic,
-            signalType,
-            structuredSummary,
-            rawQuestion: dto.message,
-            rawAnswer: answer,
-          },
-        });
-      } catch (error) {
-        this.telemetry.publish(subject.classId, {
-          type: 'student.study.failed',
-          runId,
-          subjectId: subject.id,
-          room: 'customer',
-          status: 'FAILED',
-          details: 'A resposta foi gerada, mas o registro pedagógico não foi persistido.',
-          timestamp: timestamp(),
-          origin: 'student_portal',
-          metadata: { ...metadata, pedagogicalStatus: 'failed' },
-        });
-        throw error;
-      }
+    if (studyRecordFailed) {
+      this.telemetry.publish(subject.classId, {
+        type: 'student.study.failed',
+        runId,
+        subjectId: subject.id,
+        room: 'customer',
+        status: 'FAILED',
+        details: 'A resposta foi gerada, mas o registro pedagógico não foi persistido.',
+        timestamp: timestamp(),
+        origin: 'student_portal',
+        metadata: { ...metadata, pedagogicalStatus: 'failed' },
+      });
     }
     this.telemetry.publish(subject.classId, {
       type: blocked ? 'student.study.blocked' : 'student.study.completed',

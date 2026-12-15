@@ -4,7 +4,9 @@ import {
   ConflictException,
   Controller,
   Get,
+  HttpException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
   Optional,
   Param,
@@ -209,6 +211,8 @@ export const ALLOWED_RAG_TRANSITIONS: Record<RagDocumentStatus, RagDocumentStatu
   [RagDocumentStatus.FAILED]: [RagDocumentStatus.RECEIVED],
 };
 
+export const STALE_IN_FLIGHT_MS = 5 * 60 * 1000;
+
 const IN_FLIGHT_RAG_STATUSES = new Set<RagDocumentStatus>([
   RagDocumentStatus.RECEIVED,
   RagDocumentStatus.EXTRACTING,
@@ -253,13 +257,23 @@ export class RagIngestService {
       return { deduplicated: true as const, document: existing };
     }
 
-    if (existing && IN_FLIGHT_RAG_STATUSES.has(existing.status)) {
+    const isInFlight = Boolean(existing && IN_FLIGHT_RAG_STATUSES.has(existing.status));
+    const updatedAtMs = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+    const isStaleInFlight = Boolean(
+      isInFlight && Number.isFinite(updatedAtMs) && updatedAtMs > 0 && (Date.now() - updatedAtMs) >= STALE_IN_FLIGHT_MS,
+    );
+
+    if (isInFlight && !isStaleInFlight) {
       throw new ConflictException('Este material já está em processamento para esta disciplina. Aguarde a conclusão antes de reenviar.');
     }
 
     if (existing) {
       const claimed = await this.db.ragDocument.updateMany({
-        where: { id: existing.id, status: existing.status },
+        where: {
+          id: existing.id,
+          status: existing.status,
+          ...(isStaleInFlight ? { updatedAt: existing.updatedAt } : {}),
+        },
         data: {
           title: input.title,
           sourceName: input.sourceName,
@@ -456,16 +470,30 @@ export class RagIngestController {
       throw new BadRequestException('O conteúdo não contém texto para indexar.');
     }
 
-    const created = await this.ingestService.commitChunksAndComplete({
-      documentId: document.id,
-      classId,
-      subjectId: dto.subjectId,
-      title: dto.title,
-      sourceName: dto.sourceName,
-      chunks,
-      pageCount: 1,
-      ingestMode: 'deterministic',
-    });
+    let created;
+    try {
+      created = await this.ingestService.commitChunksAndComplete({
+        documentId: document.id,
+        classId,
+        subjectId: dto.subjectId,
+        title: dto.title,
+        sourceName: dto.sourceName,
+        chunks,
+        pageCount: 1,
+        ingestMode: 'deterministic',
+      });
+    } catch (error) {
+      this.telemetry.publish(classId, {
+        type: 'ingest.failed',
+        runId,
+        room: 'ingest',
+        status: 'ALERT',
+        details: `Falha ao persistir trechos de ${dto.title}`,
+        timestamp: new Date().toISOString(),
+      });
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException('Não foi possível concluir a indexação do material. Tente novamente.');
+    }
 
     const summary = buildIngestSummary(dto.content, dto.title);
     const suggestedQuestion = buildSuggestedQuestion(dto.title, dto.content);
@@ -708,16 +736,30 @@ export class RagIngestController {
       throw new BadRequestException('O arquivo não contém texto ou conteúdo visual legível para indexar.');
     }
 
-    const saved = await this.ingestService.commitChunksAndComplete({
-      documentId: document.id,
-      classId,
-      subjectId: dto.subjectId,
-      title,
-      sourceName,
-      chunks,
-      pageCount,
-      ingestMode,
-    });
+    let saved;
+    try {
+      saved = await this.ingestService.commitChunksAndComplete({
+        documentId: document.id,
+        classId,
+        subjectId: dto.subjectId,
+        title,
+        sourceName,
+        chunks,
+        pageCount,
+        ingestMode,
+      });
+    } catch (error) {
+      this.telemetry.publish(classId, {
+        type: 'ingest.failed',
+        runId,
+        room: 'ingest',
+        status: 'ALERT',
+        details: `Falha ao persistir trechos de ${originalName}`,
+        timestamp: new Date().toISOString(),
+      });
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException('Não foi possível concluir a indexação do material. Tente novamente.');
+    }
     const summary = buildIngestSummary(boundedText, title);
     const suggestedQuestion = buildSuggestedQuestion(title, boundedText);
 
