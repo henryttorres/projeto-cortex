@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
-import FormattedChatText, { PARALLEL_TRANSLATION_SELECTOR } from './FormattedChatText';
+import FormattedChatText, { CanonicalText, useBubbleContainerScrubber } from './FormattedChatText';
 import { NotebookLmSpaceData, OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 import OfficePixelCanvas from './OfficePixelCanvas';
 import {
@@ -612,17 +612,7 @@ export default function CortexOffice({
     }
   }, []);
 
-  useEffect(() => {
-    const container = chatMessagesRef.current;
-    if (!container || typeof MutationObserver === 'undefined') return;
-    const scrub = () => {
-      container.querySelectorAll(PARALLEL_TRANSLATION_SELECTOR).forEach(node => node.remove());
-    };
-    scrub();
-    const observer = new MutationObserver(() => scrub());
-    observer.observe(container, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [chatMessages, hudTab]);
+  useBubbleContainerScrubber(chatMessagesRef, [chatMessages, hudTab]);
 
   useEffect(() => {
     setEvents([]);
@@ -1682,41 +1672,47 @@ export default function CortexOffice({
                   const engineSwitchNotice = buildEngineSwitchNotice(message);
                   return <article
                   className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''} notranslate`}
+                  data-cortex-bubble="1"
                   translate="no"
                   data-no-translate="true"
                   data-immersive-translate-walked="true"
                   data-immersive-translate-effect="excluded"
                   key={`${message.role}-${index}`}
                 >
-                  <div className="office-chat__message-head">
+                  <div className="office-chat__message-head" data-cortex-slot="head">
                     <div>
-                      <strong>{message.role === 'user' ? 'Você' : (message.agentLabel || 'Escritório Cortéx')}</strong>
-                      {message.agentNote && <span className="office-chat__agent-note">{message.agentNote}</span>}
+                      <CanonicalText
+                        as="strong"
+                        text={message.role === 'user' ? 'Você' : (message.agentLabel || 'Escritório Cortéx')}
+                      />
+                      {message.agentNote && (
+                        <CanonicalText className="office-chat__agent-note" text={message.agentNote} />
+                      )}
                     </div>
                     {message.role === 'assistant' && (
                       message.ingestCard
-                        ? <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
-                          {message.ingestCard.ingestMode === 'multimodal_ai'
+                        ? <CanonicalText
+                          className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}
+                          text={message.ingestCard.ingestMode === 'multimodal_ai'
                             ? `Receptor Data · ${message.ingestCard.modelUsed}`
                             : message.ingestCard.ingestMode === 'local_condensed'
                               ? `IA Local · ${message.ingestCard.modelUsed.replace(/^ollama_chat\//, '')}`
                               : 'Extração rápida · 0 tokens'}
-                        </span>
+                        />
                         : message.local
-                          ? <span className="office-source-badge office-source-badge--local-route">Recepção</span>
-                          : <span className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}>
-                            {aiSourceLabel(message.source)}
-                          </span>
+                          ? <CanonicalText className="office-source-badge office-source-badge--local-route" text="Recepção" />
+                          : <CanonicalText
+                            className={`office-source-badge office-source-badge--${aiSourceTone(message.source)}`}
+                            text={aiSourceLabel(message.source)}
+                          />
                     )}
                   </div>
                   {engineSwitchNotice && (
-                    <p
+                    <CanonicalText
+                      as="p"
+                      slot="notice"
                       className="office-chat__engine-notice notranslate"
-                      data-testid="engine-switch-notice"
-                      translate="no"
-                      data-no-translate="true"
-                      data-immersive-translate-walked="true"
-                      data-immersive-translate-effect="excluded"
+                      testId="engine-switch-notice"
                       style={{
                         margin: '0.35rem 0',
                         padding: '0.35rem 0.55rem',
@@ -1727,13 +1723,12 @@ export default function CortexOffice({
                         fontSize: '0.72rem',
                         lineHeight: 1.35,
                       }}
-                    >
-                      {engineSwitchNotice}
-                    </p>
+                      text={engineSwitchNotice}
+                    />
                   )}
-                  <FormattedChatText text={message.text} />
+                  <FormattedChatText text={message.text} slot="body" />
                   {message.ingestCard && (
-                    <div className="office-ingest-card__body">
+                    <div className="office-ingest-card__body" data-cortex-slot="ingest">
                       {message.ingestCard.summary && (
                         <p className="office-ingest-card__summary">{message.ingestCard.summary}</p>
                       )}

@@ -1,6 +1,6 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api';
-import FormattedChatText from './FormattedChatText';
+import FormattedChatText, { CanonicalText, useBubbleContainerScrubber } from './FormattedChatText';
 import NotebookLmSpace, { NotebookLmSpaceData, OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 
 type Subject = { id: string; name: string; notebookLmUrl?: string | null; customNotebookLmUrl?: string | null };
@@ -98,6 +98,8 @@ export default function AiPanel({
   const [diagnosis, setDiagnosis] = useState<Diagnosis>(null);
   const [question, setQuestion] = useState('');
   const [response, setResponse] = useState<AssistantResponse | null>(null);
+  const answerRef = useRef<HTMLDivElement>(null);
+  useBubbleContainerScrubber(answerRef, [response]);
   const [title, setTitle] = useState('');
   const [sourceName, setSourceName] = useState('');
   const [content, setContent] = useState('');
@@ -353,26 +355,30 @@ export default function AiPanel({
           <div className="field"><label htmlFor="ai-question">Como posso ajudar?</label><textarea id="ai-question" required minLength={3} maxLength={4000} rows={4} value={question} onChange={event => setQuestion(event.target.value)} /></div>
           <button className="button button--primary" disabled={saving || loading}>{saving ? 'Consultando…' : 'Consultar assistente'}</button>
         </form>
+        <div ref={answerRef}>
         {response && <article
+          data-cortex-bubble="1"
           className="ai-answer notranslate"
           translate="no"
           data-no-translate="true"
           data-immersive-translate-walked="true"
           data-immersive-translate-effect="excluded"
         >
-          <div className="ai-answer__head">
-            <h4>Resposta sugerida para revisão docente</h4>
-            <span className={`office-source-badge office-source-badge--${aiSourceTone(response)}`}>
-              {aiSourceLabel(response)}
-            </span>
+          <div className="ai-answer__head" data-cortex-slot="head">
+            <CanonicalText as="h4" text="Resposta sugerida para revisão docente" />
+            <CanonicalText
+              className={`office-source-badge office-source-badge--${aiSourceTone(response)}`}
+              text={aiSourceLabel(response)}
+            />
           </div>
-          <FormattedChatText text={response.answer} />
+          <FormattedChatText text={response.answer} slot="body" />
           {response.citations.length > 0
-            ? <div><h4>Trechos consultados</h4><ul>{Array.from(new Map(response.citations.map(citation => [citation.id, citation])).values()).map(citation => <li key={citation.id}>
+            ? <div data-cortex-slot="citations"><h4>Trechos consultados</h4><ul>{Array.from(new Map(response.citations.map(citation => [citation.id, citation])).values()).map(citation => <li key={citation.id}>
               <span>{citation.title} · {citation.sourceName} · trecho {citation.chunkIndex + 1}</span> <code>{citation.id}</code>
             </li>)}</ul></div>
-            : <p className="ai-panel__note">Nenhuma citação do acervo foi encontrada; confirme as afirmações em fontes confiáveis antes de usar.</p>}
+            : <p data-cortex-slot="citations" className="ai-panel__note">Nenhuma citação do acervo foi encontrada; confirme as afirmações em fontes confiáveis antes de usar.</p>}
         </article>}
+        </div>
       </section>
 
       <section className="ai-card ai-card--workspace">

@@ -1,5 +1,6 @@
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api';
+import FormattedChatText, { CanonicalText, useBubbleContainerScrubber } from './FormattedChatText';
 import { BubbleMessage, resolveKnowledgeBubbles } from './office-knowledge-bubbles';
 import OfficePixelCanvas from './OfficePixelCanvas';
 
@@ -59,13 +60,6 @@ function dedupeCitations(citations?: Citation[]): Citation[] {
   });
 }
 
-function renderRich(text: string, hasFooterCitations = false): ReactNode[] {
-  return stripCitationArtifacts(text, hasFooterCitations).split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) =>
-    part.startsWith('**') && part.endsWith('**') && part.length > 4
-      ? <strong key={index}>{part.slice(2, -2)}</strong>
-      : <span key={index}>{part}</span>);
-}
-
 export default function StudentStudyView() {
   const [subjects, setSubjects] = useState<StudySubject[]>([]);
   const [subjectId, setSubjectId] = useState('');
@@ -77,7 +71,9 @@ export default function StudentStudyView() {
   const [notice, setNotice] = useState('');
   const [showStudyStage, setShowStudyStage] = useState(true);
   const endRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
   const requestRef = useRef(0);
+  useBubbleContainerScrubber(chatRef, [messages]);
 
   const fail = useCallback((err: unknown) => {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) { setError(SESSION_MESSAGE); return; }
@@ -184,6 +180,7 @@ export default function StudentStudyView() {
     </div>}
 
     <div
+      ref={chatRef}
       className="student-study__chat notranslate"
       translate="no"
       data-no-translate="true"
@@ -198,15 +195,23 @@ export default function StudentStudyView() {
         const uniqueCitations = message.role === 'assistant' ? dedupeCitations(message.citations) : [];
         return <article
           key={index}
+          data-cortex-bubble="1"
           className={`student-study__msg student-study__msg--${message.role} notranslate`}
           translate="no"
           data-no-translate="true"
           data-immersive-translate-walked="true"
           data-immersive-translate-effect="excluded"
         >
-          <p>{renderRich(message.text, uniqueCitations.length > 0)}</p>
-          {uniqueCitations.length > 0 && <div className="student-study__sources">
-            {uniqueCitations.map(citation => <span key={citation.id} className="student-study__pill" title={`${citation.title} · ${citation.sourceName}`}>Fonte verificada #{citation.id.slice(0, 8)}</span>)}
+          <FormattedChatText text={stripCitationArtifacts(message.text, uniqueCitations.length > 0)} slot="body" />
+          {uniqueCitations.length > 0 && <div className="student-study__sources" data-cortex-slot="sources">
+            {uniqueCitations.map(citation => (
+              <CanonicalText
+                key={citation.id}
+                className="student-study__pill"
+                title={`${citation.title} · ${citation.sourceName}`}
+                text={`Fonte verificada #${citation.id.slice(0, 8)}`}
+              />
+            ))}
           </div>}
         </article>;
       })}
