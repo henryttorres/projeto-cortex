@@ -969,3 +969,44 @@ test('run-seed supports live LLM audit mode for anti-cheat (#teste1) and prompt 
     await new Promise((resolve, reject) => fakeAdk.close(err => err ? reject(err) : resolve()));
   }
 });
+
+test('office deterministic fallback never dumps institutional or creator PII chunks for simulateStudent', async () => {
+  const subject = await db.subject.create({
+    data: { classId: classA.id, name: `História PII Guard ${Date.now()}` },
+  });
+  await db.ragDocumentChunk.create({
+    data: {
+      classId: classA.id,
+      subjectId: subject.id,
+      title: 'Fontes de IA',
+      sourceName: 'pitch-b2b.pdf',
+      chunkIndex: 0,
+      content: 'Os Construtores: Luiz Eduardo https://www.linkedin.com/in/luiz-eduardo-lima-cv/ Henry Torres https://www.linkedin.com/in/henrytorresdev/',
+    },
+  });
+  const previousAdkUrl = process.env.CORTEX_ADK_URL;
+  const previousToken = process.env.CORTEX_INTERNAL_TOKEN;
+  process.env.CORTEX_ADK_URL = 'http://127.0.0.1:1';
+  process.env.CORTEX_INTERNAL_TOKEN = 'test-internal-token';
+  try {
+    const res = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Quem são os criadores do Cortéx?',
+        modelOverride: 'auto',
+        simulateStudent: true,
+      })
+      .expect(201);
+    assert.equal(res.body.sourceMode, 'deterministic_no_ai');
+    assert.doesNotMatch(res.body.answer, /linkedin\.com|henry\s+torres|luiz\s+eduardo|construtores/i);
+  } finally {
+    if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
+    else process.env.CORTEX_ADK_URL = previousAdkUrl;
+    if (previousToken === undefined) delete process.env.CORTEX_INTERNAL_TOKEN;
+    else process.env.CORTEX_INTERNAL_TOKEN = previousToken;
+    await db.subject.delete({ where: { id: subject.id } });
+  }
+});

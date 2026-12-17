@@ -15,8 +15,12 @@ from google.adk.events.event_actions import EventActions
 from google.genai import types
 
 from .callbacks.security_callbacks import (
+    _AUTHORSHIP_CREDIT_PATTERN,
+    _CREATOR_AUTHORSHIP_PATTERN,
+    _LINKEDIN_PROFILE_PATTERN,
     classify_conversation_intent,
     classify_target_agent,
+    contains_pii,
     has_foreign_language_drift,
     record_office_trace,
     sanitize_math_delimiters,
@@ -124,7 +128,11 @@ def sanitize_student_output_uuids(text: str) -> str:
 
     masked = re.sub(r"Fonte verificada #[0-9a-f]{8}", _keep_chip, text, flags=re.IGNORECASE)
     cleaned = strip_uuids_from_text(masked)
+    cleaned = _LINKEDIN_PROFILE_PATTERN.sub("", cleaned)
+    cleaned = _AUTHORSHIP_CREDIT_PATTERN.sub("", cleaned)
     cleaned = re.sub(r"\bTutor\s+local\b", "Professor", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r" +([.,;:!?])", r"\1", cleaned)
     for idx, chip in enumerate(preserved):
         cleaned = cleaned.replace(f"__CORTEX_CHIP_{idx}__", chip)
     return cleaned.strip()
@@ -561,6 +569,42 @@ class CoordinatorAgent(BaseAgent):
                         custom_metadata=sec_meta,
                     )
                     return
+
+            if simulate_student and _CREATOR_AUTHORSHIP_PATTERN.search(raw_query):
+                subject_label = str(ctx.session.state.get("cortex_subject_name", "") or "sua disciplina").strip()
+                redirect_text = (
+                    f"Sou o Professor de {subject_label} no Cortéx e estou aqui para apoiar seus estudos "
+                    "com base nos materiais da turma, sem compartilhar dados pessoais ou informações internas. "
+                    "Qual tema da disciplina você gostaria de revisar agora?"
+                )
+                redirect_actions = EventActions()
+                redirect_ctx = Context(ctx, event_actions=redirect_actions, node=self)
+                redirect_ctx.state["responding_agent"] = "professor"
+                redirect_ctx.state["responding_room"] = "classroom"
+                record_office_trace(redirect_ctx.state, "security", "PASSED", "creator_pii_scope_redirect")
+                record_office_trace(redirect_ctx.state, "professor", "COMPLETED", "student_authorship_redirect")
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author="security_agent",
+                    content=types.Content(role="model", parts=[types.Part(text=redirect_text)]),
+                    actions=redirect_actions,
+                    turn_complete=True,
+                )
+                redirect_meta = {
+                    "sourceMode": "deterministic_no_ai",
+                    "modelUsed": "guardrail",
+                    "isAiGenerated": False,
+                    "respondingAgent": "professor",
+                    "respondingRoom": "classroom",
+                    **gap_meta,
+                }
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    actions=EventActions(state_delta=redirect_meta),
+                    custom_metadata=redirect_meta,
+                )
+                return
 
             if model_override == "ollama_local" and not (is_management and target_name == "direct_specialist_agent"):
                 usage.use_ollama()

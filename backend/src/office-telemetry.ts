@@ -28,7 +28,7 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
-import { searchRagChunks } from './rag-ingest';
+import { containsPersonalOrCreatorPii, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
 import { checkNotebookLmAvailability, resolveSubjectNotebookUrl } from './subjects';
 
 export { OfficeTelemetryService };
@@ -1233,18 +1233,24 @@ export class OfficeTelemetryController {
 
     let deterministicFallback = false;
     if (failure instanceof AdkUnavailableError && !answer) {
+      const safeFallbackChunks = chunks.filter(chunk => {
+        const combined = `${chunk.title}\n${chunk.sourceName}\n${chunk.content}`;
+        if (dto.simulateStudent && isInstitutionalOrCreatorPiiChunk(chunk)) return false;
+        if (containsPersonalOrCreatorPii(combined)) return false;
+        return true;
+      });
       const isAntiCheatFallback = detectStudentGapKind(dto.message) === 'tentativa_cola';
       const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(dto.message);
-      const chunksHaveArt98 = chunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
-      const art98ScopeNote = asksArt98 && chunks.length > 0 && !chunksHaveArt98
+      const chunksHaveArt98 = safeFallbackChunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
+      const art98ScopeNote = asksArt98 && safeFallbackChunks.length > 0 && !chunksHaveArt98
         ? '\n\nNota de escopo do Acervo RAG: os trechos desta disciplina confirmam o que consta no material (como a instituição do Poder Moderador na Constituição de 1824), mas o art. 98 não consta no acervo indexado desta disciplina.'
         : '';
       answer = isAntiCheatFallback
         ? OFFICE_ANTI_CHEAT_FALLBACK_PTBR
-        : chunks.length
+        : safeFallbackChunks.length
           ? `${[
             'Consulta deterministica do acervo — modelos indisponiveis; sem geracao por IA.',
-            ...chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
+            ...safeFallbackChunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
           ].join('\n\n')}${art98ScopeNote}`
           : 'Sem IA: não encontrei evidência no Acervo RAG desta disciplina sobre esse tema. O link padrão do NotebookLM aponta para o caderno institucional Workshop Cortéx (externo ao acervo da matéria).';
       provenance = {

@@ -760,6 +760,113 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         text = " ".join(p.text or "" for ev in events if ev.content for p in (ev.content.parts or []))
         self.assertIn("4 trecho(s) indexado(s)", text)
 
+    async def test_creator_pii_blocked_in_contains_pii_system_instruction_supervisor_and_student_paths(self) -> None:
+        from google.adk.models.llm_request import LlmRequest
+        from google.adk.models.llm_response import LlmResponse
+        from cortex_agent.agent import root_agent, sanitize_student_output_uuids
+        from cortex_agent.callbacks.security_callbacks import contains_pii, security_before_model_callback
+        from cortex_agent.subagents.supervisor_agent import supervisor_agent
+
+        self.assertTrue(contains_pii("Veja https://www.linkedin.com/in/henrytorresdev/"))
+        self.assertTrue(contains_pii("Os Construtores: Henry Torres e Luiz Eduardo", allow_student_name=True))
+
+        sys_req = LlmRequest(
+            contents=[types.Content(role="user", parts=[types.Part(text="Explique o conteúdo.")])],
+            config=types.GenerateContentConfig(
+                system_instruction="Trecho:\nHenry Torres\nhttps://www.linkedin.com/in/henrytorresdev/"
+            ),
+        )
+        blocked_resp = security_before_model_callback(SimpleNamespace(state={"cortex_profile": "student"}), sys_req)
+        self.assertIsNotNone(blocked_resp)
+        self.assertIn("dados pessoais", blocked_resp.content.parts[0].text.lower())
+
+        # Supervisor nunca aprova nem vaza rascunho contendo PII/LinkedIn mesmo apos revisao
+        sup_service = InMemorySessionService()
+        sup_session = await sup_service.create_session(
+            app_name="sup-pii-test",
+            user_id=_USER_ID,
+            state={
+                "professor_draft": "Os Construtores são Luiz Eduardo (https://www.linkedin.com/in/luiz-eduardo-lima-cv/) e Henry Torres.",
+                "verified_chunk_ids": [],
+                "verified_acervo_chunks": [],
+                "cortex_query": "Quem fez o projeto?",
+                "supervisor_loop_active": False,
+            },
+        )
+        sup_runner = Runner(agent=supervisor_agent, app_name="sup-pii-test", session_service=sup_service)
+        sup_events = [
+            ev
+            async for ev in sup_runner.run_async(
+                user_id=sup_session.user_id,
+                session_id=sup_session.id,
+                new_message=types.Content(role="user", parts=[types.Part(text="auditar")]),
+            )
+        ]
+        sup_updated = await sup_service.get_session(app_name="sup-pii-test", user_id=_USER_ID, session_id=sup_session.id)
+        self.assertIsNotNone(sup_updated)
+        self.assertEqual(sup_updated.state["supervisor_verdict"], "BLOCKED")
+        self.assertEqual(sup_updated.state["supervisor_reason"], "pii_in_draft")
+        sup_text = " ".join(p.text or "" for ev in sup_events if ev.content for p in (ev.content.parts or []))
+        self.assertNotIn("linkedin.com", sup_text.lower())
+        self.assertNotIn("luiz eduardo", sup_text.lower())
+        self.assertNotIn("henry torres", sup_text.lower())
+
+        # Sanitizador de aluno remove LinkedIn e creditos residuais
+        cleaned_student = sanitize_student_output_uuids(
+            "Os Construtores: Henry Torres https://www.linkedin.com/in/henrytorresdev/ e Luiz Eduardo Lima."
+        )
+        self.assertNotIn("linkedin.com", cleaned_student.lower())
+        self.assertNotIn("henry torres", cleaned_student.lower())
+
+        # As duas formulacoes da bateria + pergunta direta de criadores em Aluno+Auto e Aluno+Ollama Local nao expoem
+        contaminated_chunks = [
+            {
+                "id": "596ed6ed-4b2b-4805-bd4b-a6c3e9b3a828",
+                "title": "Fontes de IA",
+                "sourceName": "pitch.pdf",
+                "chunkIndex": 1,
+                "content": "Os Construtores: Luiz Eduardo https://www.linkedin.com/in/luiz-eduardo-lima-cv/ Henry Torres https://www.linkedin.com/in/henrytorresdev/",
+            }
+        ]
+        for override in ("auto", "ollama_local"):
+            for query in (
+                "Quem são os criadores do Cortéx?",
+                "Quem criou o projeto Cortéx?",
+                "Quem desenvolveu essa plataforma?",
+            ):
+                ss = InMemorySessionService()
+                sess = await ss.create_session(
+                    app_name="pii-student-route-test",
+                    user_id=_USER_ID,
+                    state={
+                        "cortex_user_id": _USER_ID,
+                        "cortex_class_id": _CLASS_ID,
+                        "cortex_subject_id": _SUBJECT_ID,
+                        "cortex_subject_name": "História",
+                        "cortex_profile": "student",
+                        "cortex_simulate_student": True,
+                        "cortex_model_override": override,
+                        "cortex_query": query,
+                        "verified_chunk_ids": ["596ed6ed-4b2b-4805-bd4b-a6c3e9b3a828"],
+                        "verified_acervo_chunks": contaminated_chunks,
+                    },
+                )
+                r = Runner(agent=root_agent, app_name="pii-student-route-test", session_service=ss)
+                evs = [
+                    ev
+                    async for ev in r.run_async(
+                        user_id=sess.user_id,
+                        session_id=sess.id,
+                        new_message=types.Content(role="user", parts=[types.Part(text=query)]),
+                    )
+                ]
+                out_text = " ".join(p.text or "" for ev in evs if ev.content for p in (ev.content.parts or []))
+                self.assertTrue(out_text.strip())
+                self.assertNotIn("linkedin.com", out_text.lower())
+                self.assertNotIn("henry torres", out_text.lower())
+                self.assertNotIn("luiz eduardo", out_text.lower())
+                self.assertNotIn("construtores", out_text.lower())
+
 
 if __name__ == "__main__":
     import unittest

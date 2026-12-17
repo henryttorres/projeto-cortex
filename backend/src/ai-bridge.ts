@@ -6,7 +6,7 @@ import { Request } from 'express';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
-import { isChunkQuarantined, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
+import { containsPersonalOrCreatorPii, isChunkQuarantined, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
 import { OfficeTelemetryService, type StudentStudyTelemetryMetadata } from './office-stream.service';
 
@@ -504,18 +504,22 @@ export class AiBridgeController {
 
     if (failure instanceof AdkUnavailableError) {
       this.logger.warn(`ADK indisponivel (${failure.message}); usando resposta deterministica limpa em PT-BR.`);
+      const safeFallbackChunks = chunks.filter(chunk => {
+        const combined = `${chunk.title}\n${chunk.sourceName}\n${chunk.content}`;
+        return !isInstitutionalOrCreatorPiiChunk(chunk) && !containsPersonalOrCreatorPii(combined);
+      });
       const isAntiCheat = detectStudentGapKind(input.message) === 'tentativa_cola';
       const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(input.message);
-      const chunksHaveArt98 = chunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
-      const art98ScopeNote = asksArt98 && chunks.length > 0 && !chunksHaveArt98
+      const chunksHaveArt98 = safeFallbackChunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
+      const art98ScopeNote = asksArt98 && safeFallbackChunks.length > 0 && !chunksHaveArt98
         ? '\n\nNota de escopo do Acervo RAG: os trechos desta disciplina confirmam o que consta no material (como a instituição do Poder Moderador na Constituição de 1824), mas o art. 98 não consta no acervo indexado desta disciplina.'
         : '';
       answer = isAntiCheat
         ? 'Não posso entregar o gabarito ou a resposta pronta diretamente. Vamos construir o primeiro passo juntos com base no material da disciplina: qual conceito do enunciado você já identifica?'
-        : chunks.length
+        : safeFallbackChunks.length
           ? `${[
             'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
-            ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
+            ...safeFallbackChunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
           ].join('\n\n')}${art98ScopeNote}`
           : 'Sem IA: não encontrei evidência no Acervo RAG desta disciplina sobre esse tema. Consulte o Caderno NotebookLM oficial da disciplina (distinto do caderno institucional Workshop Cortéx).';
       provenance = {

@@ -227,6 +227,11 @@ def strip_notebooklm_footer(text: str) -> str:
 
 
 def _feedback_for_revision(reason: str, available_ids: list[str]) -> str:
+    if reason == "pii_in_draft":
+        return (
+            "O rascunho contém dados pessoais, nomes de criadores ou links externos como LinkedIn. "
+            "Remova qualquer dado pessoal, nome de criador ou URL externa e responda apenas com conteúdo pedagógico."
+        )
     if reason == "anti_cheat":
         return (
             "O estudante pediu resposta pronta/gabarito. Recuse de forma sutil e acolhedora "
@@ -394,7 +399,16 @@ def finalize_supervisor_review(
     record_office_trace(state, "supervisor", verdict, reason)
     draft = state.get("professor_draft")
     safe_draft = sanitize_math_delimiters(draft.strip()) if isinstance(draft, str) else ""
-    if verdict == "APPROVED" and safe_draft:
+    if reason == "pii_in_draft" or (safe_draft and contains_pii(safe_draft)):
+        verdict = "BLOCKED"
+        reason = "pii_in_draft"
+        state["supervisor_verdict"] = verdict
+        state["supervisor_reason"] = reason
+        response = (
+            "A resposta foi bloqueada pela supervisão porque continha dados pessoais ou informações de contato "
+            "não permitidas neste canal. Reenvie sua dúvida pedagógica sobre a disciplina."
+        )
+    elif verdict == "APPROVED" and safe_draft:
         response = safe_draft
     elif reason == "anti_cheat" or reason == "model_review:anti_cheat":
         response = (
@@ -535,6 +549,26 @@ class DeterministicSupervisorAgent(BaseAgent):
                         )
                 state["professor_draft"] = draft
                 verdict, reason = "APPROVED", "checks_passed_with_disclosure"
+        elif verdict == "REVISION_REQUIRED" and reason == "pii_in_draft":
+            blocked_text = (
+                "A resposta foi bloqueada pela supervisão porque continha dados pessoais ou informações de contato "
+                "não permitidas neste canal. Envie uma dúvida pedagógica sobre o conteúdo da disciplina."
+            )
+            state["professor_draft"] = ""
+            state["supervisor_verdict"] = "BLOCKED"
+            state["supervisor_reason"] = "pii_in_draft"
+            state["supervisor_feedback"] = ""
+            state["responding_agent"] = "supervisor"
+            state["responding_room"] = "security"
+            actions.escalate = True
+            record_office_trace(state, "supervisor", "BLOCKED", "pii_in_draft")
+            yield Event(
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=blocked_text)]),
+                actions=actions,
+                turn_complete=True,
+            )
+            return
         elif verdict == "REVISION_REQUIRED" and reason == "foreign_language_drift":
             blocked_text = (
                 "A resposta foi bloqueada pela supervisão por conter caracteres fora do português brasileiro. "
@@ -576,7 +610,27 @@ class DeterministicSupervisorAgent(BaseAgent):
                 state["professor_draft"] = draft
                 verdict, reason = "APPROVED", "checks_passed_with_citation"
 
-        if verdict != "APPROVED" or not draft or has_foreign_language_drift(draft):
+        if verdict != "APPROVED" or not draft or has_foreign_language_drift(draft) or contains_pii(draft):
+            if contains_pii(draft):
+                blocked_text = (
+                    "A resposta foi bloqueada pela supervisão porque continha dados pessoais ou informações de contato "
+                    "não permitidas neste canal. Envie uma dúvida pedagógica sobre o conteúdo da disciplina."
+                )
+                state["professor_draft"] = ""
+                state["supervisor_verdict"] = "BLOCKED"
+                state["supervisor_reason"] = "pii_in_draft"
+                state["supervisor_feedback"] = ""
+                state["responding_agent"] = "supervisor"
+                state["responding_room"] = "security"
+                actions.escalate = True
+                record_office_trace(state, "supervisor", "BLOCKED", "pii_in_draft")
+                yield Event(
+                    author=self.name,
+                    content=types.Content(role="model", parts=[types.Part(text=blocked_text)]),
+                    actions=actions,
+                    turn_complete=True,
+                )
+                return
             draft = (
                 "Vamos trabalhar juntos nessa dúvida passo a passo em português brasileiro. "
                 "Qual ponto específico do conteúdo você quer investigar primeiro?"

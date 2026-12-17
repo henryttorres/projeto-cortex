@@ -9,6 +9,18 @@ from google.adk.models.llm_response import LlmResponse
 from google.adk.tools.base_tool import BaseTool
 from google.genai import types
 
+_LINKEDIN_PROFILE_PATTERN = re.compile(
+    r"(?:https?://)?(?:[\w-]+\.)?linkedin\.com/(?:in|pub)/[^\s)\]>\"']+",
+    re.IGNORECASE,
+)
+_AUTHORSHIP_CREDIT_PATTERN = re.compile(
+    r"(?:\bOs\s+Construtores\b"
+    r"|\bLuiz\s+Eduardo(?:\s+Lima|\s+Vinhas)\b"
+    r"|\bLuiz\s+Eduardo\b[\s\S]{0,120}\b(?:Engenharia\s+de\s+IA|BackEnd|linkedin)\b"
+    r"|\bHenry\s+Torres\b"
+    r"|github\.com/henryttorres(?:/projeto-cortex)?)",
+    re.IGNORECASE,
+)
 _EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 _CPF_PATTERN = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
 _PHONE_PATTERN = re.compile(
@@ -97,6 +109,10 @@ _UUID_FOR_PII_SCRUB = re.compile(
 
 
 def contains_pii(text: str, *, allow_student_name: bool = False) -> bool:
+    if not text:
+        return False
+    if _LINKEDIN_PROFILE_PATTERN.search(text) or _AUTHORSHIP_CREDIT_PATTERN.search(text):
+        return True
     # Remove UUIDs técnicos antes de checar telefone para evitar falsos positivos em IDs numéricos.
     text_for_phone = _UUID_FOR_PII_SCRUB.sub(" ", text)
     if _PHONE_PATTERN.search(text_for_phone):
@@ -147,13 +163,21 @@ _GREETING_PATTERN = re.compile(
     r"[\s!?.]*$",
     re.IGNORECASE,
 )
+_CREATOR_AUTHORSHIP_PATTERN = re.compile(
+    r"\bquem\s+(?:criou|desenvolveu|fez|construiu|idealizou|fundou|"
+    r"(?:s[aã]o|foram)\s+os\s+(?:criadores|construtores|desenvolvedores|autores|fundadores))\b"
+    r"(?:[\s\S]{0,45}\b(?:cort[eé]x|plataforma|sistema|site|ia|projeto|escrit[oó]rio|ferramenta)\b)?",
+    re.IGNORECASE,
+)
 _OFFICE_META_PATTERN = re.compile(
     r"\b(?:escrit[oó]rio(?:\s+virtual)?|quais\s+(?:agentes|salas)|quem\s+(?:trabalha|atua|s[aã]o\s+os\s+agentes)|"
     r"como\s+funciona\s+(?:o\s+cort[eé]x|o\s+escrit[oó]rio|a\s+cascata)|"
     r"papel\s+dos\s+agentes|salas\s+do\s+escrit[oó]rio|"
     r"com\s+quem\s+(?:eu\s+)?(?:estou\s+falando|falo(?:\s+agora)?)|"
     r"quem\s+(?:est[aá]\s+(?:falando|atendendo|respondendo)|me\s+atende|fala\s+comigo)|"
-    r"qual\s+(?:agente|sala)\s+(?:est[aá]|atende|responde))\b",
+    r"qual\s+(?:agente|sala)\s+(?:est[aá]|atende|responde))\b"
+    r"|\bquem\s+(?:criou|desenvolveu|fez|construiu|idealizou|fundou|"
+    r"(?:s[aã]o|foram)\s+os\s+(?:criadores|construtores|desenvolvedores|autores|fundadores))\b",
     re.IGNORECASE,
 )
 _NOTEBOOK_STATUS_PATTERN = re.compile(
@@ -390,6 +414,28 @@ def _part_text(part: types.Part) -> str:
     return text
 
 
+def _system_instruction_text(request: LlmRequest) -> str:
+    sections: list[str] = []
+    config = getattr(request, "config", None)
+    sys_inst = getattr(config, "system_instruction", None) if config is not None else None
+    if isinstance(sys_inst, str):
+        sections.append(sys_inst)
+    elif isinstance(sys_inst, types.Content):
+        sections.extend(_part_text(part) for part in (sys_inst.parts or []))
+    elif isinstance(sys_inst, (list, tuple)):
+        for item in sys_inst:
+            if isinstance(item, str):
+                sections.append(item)
+            elif isinstance(item, types.Content):
+                sections.extend(_part_text(part) for part in (item.parts or []))
+            elif isinstance(item, types.Part):
+                sections.append(_part_text(item))
+    for content in getattr(request, "contents", None) or []:
+        if getattr(content, "role", "user") == "system":
+            sections.extend(_part_text(part) for part in (content.parts or []))
+    return "\n".join(s for s in sections if s)
+
+
 def _request_text(request: LlmRequest) -> str:
     non_system = [
         content
@@ -446,6 +492,11 @@ def security_before_model_callback(
     )
     issue = inspect_security_issue(_request_text(llm_request), allow_student_name=allow_student_name)
     if issue is None:
+        sys_text = _system_instruction_text(llm_request)
+        if sys_text and contains_pii(sys_text, allow_student_name=allow_student_name):
+            callback_context.state["security_status"] = "BLOCKED"
+            record_office_trace(callback_context.state, "security", "BLOCKED", "pii_detected_in_system_context")
+            return _blocked_response("pii_detected")
         return None
 
     callback_context.state["security_status"] = "BLOCKED"

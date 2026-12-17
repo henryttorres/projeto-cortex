@@ -139,6 +139,13 @@ function normalizedWords(value: string) {
     .match(/[\p{L}\p{N}]{3,}/gu) || [];
 }
 
+const PERSONAL_OR_CREATOR_PII_RE = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/(?:in|pub)\/|(?:\bOs\s+Construtores\b|\bLuiz\s+Eduardo(?:\s+Lima|\s+Vinhas)\b|\bHenry\s+Torres\b|github\.com\/henryttorres\/projeto-cortex|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)|(?<!\d)(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)9?\d{4}[-.\s]?\d{4}(?!\d))/iu;
+
+export function containsPersonalOrCreatorPii(text: string): boolean {
+  if (!text) return false;
+  return PERSONAL_OR_CREATOR_PII_RE.test(text);
+}
+
 export function isChunkQuarantined(chunk: { embeddingJson?: unknown }): boolean {
   const raw = chunk?.embeddingJson;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
