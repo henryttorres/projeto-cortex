@@ -990,6 +990,93 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         self.assertIn("não encontrei evidência", no_ev_text.lower())
         self.assertNotRegex(no_ev_text, r"\[[0-9a-f-]{8,}\]")
 
+    async def test_local_max_tokens_preserves_valid_text_and_admin_skips_management_bloat_on_academic_query(self) -> None:
+        from google.adk.models.lite_llm import LiteLlm
+        from cortex_agent.agent import _prepare_local_prompt_state, root_agent
+
+        # 1) Em pergunta academica de admin, management_summary gigante nao entra no prompt local
+        admin_state = {
+            "cortex_management_query": False,
+            "cortex_management_summary": {"recentInteractions": [{"summary": "x" * 4000}]},
+            "cortex_rag_context": "[chunkId=8eac149e-0d3f-4552-a04d-4188069ad3d6 · Const]\nTexto da Constituicao.",
+            "verified_chunk_ids": ["8eac149e-0d3f-4552-a04d-4188069ad3d6"],
+        }
+        _prepare_local_prompt_state(admin_state)
+        self.assertEqual(admin_state["cortex_local_management_context"], "Nao aplicavel (consulta pedagogica).")
+
+        # 2) MAX_TOKENS com texto valido no motor local nao dispara 503 e entrega resposta auditada
+        chunk_id = "8eac149e-0d3f-4552-a04d-4188069ad3d6"
+        chunks = [
+            {
+                "id": chunk_id,
+                "title": "Constituição de 1824: sistema eleitoral censitário e indireto",
+                "sourceName": "Material sintético",
+                "chunkIndex": 0,
+                "content": "A Constituição Imperial de 1824 instituiu o voto censitário e o Poder Moderador com eleições em dois graus.",
+            }
+        ]
+
+        async def fake_local_max_tokens(self_llm, llm_request, stream=False):
+            yield LlmResponse(
+                error_code=types.FinishReason.MAX_TOKENS,
+                error_message="Output truncated due to max tokens",
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(
+                        text=(
+                            "Na Constituição de 1824, o voto era censitário e acontecia em dois graus, "
+                            f"exigindo renda mínima para participar [{chunk_id}]. Além disso, essa estrutura"
+                        )
+                    )],
+                ),
+                turn_complete=True,
+            )
+
+        ss = InMemorySessionService()
+        sess = await ss.create_session(
+            app_name="local-max-tokens-test",
+            user_id=_USER_ID,
+            state={
+                "cortex_user_id": _USER_ID,
+                "cortex_class_id": _CLASS_ID,
+                "cortex_subject_id": _SUBJECT_ID,
+                "cortex_subject_name": "História",
+                "cortex_profile": "admin",
+                "cortex_simulate_student": False,
+                "cortex_model_override": "ollama_local",
+                "cortex_query": "Como funcionava o voto na Constituição de 1824?",
+                "cortex_management_summary": {"recentInteractions": [{"summary": "Registro longo " * 200}]},
+                "cortex_rag_context": f"[chunkId={chunk_id} · Constituição de 1824]\n{chunks[0]['content']}",
+                "cortex_local_rag_context": f"[chunkId={chunk_id} · Constituição de 1824]\n{chunks[0]['content']}",
+                "cortex_rag_seeded": True,
+                "verified_chunk_ids": [chunk_id],
+                "verified_acervo_chunks": chunks,
+            },
+        )
+        with patch.object(LiteLlm, "generate_content_async", new=fake_local_max_tokens):
+            runner = Runner(agent=root_agent, app_name="local-max-tokens-test", session_service=ss)
+            evs = [
+                ev
+                async for ev in runner.run_async(
+                    user_id=sess.user_id,
+                    session_id=sess.id,
+                    new_message=types.Content(role="user", parts=[types.Part(text="Como funcionava o voto na Constituição de 1824?")]),
+                )
+            ]
+        self.assertFalse(any(ev.error_code for ev in evs))
+        updated = await ss.get_session(app_name="local-max-tokens-test", user_id=_USER_ID, session_id=sess.id)
+        self.assertIsNotNone(updated)
+        self.assertEqual(updated.state["sourceMode"], "ollama_local")
+        self.assertEqual(updated.state["supervisor_verdict"], "APPROVED")
+        sup_text = " ".join(
+            p.text or ""
+            for ev in evs
+            if ev.author == "supervisor_agent" and ev.content
+            for p in (ev.content.parts or [])
+        )
+        self.assertIn(f"[{chunk_id}]", sup_text)
+        self.assertNotIn("Além disso, essa estrutura", sup_text)
+
 
 if __name__ == "__main__":
     import unittest

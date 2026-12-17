@@ -725,7 +725,11 @@ export class OfficeTelemetryController {
       let partialBuffer = '';
       for await (const event of readAdkEvents(runResponse)) {
         const errorCode = event.errorCode ?? event.error_code;
-        if (typeof errorCode === 'string') {
+        const eventTextNow = adkEventText(event);
+        const isMaxTokensWithText = typeof errorCode === 'string'
+          && ['MAX_TOKENS', 'LENGTH'].includes(errorCode.trim().toUpperCase())
+          && Boolean(eventTextNow || partialBuffer.trim());
+        if (typeof errorCode === 'string' && !isMaxTokensWithText) {
           if (typeof event.errorMessage === 'string') fallbackErrorReason = event.errorMessage;
           else if (typeof event.error_message === 'string') fallbackErrorReason = event.error_message;
           throw new AdkUnavailableError(fallbackErrorReason || `O ADK retornou ${errorCode}.`);

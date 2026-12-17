@@ -459,7 +459,11 @@ export class AiBridgeController {
       let partialBuffer = '';
       for (const event of records) {
         const errorCode = event.errorCode ?? event.error_code;
-        if (typeof errorCode === 'string') {
+        const eventTextNow = adkEventText(event);
+        const isMaxTokensWithText = typeof errorCode === 'string'
+          && ['MAX_TOKENS', 'LENGTH'].includes(errorCode.trim().toUpperCase())
+          && Boolean(eventTextNow || partialBuffer.trim());
+        if (typeof errorCode === 'string' && !isMaxTokensWithText) {
           throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
         }
         provenance = aiSourceFromAdkEvent(event) || provenance;

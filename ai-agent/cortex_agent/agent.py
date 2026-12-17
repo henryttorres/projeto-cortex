@@ -305,6 +305,55 @@ def _build_local_history_contents(history_summary: str, max_messages: int = 6) -
     return result
 
 
+def _is_max_tokens_error(code: Any) -> bool:
+    if code is None:
+        return False
+    normalized = str(getattr(code, "value", code) or "").strip().upper()
+    return normalized in {"MAX_TOKENS", "FINISHREASON.MAX_TOKENS", "LENGTH"}
+
+
+def _trim_to_complete_sentence(text: str) -> str:
+    cleaned = (text or "").strip()
+    if not cleaned or cleaned[-1] in ".!?…":
+        return cleaned
+    last_punct = max(cleaned.rfind("."), cleaned.rfind("!"), cleaned.rfind("?"))
+    if last_punct >= 60:
+        return cleaned[: last_punct + 1].strip()
+    return cleaned
+
+
+def _cap_local_rag_context(text: str, max_chars: int = 2200) -> str:
+    cleaned = (text or "").strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    cut = cleaned[:max_chars]
+    last_break = max(cut.rfind("\n\n"), cut.rfind(". "), cut.rfind("\n"))
+    if last_break >= max_chars // 2:
+        return cut[: last_break + 1].strip()
+    return cut.strip()
+
+
+def _format_local_management_context(state: dict) -> str:
+    if not state.get("cortex_management_query"):
+        return "Nao aplicavel (consulta pedagogica)."
+    raw = state.get("cortex_management_summary")
+    if isinstance(raw, dict):
+        compact = {
+            "className": raw.get("className", ""),
+            "subjectName": raw.get("subjectName", ""),
+            "recordCount": raw.get("recordCount", 0),
+            "signalCounts": raw.get("signalCounts", {}),
+            "gapCounts": raw.get("gapCounts", {}),
+            "latestDiagnosis": raw.get("latestDiagnosis", ""),
+            "recentGapAlerts": list(raw.get("recentGapAlerts") or [])[:2],
+            "recentInteractions": list(raw.get("recentInteractions") or [])[:2],
+        }
+        serialized = str(compact)
+    else:
+        serialized = str(raw or "Sem registros de gestao.")
+    return serialized[:900]
+
+
 def _prepare_local_prompt_state(state: dict) -> None:
     allowed_ids = {
         str(item).strip()
@@ -313,11 +362,19 @@ def _prepare_local_prompt_state(state: dict) -> None:
     }
     raw_local_rag = str(state.get("cortex_local_rag_context") or state.get("cortex_rag_context") or "")
     if raw_local_rag:
-        state["cortex_local_rag_context"] = _preserve_verified_chunk_headers(raw_local_rag, allowed_ids)
+        state["cortex_local_rag_context"] = _cap_local_rag_context(
+            _preserve_verified_chunk_headers(raw_local_rag, allowed_ids),
+            max_chars=2200,
+        )
+    state["cortex_local_management_context"] = _format_local_management_context(state)
     if state.get("cortex_query"):
         state["cortex_query"] = strip_uuids_from_text(str(state["cortex_query"]))
     if state.get("cortex_history_summary"):
-        state["cortex_history_summary"] = strip_uuids_from_text(str(state["cortex_history_summary"]))
+        cleaned_history = strip_uuids_from_text(str(state["cortex_history_summary"]))
+        state["cortex_history_summary"] = cleaned_history
+        state["cortex_local_history_summary"] = cleaned_history[-500:]
+    else:
+        state["cortex_local_history_summary"] = ""
     if not state.get("cortex_class_name"):
         state["cortex_class_name"] = "Turma ativa"
 
@@ -339,7 +396,7 @@ def _before_local_model(callback_context: Context, llm_request):
         return blocked
     history_summary = str(callback_context.state.get("cortex_history_summary", "") or "").strip()
     if history_summary and getattr(llm_request, "contents", None) is not None and len(llm_request.contents) <= 1:
-        prior_turns = _build_local_history_contents(history_summary)
+        prior_turns = _build_local_history_contents(history_summary, max_messages=2)
         if prior_turns:
             current_contents = list(llm_request.contents)
             subject_name = str(callback_context.state.get("cortex_subject_name", "") or "").strip()
@@ -349,6 +406,7 @@ def _before_local_model(callback_context: Context, llm_request):
                 if raw_text and subject_name and len(raw_text.split()) <= 10:
                     last_part.text = f"{raw_text} (continuando a conversa acima em {subject_name})"
             llm_request.contents = [*prior_turns, *current_contents]
+            callback_context.state["cortex_local_history_summary"] = "Continuacao da conversa acima."
     callback_context.state["_local_llm_started_at"] = time.perf_counter()
     return None
 
@@ -391,6 +449,15 @@ def _sanitize_local_after_model(callback_context: Context, llm_response):
     blocked = security_after_model_callback(callback_context, llm_response)
     if blocked is not None:
         return blocked
+    has_non_empty_text = bool(
+        llm_response.content
+        and llm_response.content.parts
+        and any((p.text or "").strip() for p in llm_response.content.parts)
+    )
+    is_truncated = _is_max_tokens_error(getattr(llm_response, "error_code", None))
+    if is_truncated and has_non_empty_text:
+        llm_response.error_code = None
+        llm_response.error_message = None
     intent = str(callback_context.state.get("conversation_intent", "academic_query") or "academic_query")
     profile = str(callback_context.state.get("cortex_profile", "") or "").strip().lower()
     query = str(callback_context.state.get("cortex_query", "") or "")
@@ -405,6 +472,8 @@ def _sanitize_local_after_model(callback_context: Context, llm_response):
                     sanitize_math_delimiters(part.text),
                     query,
                 )
+                if is_truncated:
+                    cleaned = _trim_to_complete_sentence(cleaned)
                 if intent in {"greeting", "office_meta", "notebook_status"}:
                     cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))
                 if not is_mgmt and _DIRECT_ANSWER_PATTERN.search(query):
@@ -491,13 +560,13 @@ Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nun
 
 Perfil do usuario: {cortex_profile?}. admin, director e coordinator sao gestores; teacher e operador docente; student segue exclusivamente a tutoria socratica e nao recebe metadados internos.
 Se cortex_management_query for True, responda como camada de coordenacao usando somente os dados minimizados de acompanhamento, lacunas e diagnosticos fornecidos abaixo. Nao encaminhe para tutoria, nao invente contagens e informe claramente quando nao houver registros.
-Resumo operacional disponivel: {cortex_management_summary?}
+Resumo operacional disponivel: {cortex_local_management_context?}
 Intencao detectada: {conversation_intent?}
 Pergunta ampla de visao geral: {cortex_broad_overview?}
 Roteiro completo de 5 etapas solicitado: {full_steps_requested?}
 Turma: {cortex_class_name?}
 Disciplina ativa: {cortex_subject_name?}
-Historico recente da conversa (ate 6 turnos): {cortex_history_summary?}
+Historico recente da conversa: {cortex_local_history_summary?}
 Disponibilidade NotebookLM: {cortex_notebooklm_status?}
 Trechos indexados nesta disciplina: {cortex_rag_chunk_count?}
 Trechos autorizados:
@@ -766,7 +835,11 @@ class CoordinatorAgent(BaseAgent):
                     async with aclosing(route_target.run_async(ctx)) as events:
                         async for event in events:
                             if event.error_code:
-                                raise CloudModelsUnavailable(event.error_message or event.error_code)
+                                if _is_max_tokens_error(event.error_code):
+                                    event.error_code = None
+                                    event.error_message = None
+                                else:
+                                    raise CloudModelsUnavailable(event.error_message or event.error_code)
                             if ctx.session.state.get("security_status") == "BLOCKED":
                                 local_security_blocked = True
                             text_parts = (
@@ -777,7 +850,7 @@ class CoordinatorAgent(BaseAgent):
                             if event.partial and text_parts:
                                 local_partial_chunks.append(text_parts)
                             elif text_parts:
-                                local_draft_text = text_parts
+                                local_draft_text = _trim_to_complete_sentence(text_parts)
                             if local_mgmt or local_security_blocked:
                                 if text_parts and not event.partial and not event.turn_complete:
                                     event.turn_complete = True
@@ -789,7 +862,7 @@ class CoordinatorAgent(BaseAgent):
                                     actions=event.actions,
                                 )
                     if not local_draft_text and local_partial_chunks:
-                        local_draft_text = "".join(local_partial_chunks).strip()
+                        local_draft_text = _trim_to_complete_sentence("".join(local_partial_chunks))
                     if not local_draft_text:
                         raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
                     if usage.llm_elapsed_s <= 0:
@@ -927,9 +1000,13 @@ class CoordinatorAgent(BaseAgent):
                     async with aclosing(local_ollama_agent.run_async(ctx)) as events:
                         async for event in events:
                             if event.error_code:
-                                if is_local_model_unavailable(event.error_code):
+                                if _is_max_tokens_error(event.error_code):
+                                    event.error_code = None
+                                    event.error_message = None
+                                elif is_local_model_unavailable(event.error_code):
                                     raise CloudModelsUnavailable(event.error_message or event.error_code)
-                                raise RuntimeError(event.error_message or event.error_code)
+                                else:
+                                    raise RuntimeError(event.error_message or event.error_code)
                             if ctx.session.state.get("security_status") == "BLOCKED":
                                 local_security_blocked = True
                             text_parts = (
@@ -940,7 +1017,7 @@ class CoordinatorAgent(BaseAgent):
                             if event.partial and text_parts:
                                 local_partial_chunks.append(text_parts)
                             elif text_parts:
-                                local_draft_text = text_parts
+                                local_draft_text = _trim_to_complete_sentence(text_parts)
                             if local_mgmt or local_security_blocked:
                                 if text_parts and not event.partial and not event.turn_complete:
                                     event.turn_complete = True
@@ -952,7 +1029,7 @@ class CoordinatorAgent(BaseAgent):
                                     actions=event.actions,
                                 )
                     if not local_draft_text and local_partial_chunks:
-                        local_draft_text = "".join(local_partial_chunks).strip()
+                        local_draft_text = _trim_to_complete_sentence("".join(local_partial_chunks))
                     if not local_draft_text:
                         raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
                     if local_security_blocked:
