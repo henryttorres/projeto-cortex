@@ -511,8 +511,6 @@ class CoordinatorAgent(BaseAgent):
             profile,
             simulate_student,
         )
-        if simulate_student and model_override == "ollama_local":
-            model_override = "auto"
         if simulate_student:
             prep_ctx.state["cortex_target_agent"] = "professor"
         elif is_management:

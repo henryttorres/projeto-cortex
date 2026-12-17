@@ -122,6 +122,7 @@ type ChatMessage = {
   role: 'user' | 'assistant';
   text: string;
   source?: AiSourceMetadata;
+  requestedModelOverride?: ModelOverride;
   agentLabel?: string;
   agentNote?: string;
   local?: boolean;
@@ -195,6 +196,50 @@ function aiSourceTone(source?: AiSourceMetadata): 'cloud' | 'local' | 'no-ai' {
   if (!source || !source.isAiGenerated || source.sourceMode === 'deterministic_no_ai') return 'no-ai';
   if (source.sourceMode === 'ollama_local') return 'local';
   return 'cloud';
+}
+
+function modelOverrideLabel(override: ModelOverride): string {
+  if (override === 'gemini') return 'Gemini Flash';
+  if (override === 'gemini_lite') return 'Gemini Flash Lite';
+  if (override === 'ollama_local') return 'Ollama Local (qwen2.5:3b)';
+  return 'Auto (Cascata)';
+}
+
+function translateFallbackReason(reason: string): string {
+  const normalized = reason.trim();
+  const lower = normalized.toLowerCase();
+  if (lower === 'gemini_primary_rate_limited') {
+    return 'limite de cota ou indisponibilidade do Gemini Flash primário';
+  }
+  if (lower.startsWith('ollama_unavailable')) {
+    return 'Ollama local indisponível';
+  }
+  if (lower === 'modelos indisponiveis.') {
+    return 'modelos de IA indisponíveis no momento';
+  }
+  return normalized;
+}
+
+function buildEngineSwitchNotice(message: ChatMessage): string | null {
+  if (message.role !== 'assistant' || message.local || message.ingestCard || !message.source) {
+    return null;
+  }
+  if (message.source.modelUsed === 'guardrail' || message.source.modelUsed === 'role_card') {
+    return null;
+  }
+  const requested = message.requestedModelOverride;
+  const hasManualMismatch = Boolean(
+    requested && requested !== 'auto' && message.source.sourceMode !== requested,
+  );
+  const rawReason = (message.source.fallbackReason || '').trim();
+  if (!hasManualMismatch && !rawReason) {
+    return null;
+  }
+  if (hasManualMismatch && requested) {
+    const reasonSuffix = rawReason ? ` (motivo: ${translateFallbackReason(rawReason)})` : '';
+    return `Troca de motor: solicitado ${modelOverrideLabel(requested)} → respondido por ${aiSourceLabel(message.source)}${reasonSuffix}.`;
+  }
+  return `Contingência de motor ativa: ${translateFallbackReason(rawReason)}.`;
 }
 
 function isPedagogicalExplanation(message?: ChatMessage): boolean {
@@ -909,6 +954,7 @@ export default function CortexOffice({
           {
             role: 'assistant',
             text: liveTurn.answer,
+            requestedModelOverride: modelOverride,
             agentLabel: `${agentLabels[liveTurn.respondingAgent] || 'Personas'} · Auditoria ao Vivo`,
             agentNote: `${(elapsed / 1000).toFixed(1)}s`,
             source: {
@@ -1044,6 +1090,7 @@ export default function CortexOffice({
       setChatMessages(previous => [...previous, {
         role: 'assistant',
         text: response.answer,
+        requestedModelOverride: modelOverride,
         agentLabel,
         agentNote,
         source: {
@@ -1610,7 +1657,9 @@ export default function CortexOffice({
             </button>
             <div className="office-chat__messages" aria-live="polite">
               {chatMessages.length
-                ? chatMessages.map((message, index) => <article className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''}`} key={`${message.role}-${index}`}>
+                ? chatMessages.map((message, index) => {
+                  const engineSwitchNotice = buildEngineSwitchNotice(message);
+                  return <article className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''}`} key={`${message.role}-${index}`}>
                   <div className="office-chat__message-head">
                     <div>
                       <strong>{message.role === 'user' ? 'Você' : (message.agentLabel || 'Escritório Cortéx')}</strong>
@@ -1632,6 +1681,24 @@ export default function CortexOffice({
                           </span>
                     )}
                   </div>
+                  {engineSwitchNotice && (
+                    <p
+                      className="office-chat__engine-notice"
+                      role="status"
+                      style={{
+                        margin: '0.35rem 0',
+                        padding: '0.35rem 0.55rem',
+                        borderRadius: '6px',
+                        border: '1px solid #58cdd2',
+                        background: 'rgba(19, 38, 66, 0.85)',
+                        color: '#eef6fc',
+                        fontSize: '0.72rem',
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {engineSwitchNotice}
+                    </p>
+                  )}
                   <FormattedChatText text={message.text} />
                   {message.ingestCard && (
                     <div className="office-ingest-card__body">
@@ -1648,7 +1715,8 @@ export default function CortexOffice({
                       </button>
                     </div>
                   )}
-                </article>)
+                </article>;
+                })
                 : <section className="office-reception" aria-label="Recepção Guiada do Coordinator">
                   <div className="office-reception__head">
                     <img src="/office/agents/coordinator-idle.webp" alt="Coordinator" width={32} height={32} />
