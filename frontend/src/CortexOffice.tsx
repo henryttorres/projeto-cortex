@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
-import FormattedChatText from './FormattedChatText';
+import FormattedChatText, { PARALLEL_TRANSLATION_SELECTOR } from './FormattedChatText';
 import { NotebookLmSpaceData, OFFICIAL_NOTEBOOKLM_URL } from './NotebookLmSpace';
 import OfficePixelCanvas from './OfficePixelCanvas';
 import {
@@ -562,6 +562,7 @@ export default function CortexOffice({
   const [lastFallbackReason, setLastFallbackReason] = useState('');
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
   const seenIngestRunsRef = useRef<Set<string>>(new Set());
   const selectedSubjectRef = useRef(selectedSubjectId);
   selectedSubjectRef.current = selectedSubjectId;
@@ -610,6 +611,18 @@ export default function CortexOffice({
       setHealthLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    const container = chatMessagesRef.current;
+    if (!container || typeof MutationObserver === 'undefined') return;
+    const scrub = () => {
+      container.querySelectorAll(PARALLEL_TRANSLATION_SELECTOR).forEach(node => node.remove());
+    };
+    scrub();
+    const observer = new MutationObserver(() => scrub());
+    observer.observe(container, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [chatMessages, hudTab]);
 
   useEffect(() => {
     setEvents([]);
@@ -1655,11 +1668,26 @@ export default function CortexOffice({
             >
               {chatExpanded ? '⤢ Reduzir Chat' : '⤢ Expandir Chat'}
             </button>
-            <div className="office-chat__messages" aria-live="polite">
+            <div
+              ref={chatMessagesRef}
+              className="office-chat__messages notranslate"
+              translate="no"
+              data-no-translate="true"
+              data-immersive-translate-walked="true"
+              data-immersive-translate-effect="excluded"
+              aria-live="polite"
+            >
               {chatMessages.length
                 ? chatMessages.map((message, index) => {
                   const engineSwitchNotice = buildEngineSwitchNotice(message);
-                  return <article className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''}`} key={`${message.role}-${index}`}>
+                  return <article
+                  className={`office-chat__message office-chat__message--${message.role}${message.ingestCard ? ' office-ingest-card' : ''} notranslate`}
+                  translate="no"
+                  data-no-translate="true"
+                  data-immersive-translate-walked="true"
+                  data-immersive-translate-effect="excluded"
+                  key={`${message.role}-${index}`}
+                >
                   <div className="office-chat__message-head">
                     <div>
                       <strong>{message.role === 'user' ? 'Você' : (message.agentLabel || 'Escritório Cortéx')}</strong>
@@ -1683,8 +1711,12 @@ export default function CortexOffice({
                   </div>
                   {engineSwitchNotice && (
                     <p
-                      className="office-chat__engine-notice"
-                      role="status"
+                      className="office-chat__engine-notice notranslate"
+                      data-testid="engine-switch-notice"
+                      translate="no"
+                      data-no-translate="true"
+                      data-immersive-translate-walked="true"
+                      data-immersive-translate-effect="excluded"
                       style={{
                         margin: '0.35rem 0',
                         padding: '0.35rem 0.55rem',
@@ -1717,7 +1749,14 @@ export default function CortexOffice({
                   )}
                 </article>;
                 })
-                : <section className="office-reception" aria-label="Recepção Guiada do Coordinator">
+                : <section
+                  className="office-reception notranslate"
+                  translate="no"
+                  data-no-translate="true"
+                  data-immersive-translate-walked="true"
+                  data-immersive-translate-effect="excluded"
+                  aria-label="Recepção Guiada do Coordinator"
+                >
                   <div className="office-reception__head">
                     <img src="/office/agents/coordinator-idle.webp" alt="Coordinator" width={32} height={32} />
                     <div>

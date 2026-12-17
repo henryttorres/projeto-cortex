@@ -1125,6 +1125,16 @@ test('searchRagChunks rejects const-vs-construtores prefix collision and fallbac
     assert.equal(fallbackOffTopic.body.sourceMode, 'deterministic_no_ai');
     assert.match(fallbackOffTopic.body.answer, /não encontrei evidência/i);
     assert.doesNotMatch(fallbackOffTopic.body.answer, /Construtores|Poder Moderador/i);
+
+    const { sanitizeStreamCloseText } = await import('../dist/ai-bridge.js');
+    assert.equal(
+      sanitizeStreamCloseText('Bloqueio curto de segurança. Bloqueio curto de segurança.'),
+      'Bloqueio curto de segurança.',
+    );
+    assert.equal(
+      sanitizeStreamCloseText('Parágrafo 1.\n\nParágrafo 2.\n\nParágrafo 1.\n\nParágrafo 2.'),
+      'Parágrafo 1.\n\nParágrafo 2.',
+    );
   } finally {
     if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
     else process.env.CORTEX_ADK_URL = previousAdkUrl;

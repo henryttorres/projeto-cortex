@@ -353,7 +353,13 @@ export default function AiPanel({
           <div className="field"><label htmlFor="ai-question">Como posso ajudar?</label><textarea id="ai-question" required minLength={3} maxLength={4000} rows={4} value={question} onChange={event => setQuestion(event.target.value)} /></div>
           <button className="button button--primary" disabled={saving || loading}>{saving ? 'Consultando…' : 'Consultar assistente'}</button>
         </form>
-        {response && <article className="ai-answer">
+        {response && <article
+          className="ai-answer notranslate"
+          translate="no"
+          data-no-translate="true"
+          data-immersive-translate-walked="true"
+          data-immersive-translate-effect="excluded"
+        >
           <div className="ai-answer__head">
             <h4>Resposta sugerida para revisão docente</h4>
             <span className={`office-source-badge office-source-badge--${aiSourceTone(response)}`}>

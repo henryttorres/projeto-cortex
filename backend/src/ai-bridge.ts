@@ -110,10 +110,31 @@ function adkTurnComplete(event: Record<string, unknown>): boolean {
 }
 
 export function sanitizeStreamCloseText(value: string): string {
-  return value
+  const cleaned = value
     .replace(/\s*\[[^\]]*$/u, '')
     .replace(/(?:\s|^)(?!\[)[^\s\[]*?(?:\d+[a-f-]*|[0-9a-f-]{4,})\]\s*$/iu, '')
     .trim();
+  const paragraphs = cleaned.split(/\n\s*\n/u).map(part => part.trim()).filter(Boolean);
+  if (
+    paragraphs.length >= 2
+    && paragraphs.length % 2 === 0
+    && paragraphs.slice(0, paragraphs.length / 2).join('\n\n')
+      === paragraphs.slice(paragraphs.length / 2).join('\n\n')
+  ) {
+    return paragraphs.slice(0, paragraphs.length / 2).join('\n\n');
+  }
+  const sentences = cleaned.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/gu)
+    ?.map(part => part.trim())
+    .filter(Boolean) ?? [];
+  if (
+    sentences.length >= 2
+    && sentences.length % 2 === 0
+    && sentences.slice(0, sentences.length / 2).join(' ')
+      === sentences.slice(sentences.length / 2).join(' ')
+  ) {
+    return sentences.slice(0, sentences.length / 2).join(' ');
+  }
+  return cleaned;
 }
 
 export function stripCitationArtifacts(value: string): string {

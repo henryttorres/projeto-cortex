@@ -1,4 +1,7 @@
-import { Fragment, ReactNode } from 'react';
+import { Fragment, ReactNode, useEffect, useMemo, useRef } from 'react';
+
+export const PARALLEL_TRANSLATION_SELECTOR =
+  '.google-src-text, [data-immersive-translate-translation-element-mark], .immersive-translate-target-wrapper, .immersive-translate-target-inner, font[class*="immersive-translate"]';
 
 const INLINE_TOKEN_PATTERN = /(\[(?:(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{6,128}|[^\]]*?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[^\]]*)\])|(Fonte\s+verificada\s+#([0-9a-f]{6,12})\b)|(\*\*[^*\r\n]+\*\*)|(https:\/\/[^\s)\]]+)/gi;
 
@@ -34,7 +37,11 @@ function renderInlineLine(line: string, seenIds: Set<string>, lineKey: string): 
         nodes.push(
           <span
             key={`${lineKey}-cit-${partIdx++}`}
-            className="chat-citation-pill"
+            className="chat-citation-pill notranslate"
+            translate="no"
+            data-no-translate="true"
+            data-immersive-translate-walked="true"
+            data-immersive-translate-effect="excluded"
             title={`Fonte auditada do acervo: ${cid}`}
           >
             Fonte verificada #{shortId}
@@ -81,17 +88,60 @@ function renderInlineLine(line: string, seenIds: Set<string>, lineKey: string): 
 }
 
 export default function FormattedChatText({ text }: { text: string }) {
-  const paragraphs = text.split(/\n\s*\n/).filter(block => block.trim().length > 0);
-  if (!paragraphs.length) return <div className="office-chat__formatted" />;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const paragraphs = useMemo(
+    () => text.split(/\n\s*\n/).filter(block => block.trim().length > 0),
+    [text],
+  );
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const scrub = () => {
+      root.querySelectorAll(PARALLEL_TRANSLATION_SELECTOR).forEach(node => node.remove());
+    };
+    scrub();
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => scrub());
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [text]);
+
+  if (!paragraphs.length) {
+    return (
+      <div
+        ref={rootRef}
+        className="office-chat__formatted notranslate"
+        translate="no"
+        data-no-translate="true"
+        data-immersive-translate-walked="true"
+        data-immersive-translate-effect="excluded"
+      />
+    );
+  }
 
   const seenInMessage = new Set<string>();
 
   return (
-    <div className="office-chat__formatted">
+    <div
+      ref={rootRef}
+      className="office-chat__formatted notranslate"
+      translate="no"
+      data-no-translate="true"
+      data-immersive-translate-walked="true"
+      data-immersive-translate-effect="excluded"
+    >
       {paragraphs.map((block, blockIndex) => {
         const lines = block.split('\n');
         return (
-          <p key={`p-${blockIndex}`}>
+          <p
+            key={`p-${blockIndex}`}
+            className="notranslate"
+            translate="no"
+            data-no-translate="true"
+            data-immersive-translate-walked="true"
+            data-immersive-translate-effect="excluded"
+          >
             {lines.map((line, lineIndex) => (
               <Fragment key={`l-${blockIndex}-${lineIndex}`}>
                 {lineIndex > 0 && <br />}

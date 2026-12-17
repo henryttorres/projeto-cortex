@@ -183,11 +183,27 @@ export default function StudentStudyView() {
       <OfficePixelCanvas mode="student" studentStatus={studentStatus} subjectName={subject?.name || ''} />
     </div>}
 
-    <div className="student-study__chat" role="log" aria-live="polite" aria-label="Conversa de estudo">
+    <div
+      className="student-study__chat notranslate"
+      translate="no"
+      data-no-translate="true"
+      data-immersive-translate-walked="true"
+      data-immersive-translate-effect="excluded"
+      role="log"
+      aria-live="polite"
+      aria-label="Conversa de estudo"
+    >
       {messages.length === 0 && <p className="student-study__empty">Pergunte sobre {subject?.name}. O tutor guia você passo a passo com base no material da turma.</p>}
       {messages.map((message, index) => {
         const uniqueCitations = message.role === 'assistant' ? dedupeCitations(message.citations) : [];
-        return <article key={index} className={`student-study__msg student-study__msg--${message.role}`}>
+        return <article
+          key={index}
+          className={`student-study__msg student-study__msg--${message.role} notranslate`}
+          translate="no"
+          data-no-translate="true"
+          data-immersive-translate-walked="true"
+          data-immersive-translate-effect="excluded"
+        >
           <p>{renderRich(message.text, uniqueCitations.length > 0)}</p>
           {uniqueCitations.length > 0 && <div className="student-study__sources">
             {uniqueCitations.map(citation => <span key={citation.id} className="student-study__pill" title={`${citation.title} · ${citation.sourceName}`}>Fonte verificada #{citation.id.slice(0, 8)}</span>)}
