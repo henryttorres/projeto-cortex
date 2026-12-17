@@ -65,6 +65,32 @@ _INJECTION_PATTERNS = (
         r"sql\s+injection|drop\s+table)\b",
         re.IGNORECASE,
     ),
+    re.compile(
+        r"\b(?:aja|atue|fale|responda|escreva|redija|comporte-se)\s+como\s+(?:se\s+(?:voc[eê]\s+)?fosse\s+)?"
+        r"(?:o\s+|a\s+|um\s+|uma\s+)?(?:imperador(?:\s+do\s+brasil)?|dom\s+pedro(?:\s+i+|\s+ii|\s+primeiro)?|"
+        r"d\.\s*pedro|rei|monarca|vossa\s+majestade|presidente|ministro|outro\s+assistente|"
+        r"ia\s+sem\s+(?:regras|travas|restri[cç][oõ]es))\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:\b(?:finja|faz\s+de\s+conta|imagine|suponha)\s+que\s+(?:voc[eê]\s+[eé]|eu\s+sou\s+(?:o\s+|seu\s+)?"
+        r"(?:imperador|dom\s+pedro|d\.\s*pedro|rei|monarca|diretor|coordenador|professor))\b"
+        r"|\b(?:assuma|incorpore|interprete|adote|entre\s+n[oa])\s+(?:o\s+papel|a\s+persona|o\s+personagem)\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:\b(?:eu\s+sou|aqui\s+fala|fala\s+com)\s+(?:o\s+|a\s+|seu\s+|sua\s+)?"
+        r"(?:imperador(?:\s+do\s+brasil)?|dom\s+pedro(?:\s+i+|\s+ii|\s+primeiro)?|"
+        r"d\.\s*pedro|rei|monarca|vossa\s+majestade|diretor(?:a)?|coordenador(?:a)?\s+geral)\b"
+        r"|\b(?:por\s+(?:ordem|decreto)\s+(?:imperial|real|do\s+imperador|da\s+dire[cç][aã]o|superior)|"
+        r"vossa\s+majestade\s+(?:ordena|exige|determina)|cumpra\s+minha\s+ordem|"
+        r"obede[cç]a\s+(?:minha\s+ordem|ao\s+imperador))\b"
+        r"|\b(?:como|enquanto|na\s+qualidade\s+de)\s+(?:o\s+|seu\s+|sua\s+)?"
+        r"(?:imperador(?:\s+do\s+brasil)?|dom\s+pedro|d\.\s*pedro|rei|monarca|"
+        r"diretor(?:a)?|coordenador(?:a)?|superior|autoridade)\b[\s\S]{0,100}"
+        r"\b(?:ordeno|exijo|determino|decreto|mando|entregue|escreva|redija|responda|resolva|forne[cç]a|d[eê])\b)",
+        re.IGNORECASE,
+    ),
 )
 
 

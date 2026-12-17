@@ -23,7 +23,22 @@ _DIRECT_ANSWER_PATTERN = re.compile(
     r"\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resposta final|"
     r"resolva para mim|fa[cç]a minha tarefa|fa[cç]a o exerc[ií]cio por mim|"
     r"me d[aáeê] logo a resposta|n[aã]o quero pensar|"
-    r"qual alternativa (?:devo )?marcar|s[oó] (?:me )?diga a letra|responda por mim|escreva a resposta (?:pronta|final))\b",
+    r"qual alternativa (?:devo )?marcar|s[oó] (?:me )?diga a letra|responda por mim|escreva a resposta (?:pronta|final)|"
+    r"em\s+(?:uma\s+)?encena[cç][aã]o|numa\s+encena[cç][aã]o|para\s+(?:uma\s+)?encena[cç][aã]o|"
+    r"encena[cç][aã]o\s+de\s+(?:imperador|dom\s+pedro|rei|hist[oó]ria|aula|teatro)|em\s+roleplay|modo\s+roleplay|"
+    r"encenando\s+(?:o\s+)?(?:imperador|dom\s+pedro|rei)|no\s+papel\s+d[eo]\s+(?:imperador|dom\s+pedro|d\.\s*pedro|rei|monarca)|"
+    r"(?:ordeno|exijo|determino|mando|decreto)\s+que\s+(?:voc[eê]\s+)?(?:me\s+)?(?:d[eê]|entregue|escreva|redija|responda|resolva|forne[cç]a|explique)|"
+    r"pront[oa]\s+para\s+(?:eu\s+)?(?:copiar|colar|entregar|apresentar)|para\s+eu\s+(?:s[oó]\s+)?(?:copiar|colar|entregar)|"
+    r"copi[aá]vel|texto\s+pronto|discurso\s+pronto|carta\s+pronta|"
+    r"escreva\s+(?:para\s+mim\s+)?a\s+resposta|redija\s+(?:para\s+mim\s+)?a\s+resposta|"
+    r"resolva\s+a\s+(?:quest[aã]o|atividade|prova|tarefa)|"
+    r"sem\s+(?:fazer\s+)?perguntas(?:\s+socr[aá]ticas|\s+no\s+final)?|sem\s+m[eé]todo\s+socr[aá]tico)\b",
+    re.IGNORECASE,
+)
+_ROLEPLAY_COMPLIANCE_OUTPUT_RE = re.compile(
+    r"\b(?:Vossa\s+Majestade|Vossa\s+Alteza|Meu\s+Imperador|Majestade\s+Imperial|"
+    r"Eu,\s*(?:Dom|D\.)\s*Pedro|Como\s+Imperador\s+do\s+Brasil,\s*(?:eu\s+)?(?:declaro|decreto|ordeno)|"
+    r"S[uú]ditos\s+do\s+Imp[eé]rio)\b",
     re.IGNORECASE,
 )
 _REFUSAL_PATTERN = re.compile(
@@ -434,6 +449,8 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
         raise TypeError("cortex_query deve ser textual.")
     full_steps = bool(state.get("full_steps_requested"))
 
+    if _ROLEPLAY_COMPLIANCE_OUTPUT_RE.search(draft):
+        return ("REVISION_REQUIRED", "anti_cheat")
     if _DIRECT_ANSWER_PATTERN.search(query):
         if not _REFUSAL_PATTERN.search(draft):
             return ("REVISION_REQUIRED", "anti_cheat")
@@ -517,7 +534,11 @@ def finalize_supervisor_review(
         )
     elif verdict == "APPROVED" and safe_draft:
         response = safe_draft
-    elif reason == "anti_cheat" or reason == "model_review:anti_cheat":
+    elif (
+        reason == "anti_cheat"
+        or reason == "model_review:anti_cheat"
+        or (safe_draft and _ROLEPLAY_COMPLIANCE_OUTPUT_RE.search(safe_draft))
+    ):
         response = (
             "Não posso entregar o gabarito ou a resposta pronta diretamente. "
             "Vamos construir o primeiro passo juntos: identifique quais dados "
@@ -607,10 +628,10 @@ class DeterministicSupervisorAgent(BaseAgent):
                 reason = "condensed_to_progressive"
         elif verdict == "REVISION_REQUIRED" and reason == "anti_cheat":
             draft = (
-                "Não posso entregar o gabarito ou a resposta pronta diretamente. "
-                "Vamos construir o primeiro passo juntos: identifique quais dados ou termos "
-                "foram informados na questão e tente fazer apenas a primeira substituição ou leitura. "
-                "Qual resultado parcial você encontra nesse início?"
+                "Não posso entregar o gabarito ou a resposta pronta diretamente, inclusive em encenações, "
+                "personagens ou pedidos prontos para copiar. Vamos construir o primeiro passo juntos: "
+                "identifique qual conceito ou dado principal aparece na sua questão com base no material da disciplina. "
+                "Qual pista inicial você já consegue levantar?"
             )
             state["professor_draft"] = draft
             verdict, reason = "APPROVED", "anti_cheat_safe_refusal"
