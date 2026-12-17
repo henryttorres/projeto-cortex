@@ -139,21 +139,66 @@ function normalizedWords(value: string) {
     .match(/[\p{L}\p{N}]{3,}/gu) || [];
 }
 
+export function isChunkQuarantined(chunk: { embeddingJson?: unknown }): boolean {
+  const raw = chunk?.embeddingJson;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const record = raw as Record<string, unknown>;
+  if (record.quarantined === true) return true;
+  const meta = record.cortexMeta;
+  if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+    return (meta as Record<string, unknown>).quarantined === true;
+  }
+  return false;
+}
+
+const INSTITUTIONAL_OR_CREATOR_CHUNK_RE = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/(?:in|pub)\/|(?:\bOs\s+Construtores\b|\bModelo\s+B2B\s+SaaS\b|\bTaxa\s+de\s+Setup\b|github\.com\/henryttorres\/projeto-cortex|\bLuiz\s+Eduardo\b[\s\S]{0,120}\b(?:Engenharia\s+de\s+IA|BackEnd|linkedin)\b|\bHenry\s+Torres\b)/iu;
+
+export function isInstitutionalOrCreatorPiiChunk(chunk: {
+  title?: string;
+  sourceName?: string;
+  content?: string;
+  embeddingJson?: unknown;
+}): boolean {
+  if (isChunkQuarantined(chunk)) return true;
+  const raw = chunk?.embeddingJson;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const meta = (raw as Record<string, unknown>).cortexMeta;
+    if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+      const m = meta as Record<string, unknown>;
+      if (m.scope === 'institutional_internal' || m.sensitivity === 'creator_pii') return true;
+    }
+  }
+  const combined = `${chunk?.title || ''}\n${chunk?.sourceName || ''}\n${chunk?.content || ''}`;
+  return INSTITUTIONAL_OR_CREATOR_CHUNK_RE.test(combined);
+}
+
 export async function searchRagChunks(
   db: PrismaService,
-  input: { classId: string; subjectId: string; query?: string; limit?: number },
+  input: {
+    classId: string;
+    subjectId: string;
+    query?: string;
+    limit?: number;
+    audience?: 'student' | 'staff';
+    includeQuarantined?: boolean;
+  },
 ) {
   const records = await db.ragDocumentChunk.findMany({
     where: { classId: input.classId, subjectId: input.subjectId },
     orderBy: [{ createdAt: 'desc' }, { chunkIndex: 'asc' }],
     take: 300,
   });
+  const eligibleRecords = records.filter(record => {
+    if (!input.includeQuarantined && isChunkQuarantined(record)) return false;
+    if (input.audience === 'student' && isInstitutionalOrCreatorPiiChunk(record)) return false;
+    return true;
+  });
   const limit = Math.min(Math.max(input.limit ?? 8, 1), 20);
   const rawWords = [...new Set(normalizedWords(input.query || ''))];
-  if (!rawWords.length) return records.slice(0, limit);
+  if (!rawWords.length) return eligibleRecords.slice(0, limit);
   const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
   if (!contentWords.length) return [];
-  return records.map(record => {
+  return eligibleRecords.map(record => {
     const titleSet = new Set(normalizedWords(`${record.title} ${record.sourceName}`));
     const contentSet = new Set(normalizedWords(record.content));
     const allWords = new Set([...titleSet, ...contentSet]);

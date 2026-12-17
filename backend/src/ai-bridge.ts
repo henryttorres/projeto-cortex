@@ -6,7 +6,7 @@ import { Request } from 'express';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
-import { searchRagChunks } from './rag-ingest';
+import { isChunkQuarantined, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
 import { OfficeTelemetryService, type StudentStudyTelemetryMetadata } from './office-stream.service';
 
@@ -37,6 +37,7 @@ export class AiInternalContextDto {
   @IsUUID('4') subjectId!: string;
   @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MaxLength(1000) query?: string;
+  @IsOptional() @IsIn(['student', 'staff']) audience?: 'student' | 'staff';
 }
 
 export class AiInternalStudentContextDto {
@@ -679,6 +680,7 @@ export class AiBridgeController {
           subjectId: subject.id,
           query: ragQueryText,
           limit: 8,
+          audience: 'student',
         }),
       this.db.ragDocumentChunk.count({ where: { classId: subject.classId, subjectId: subject.id } }),
       typeof this.db.learningGap?.findMany === 'function'
@@ -691,11 +693,11 @@ export class AiBridgeController {
         : Promise.resolve([]),
     ]);
     const chunks = !searchedChunks.length && totalChunks > 0 && (isBroadOverview || isContinuationWithHistory)
-      ? await this.db.ragDocumentChunk.findMany({
+      ? (await this.db.ragDocumentChunk.findMany({
         where: { classId: subject.classId, subjectId: subject.id },
         orderBy: [{ chunkIndex: 'asc' }, { createdAt: 'asc' }],
-        take: 6,
-      })
+        take: 12,
+      })).filter(chunk => !isChunkQuarantined(chunk) && !isInstitutionalOrCreatorPiiChunk(chunk)).slice(0, 6)
       : searchedChunks;
     const acervo = chunks.map(chunk => ({
       id: chunk.id,
@@ -991,6 +993,7 @@ export class AiInternalController {
     if (!await this.db.subject.findFirst({ where: { id: dto.subjectId, classId }, select: { id: true } })) {
       throw new ForbiddenException('Disciplina fora do contexto autorizado.');
     }
+    return { isStudent: !isStaff && isStudent };
   }
 
   @Get('classes/:classId/rag-chunks')
@@ -998,12 +1001,13 @@ export class AiInternalController {
     @Param('classId', ParseUUIDPipe) classId: string,
     @Query() query: AiInternalContextDto,
   ) {
-    await this.authorizeContext(classId, query);
+    const { isStudent } = await this.authorizeContext(classId, query);
     const chunks = await searchRagChunks(this.db, {
       classId,
       subjectId: query.subjectId,
       query: query.query,
       limit: 8,
+      audience: isStudent || query.audience === 'student' ? 'student' : 'staff',
     });
     return chunks.map(({ id, title, sourceName, chunkIndex, content, createdAt }) => ({ id, title, sourceName, chunkIndex, content, createdAt }));
   }

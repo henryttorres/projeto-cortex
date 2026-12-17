@@ -1073,6 +1073,7 @@ export class OfficeTelemetryController {
           subjectId: dto.subjectId,
           query: ragSearchQuery,
           limit: 4,
+          audience: dto.simulateStudent ? 'student' : 'staff',
         }),
       this.db.learningGap.findMany({
         where: { classId: dto.classId, subjectId: dto.subjectId },
