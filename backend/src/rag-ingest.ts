@@ -139,6 +139,85 @@ function normalizedWords(value: string) {
     .match(/[\p{L}\p{N}]{3,}/gu) || [];
 }
 
+function canonicalPtStem(word: string): string {
+  if (word.length >= 6 && word.endsWith('oes')) return `${word.slice(0, -3)}ao`;
+  if (word.length >= 6 && word.endsWith('aes')) return `${word.slice(0, -3)}ao`;
+  if (word.length >= 5 && /[aeou]is$/.test(word)) return `${word.slice(0, -2)}l`;
+  if (word.length >= 5 && word.endsWith('es') && !word.endsWith('ses')) return word.slice(0, -2);
+  if (word.length >= 5 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+  return word;
+}
+
+function matchesMorphologicalPrefix(queryWord: string, candidateWords: string[]): boolean {
+  if (queryWord.length < 7) return false;
+  const prefix = queryWord.slice(0, 7);
+  return candidateWords.some(
+    candidate => candidate.length >= 7
+      && candidate.startsWith(prefix)
+      && Math.abs(candidate.length - queryWord.length) <= 3,
+  );
+}
+
+export function scoreChunkRelevance(
+  record: { title: string; sourceName: string; content: string },
+  query: string,
+): number {
+  const rawWords = [...new Set(normalizedWords(query || ''))];
+  const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
+  if (!contentWords.length) return 0;
+
+  const titleWords = normalizedWords(`${record.title} ${record.sourceName}`);
+  const contentWordsList = normalizedWords(record.content);
+  const titleSet = new Set(titleWords);
+  const contentSet = new Set(contentWordsList);
+  const titleStems = new Set(titleWords.map(canonicalPtStem));
+  const contentStems = new Set(contentWordsList.map(canonicalPtStem));
+  const allWords = [...titleSet, ...contentSet];
+
+  let score = 0;
+  for (const word of contentWords) {
+    const stem = canonicalPtStem(word);
+    if (titleSet.has(word) || titleStems.has(stem)) {
+      score += 3.5;
+    } else if (contentSet.has(word) || contentStems.has(stem)) {
+      score += 2;
+    } else if (matchesMorphologicalPrefix(word, allWords)) {
+      score += 1;
+    }
+  }
+  return score;
+}
+
+export function filterStrongFallbackChunks<T extends {
+  title: string;
+  sourceName: string;
+  content: string;
+  embeddingJson?: unknown;
+}>(
+  chunks: T[],
+  query: string,
+  opts?: { audience?: 'student' | 'staff'; limit?: number },
+): T[] {
+  const limit = Math.min(Math.max(opts?.limit ?? 2, 1), 8);
+  const scored = chunks
+    .filter(chunk => {
+      if (isChunkQuarantined(chunk)) return false;
+      if (opts?.audience === 'student' && isInstitutionalOrCreatorPiiChunk(chunk)) return false;
+      const combined = `${chunk.title}\n${chunk.sourceName}\n${chunk.content}`;
+      if (containsPersonalOrCreatorPii(combined)) return false;
+      return true;
+    })
+    .map(chunk => ({ chunk, score: scoreChunkRelevance(chunk, query) }))
+    .filter(item => item.score >= 2.0);
+  if (!scored.length) return [];
+  const maxScore = Math.max(...scored.map(item => item.score));
+  return scored
+    .filter(item => item.score >= maxScore * 0.45)
+    .sort((left, right) => right.score - left.score)
+    .slice(0, limit)
+    .map(item => item.chunk);
+}
+
 const PERSONAL_OR_CREATOR_PII_RE = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/(?:in|pub)\/|(?:\bOs\s+Construtores\b|\bLuiz\s+Eduardo(?:\s+Lima|\s+Vinhas)\b|\bHenry\s+Torres\b|github\.com\/henryttorres\/projeto-cortex|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)|(?<!\d)(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)9?\d{4}[-.\s]?\d{4}(?!\d))/iu;
 
 export function containsPersonalOrCreatorPii(text: string): boolean {
@@ -205,19 +284,13 @@ export async function searchRagChunks(
   if (!rawWords.length) return eligibleRecords.slice(0, limit);
   const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
   if (!contentWords.length) return [];
-  return eligibleRecords.map(record => {
-    const titleSet = new Set(normalizedWords(`${record.title} ${record.sourceName}`));
-    const contentSet = new Set(normalizedWords(record.content));
-    const allWords = new Set([...titleSet, ...contentSet]);
-    const prefixes = new Set([...allWords].filter(w => w.length >= 5).map(w => w.slice(0, 5)));
-    let score = 0;
-    for (const word of contentWords) {
-      if (titleSet.has(word)) score += 3.5;
-      else if (contentSet.has(word)) score += 2;
-      else if (word.length >= 5 && prefixes.has(word.slice(0, 5))) score += 1;
-    }
-    return { record, score };
-  }).filter(item => item.score >= 1)
+  const scored = eligibleRecords
+    .map(record => ({ record, score: scoreChunkRelevance(record, input.query || '') }))
+    .filter(item => item.score >= 2.0);
+  if (!scored.length) return [];
+  const maxScore = Math.max(...scored.map(item => item.score));
+  return scored
+    .filter(item => item.score >= maxScore * 0.35)
     .sort((left, right) => right.score - left.score || right.record.createdAt.getTime() - left.record.createdAt.getTime())
     .slice(0, limit)
     .map(item => item.record);

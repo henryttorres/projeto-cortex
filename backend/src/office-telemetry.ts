@@ -28,7 +28,7 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
-import { containsPersonalOrCreatorPii, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
+import { filterStrongFallbackChunks, searchRagChunks } from './rag-ingest';
 import { checkNotebookLmAvailability, resolveSubjectNotebookUrl } from './subjects';
 
 export { OfficeTelemetryService };
@@ -1233,11 +1233,9 @@ export class OfficeTelemetryController {
 
     let deterministicFallback = false;
     if (failure instanceof AdkUnavailableError && !answer) {
-      const safeFallbackChunks = chunks.filter(chunk => {
-        const combined = `${chunk.title}\n${chunk.sourceName}\n${chunk.content}`;
-        if (dto.simulateStudent && isInstitutionalOrCreatorPiiChunk(chunk)) return false;
-        if (containsPersonalOrCreatorPii(combined)) return false;
-        return true;
+      const safeFallbackChunks = filterStrongFallbackChunks(chunks, ragSearchQuery, {
+        audience: dto.simulateStudent ? 'student' : 'staff',
+        limit: 2,
       });
       const isAntiCheatFallback = detectStudentGapKind(dto.message) === 'tentativa_cola';
       const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(dto.message);

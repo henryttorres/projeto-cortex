@@ -1010,3 +1010,82 @@ test('office deterministic fallback never dumps institutional or creator PII chu
     await db.subject.delete({ where: { id: subject.id } });
   }
 });
+
+test('searchRagChunks rejects const-vs-construtores prefix collision and fallback abstains honestly when off-topic', async () => {
+  const { searchRagChunks } = await import('../dist/rag-ingest.js');
+  const subject = await db.subject.create({
+    data: { classId: classA.id, name: `História Colisão ${Date.now()}` },
+  });
+  await db.ragDocumentChunk.createMany({
+    data: [
+      {
+        classId: classA.id,
+        subjectId: subject.id,
+        title: 'Constituição de 1824: sistema eleitoral censitário',
+        sourceName: 'constituicao-1824.txt',
+        chunkIndex: 0,
+        content: 'A Constituição Imperial de 1824 instituiu o Poder Moderador e o voto censitário em dois graus.',
+      },
+      {
+        classId: classA.id,
+        subjectId: subject.id,
+        title: 'Material Institucional',
+        sourceName: 'institucional.pdf',
+        chunkIndex: 0,
+        content: 'Os Construtores do projeto desenvolveram a arquitetura SaaS B2B.',
+      },
+    ],
+  });
+  const previousAdkUrl = process.env.CORTEX_ADK_URL;
+  const previousToken = process.env.CORTEX_INTERNAL_TOKEN;
+  process.env.CORTEX_ADK_URL = 'http://127.0.0.1:1';
+  process.env.CORTEX_INTERNAL_TOKEN = 'test-internal-token';
+  try {
+    const matched = await searchRagChunks(db, {
+      classId: classA.id,
+      subjectId: subject.id,
+      query: 'Como funcionava o voto na Constituição de 1824?',
+      limit: 4,
+      audience: 'student',
+    });
+    assert.equal(matched.length, 1);
+    assert.match(matched[0].title, /Constituição de 1824/);
+    assert.doesNotMatch(matched[0].content, /Construtores/);
+
+    const fallbackOnTopic = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Como funcionava o voto na Constituição de 1824?',
+        modelOverride: 'auto',
+        simulateStudent: true,
+      })
+      .expect(201);
+    assert.equal(fallbackOnTopic.body.sourceMode, 'deterministic_no_ai');
+    assert.match(fallbackOnTopic.body.answer, /Poder Moderador/);
+    assert.doesNotMatch(fallbackOnTopic.body.answer, /Construtores/);
+
+    const fallbackOffTopic = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Qual é a fórmula da fotossíntese clorofilada?',
+        modelOverride: 'auto',
+        simulateStudent: true,
+      })
+      .expect(201);
+    assert.equal(fallbackOffTopic.body.sourceMode, 'deterministic_no_ai');
+    assert.match(fallbackOffTopic.body.answer, /não encontrei evidência/i);
+    assert.doesNotMatch(fallbackOffTopic.body.answer, /Construtores|Poder Moderador/i);
+  } finally {
+    if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
+    else process.env.CORTEX_ADK_URL = previousAdkUrl;
+    if (previousToken === undefined) delete process.env.CORTEX_INTERNAL_TOKEN;
+    else process.env.CORTEX_INTERNAL_TOKEN = previousToken;
+    await db.subject.delete({ where: { id: subject.id } });
+  }
+});

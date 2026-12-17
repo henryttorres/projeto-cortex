@@ -6,7 +6,7 @@ import { Request } from 'express';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
-import { containsPersonalOrCreatorPii, isChunkQuarantined, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
+import { filterStrongFallbackChunks, isChunkQuarantined, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
 import { OfficeTelemetryService, type StudentStudyTelemetryMetadata } from './office-stream.service';
 
@@ -504,9 +504,9 @@ export class AiBridgeController {
 
     if (failure instanceof AdkUnavailableError) {
       this.logger.warn(`ADK indisponivel (${failure.message}); usando resposta deterministica limpa em PT-BR.`);
-      const safeFallbackChunks = chunks.filter(chunk => {
-        const combined = `${chunk.title}\n${chunk.sourceName}\n${chunk.content}`;
-        return !isInstitutionalOrCreatorPiiChunk(chunk) && !containsPersonalOrCreatorPii(combined);
+      const safeFallbackChunks = filterStrongFallbackChunks(chunks, input.message, {
+        audience: 'student',
+        limit: 2,
       });
       const isAntiCheat = detectStudentGapKind(input.message) === 'tentativa_cola';
       const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(input.message);
