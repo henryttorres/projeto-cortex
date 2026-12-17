@@ -714,7 +714,7 @@ export class AiBridgeController {
       ? chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relevante foi encontrado no acervo desta disciplina.';
     const localRagContext = chunks.length
-      ? chunks.map(chunk => `[Fonte: ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relevante foi encontrado no acervo desta disciplina.';
     const prefetchedGaps = recentStudentGaps.map(gap => ({
       kind: gap.kind,

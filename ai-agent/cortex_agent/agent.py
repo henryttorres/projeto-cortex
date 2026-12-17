@@ -116,17 +116,35 @@ def strip_uuids_from_text(text: str) -> str:
     return re.sub(r" +([.,;:!?])", r"\1", cleaned).strip()
 
 
-def sanitize_student_output_uuids(text: str) -> str:
+def sanitize_student_output_uuids(
+    text: str,
+    allowed_ids: set[str] | None = None,
+) -> str:
     if not text:
         return ""
     preserved: list[str] = []
+    allowed = {item.strip() for item in (allowed_ids or set()) if item and item.strip()}
 
     def _keep_chip(match: re.Match[str]) -> str:
         token = f"__CORTEX_CHIP_{len(preserved)}__"
         preserved.append(match.group(0))
         return token
 
+    def _keep_allowed_citation(match: re.Match[str]) -> str:
+        cid = match.group(1).strip()
+        if cid not in allowed:
+            return match.group(0)
+        token = f"__CORTEX_CIT_{len(preserved)}__"
+        preserved.append(f"[{cid}]")
+        return token
+
     masked = re.sub(r"Fonte verificada #[0-9a-f]{8}", _keep_chip, text, flags=re.IGNORECASE)
+    if allowed:
+        masked = re.sub(
+            r"\[(?:chunkId=|chunk_id=|id=)?([A-Za-z0-9_.:=-]{3,128})\]",
+            _keep_allowed_citation,
+            masked,
+        )
     cleaned = strip_uuids_from_text(masked)
     cleaned = _LINKEDIN_PROFILE_PATTERN.sub("", cleaned)
     cleaned = _AUTHORSHIP_CREDIT_PATTERN.sub("", cleaned)
@@ -135,7 +153,34 @@ def sanitize_student_output_uuids(text: str) -> str:
     cleaned = re.sub(r" +([.,;:!?])", r"\1", cleaned)
     for idx, chip in enumerate(preserved):
         cleaned = cleaned.replace(f"__CORTEX_CHIP_{idx}__", chip)
+        cleaned = cleaned.replace(f"__CORTEX_CIT_{idx}__", chip)
     return cleaned.strip()
+
+
+def _preserve_verified_chunk_headers(text: str, allowed_ids: set[str]) -> str:
+    if not text:
+        return ""
+    if not allowed_ids:
+        return strip_uuids_from_text(text)
+    preserved: list[str] = []
+
+    def _keep_header(match: re.Match[str]) -> str:
+        cid = match.group(1).strip()
+        if cid not in allowed_ids:
+            return match.group(0)
+        token = f"__CORTEX_HDR_{len(preserved)}__"
+        preserved.append(match.group(0))
+        return token
+
+    masked = re.sub(
+        r"\[(?:chunkId=|chunk_id=|id=)?([A-Za-z0-9_.:=-]{3,128})(?:[^\]]*)\]",
+        _keep_header,
+        text,
+    )
+    cleaned = strip_uuids_from_text(masked)
+    for idx, hdr in enumerate(preserved):
+        cleaned = cleaned.replace(f"__CORTEX_HDR_{idx}__", hdr)
+    return cleaned
 
 
 def normalize_profile(raw: object) -> str:
@@ -261,9 +306,14 @@ def _build_local_history_contents(history_summary: str, max_messages: int = 6) -
 
 
 def _prepare_local_prompt_state(state: dict) -> None:
-    if not state.get("cortex_local_rag_context"):
-        raw_rag = str(state.get("cortex_rag_context", "") or "")
-        state["cortex_local_rag_context"] = strip_uuids_from_text(raw_rag)
+    allowed_ids = {
+        str(item).strip()
+        for item in (state.get("verified_chunk_ids") or [])
+        if isinstance(item, str) and item.strip()
+    }
+    raw_local_rag = str(state.get("cortex_local_rag_context") or state.get("cortex_rag_context") or "")
+    if raw_local_rag:
+        state["cortex_local_rag_context"] = _preserve_verified_chunk_headers(raw_local_rag, allowed_ids)
     if state.get("cortex_query"):
         state["cortex_query"] = strip_uuids_from_text(str(state["cortex_query"]))
     if state.get("cortex_history_summary"):
@@ -274,11 +324,16 @@ def _prepare_local_prompt_state(state: dict) -> None:
 
 def _before_local_model(callback_context: Context, llm_request):
     _prepare_local_prompt_state(callback_context.state)
+    allowed_ids = {
+        str(item).strip()
+        for item in (callback_context.state.get("verified_chunk_ids") or [])
+        if isinstance(item, str) and item.strip()
+    }
     if getattr(llm_request, "contents", None):
         for content in llm_request.contents:
             for part in getattr(content, "parts", None) or []:
                 if getattr(part, "text", None):
-                    part.text = strip_uuids_from_text(part.text)
+                    part.text = _preserve_verified_chunk_headers(part.text, allowed_ids)
     blocked = security_before_model_callback(callback_context, llm_request)
     if blocked is not None:
         return blocked
@@ -372,11 +427,27 @@ def _sanitize_local_after_model(callback_context: Context, llm_response):
                 ):
                     cleaned = _LOCAL_ABSTENTION_PTBR
                 elif not is_mgmt and intent in {"academic_query", "lesson_plan"}:
+                    evidence_ids = [
+                        str(x)
+                        for x in (callback_context.state.get("verified_chunk_ids") or [])
+                        if isinstance(x, str)
+                    ]
                     factual_issue = detect_factual_drift(cleaned, verified_chunks, query)
                     if factual_issue:
-                        cleaned = safe_factual_correction_ptbr(factual_issue, verified_chunks)
+                        cleaned = safe_factual_correction_ptbr(
+                            factual_issue,
+                            verified_chunks,
+                            evidence_ids,
+                            query=query,
+                            draft=cleaned,
+                        )
                 if profile == "student":
-                    cleaned = sanitize_student_output_uuids(cleaned)
+                    evidence_ids_set = {
+                        str(x).strip()
+                        for x in (callback_context.state.get("verified_chunk_ids") or [])
+                        if isinstance(x, str) and x.strip()
+                    }
+                    cleaned = sanitize_student_output_uuids(cleaned, allowed_ids=evidence_ids_set)
                 part.text = cleaned
     active_usage = _active_model_usage.get()
     if active_usage is not None:
@@ -390,12 +461,11 @@ def _after_local_ollama(context: Context):
     if context.state.get("cortex_management_query"):
         context.state["responding_agent"] = "coordinator"
         context.state["responding_room"] = "reception"
-        room = "reception"
+        record_office_trace(context.state, "reception", "COMPLETED", "local_ollama_agent")
     else:
         context.state["responding_agent"] = "professor"
         context.state["responding_room"] = "classroom"
-        room = "professor"
-    record_office_trace(context.state, room, "COMPLETED", "local_ollama_agent")
+        record_office_trace(context.state, "professor", "DRAFTED", "local_draft_ready_for_supervisor")
     return None
 
 
@@ -411,12 +481,12 @@ Voce e o Professor de {cortex_subject_name?} do Instituto Cortex. Responda EXCLU
 em no maximo 2 a 3 paragrafos curtos (60 a 120 palavras), avancando 1 etapa por vez com 1 pergunta curta ao final.
 E ESTRITAMENTE PROIBIDO emitir caracteres chineses, japoneses, coreanos ou frases em ingles.
 Nao despeje lista numerada de 5 etapas (a menos que Roteiro completo seja True).
-Se Perfil do usuario for "student": NUNCA se apresente como agente de contingencia ou modelo local, NUNCA cite nomes de modelos (Gemini, Ollama, Qwen) e NUNCA escreva UUIDs ou IDs tecnicos; identifique-se apenas como Professor da disciplina.
+Se Perfil do usuario for "student": NUNCA se apresente como agente de contingencia ou modelo local, NUNCA cite nomes de modelos (Gemini, Ollama, Qwen) e NUNCA escreva UUIDs soltos no texto corrido (use apenas o marcador exato [<chunkId>] quando citar uma fonte); identifique-se apenas como Professor da disciplina.
 Se Intencao detectada for "greeting" ou "office_meta", apresente-se de forma natural e objetiva como Professor da disciplina, NUNCA cite [<id>] e NUNCA mencione NotebookLM.
 Se Pergunta ampla de visao geral for True e houver trechos em Trechos autorizados: proponha 2 ou 3 caminhos concretos usando os temas reais dos trechos abaixo e convide o aluno a escolher um deles.
 Se o estudante pedir gabarito pronto, resposta final direta ou cola, recuse com empatia ("Nao posso fornecer o gabarito pronto, mas vamos construir juntos!") sem entregar a resposta final e faca 1 pergunta curta sobre o primeiro passo.
-Para duvidas academicas, cite apenas se os Trechos autorizados realmente tratarem do assunto perguntado; se o acervo estiver vazio ou for de outro tema, diga "Nao encontrei evidencia no acervo desta disciplina" e indique o Caderno NotebookLM oficial da disciplina.
-Fidelidade documental e cronologica: nunca chame Constituicao de "decreto" se o acervo nao citar decreto; os valores censitarios (100, 200 e 400 mil-reis) pertencem somente a Constituicao de 1824; em 1891 acabou o criterio censitario por renda; em 1988 vigora o sufragio universal SEM exigencia de renda minima; se perguntarem por artigo ausente no acervo (ex.: art. 98), declare que esse artigo nao consta no acervo.
+Para duvidas academicas, cite o ID exato no formato [<chunkId>] presente em Trechos autorizados quando o trecho fundamentar a resposta; nunca invente artigos, leis, valores ou cite [chunkId] de outro tema. Se o acervo estiver vazio ou nao tratar do assunto perguntado, diga "Nao encontrei evidencia no acervo desta disciplina" sem citar [<id>] e indique o Caderno NotebookLM oficial da disciplina.
+Fidelidade documental e cronologica: nunca chame a Constituicao Imperial de 1824 de "decreto", "republica" ou "Senado da Republica"; os valores censitarios (100, 200 e 400 mil-reis) pertencem somente a Constituicao de 1824; em 1891 acabou o criterio censitario por renda; em 1988 vigora o sufragio universal SEM exigencia de renda minima; se perguntarem por artigo ausente no acervo, declare que esse artigo nao consta no acervo.
 Escreva matematica em texto simples e Unicode (ex.: f(x) = ax + b, x², Δ), nunca use \\( \\) ou $.
 
 Perfil do usuario: {cortex_profile?}. admin, director e coordinator sao gestores; teacher e operador docente; student segue exclusivamente a tutoria socratica e nao recebe metadados internos.
@@ -689,28 +759,49 @@ class CoordinatorAgent(BaseAgent):
                         custom_metadata=abstain_meta,
                     )
                     return
-                has_local_answer = False
+                local_draft_text = ""
+                local_partial_chunks: list[str] = []
+                local_security_blocked = False
                 try:
                     async with aclosing(route_target.run_async(ctx)) as events:
                         async for event in events:
                             if event.error_code:
                                 raise CloudModelsUnavailable(event.error_message or event.error_code)
-                            if (
-                                not event.partial
-                                and event.content
-                                and event.content.parts
-                                and any(part.text for part in event.content.parts)
-                            ):
-                                has_local_answer = True
-                                if not event.turn_complete:
+                            if ctx.session.state.get("security_status") == "BLOCKED":
+                                local_security_blocked = True
+                            text_parts = (
+                                "".join(part.text or "" for part in event.content.parts).strip()
+                                if event.content and event.content.parts
+                                else ""
+                            )
+                            if event.partial and text_parts:
+                                local_partial_chunks.append(text_parts)
+                            elif text_parts:
+                                local_draft_text = text_parts
+                            if local_mgmt or local_security_blocked:
+                                if text_parts and not event.partial and not event.turn_complete:
                                     event.turn_complete = True
-                            yield event
-                    if not has_local_answer:
+                                yield event
+                            elif event.actions and (event.actions.state_delta or event.actions.artifact_delta):
+                                yield Event(
+                                    invocation_id=ctx.invocation_id,
+                                    author=event.author,
+                                    actions=event.actions,
+                                )
+                    if not local_draft_text and local_partial_chunks:
+                        local_draft_text = "".join(local_partial_chunks).strip()
+                    if not local_draft_text:
                         raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
                     if usage.llm_elapsed_s <= 0:
                         usage.llm_elapsed_s = max(0.05, time.perf_counter() - local_t0)
                         if usage.output_tokens > 0:
                             usage.tokens_per_second = round(usage.output_tokens / usage.llm_elapsed_s, 1)
+                    if not local_mgmt and not local_security_blocked:
+                        ctx.session.state["professor_draft"] = local_draft_text
+                        ctx.session.state["supervisor_loop_active"] = False
+                        async with aclosing(supervisor_agent.run_async(ctx)) as sup_events:
+                            async for sup_event in sup_events:
+                                yield sup_event
                 except Exception as err:
                     logger.warning(
                         "Falha no motor local Ollama (%s); emitindo fallback controlado.",
@@ -728,13 +819,37 @@ class CoordinatorAgent(BaseAgent):
                     )
                     return
 
-                agent_meta = _default_agent_meta(target_name, False)
-                metadata = {
-                    **source_metadata(usage),
-                    **agent_meta,
-                    **gap_meta,
-                    "latencyMs": round((time.perf_counter() - local_t0) * 1000),
-                }
+                if local_security_blocked:
+                    metadata = {
+                        "sourceMode": "deterministic_no_ai",
+                        "modelUsed": "guardrail",
+                        "isAiGenerated": False,
+                        "respondingAgent": "security",
+                        "respondingRoom": "security",
+                        **gap_meta,
+                        "latencyMs": round((time.perf_counter() - local_t0) * 1000),
+                    }
+                elif not local_mgmt and ctx.session.state.get("supervisor_verdict") == "BLOCKED":
+                    metadata = {
+                        "sourceMode": "deterministic_no_ai",
+                        "modelUsed": "guardrail",
+                        "isAiGenerated": False,
+                        "respondingAgent": "supervisor",
+                        "respondingRoom": "security",
+                        **gap_meta,
+                        "latencyMs": round((time.perf_counter() - local_t0) * 1000),
+                    }
+                else:
+                    agent_meta = {
+                        "respondingAgent": str(ctx.session.state.get("responding_agent") or _default_agent_meta(target_name, False)["respondingAgent"]),
+                        "respondingRoom": str(ctx.session.state.get("responding_room") or _default_agent_meta(target_name, False)["respondingRoom"]),
+                    }
+                    metadata = {
+                        **source_metadata(usage),
+                        **agent_meta,
+                        **gap_meta,
+                        "latencyMs": round((time.perf_counter() - local_t0) * 1000),
+                    }
                 yield Event(
                     invocation_id=ctx.invocation_id,
                     author=self.name,
@@ -805,25 +920,51 @@ class CoordinatorAgent(BaseAgent):
                 )
                 yield Event(author=self.name, actions=fallback_actions)
                 try:
-                    has_local_answer = False
+                    local_draft_text = ""
+                    local_partial_chunks: list[str] = []
+                    local_mgmt = bool(ctx.session.state.get("cortex_management_query"))
+                    local_security_blocked = False
                     async with aclosing(local_ollama_agent.run_async(ctx)) as events:
                         async for event in events:
                             if event.error_code:
                                 if is_local_model_unavailable(event.error_code):
                                     raise CloudModelsUnavailable(event.error_message or event.error_code)
                                 raise RuntimeError(event.error_message or event.error_code)
-                            if (
-                                not event.partial
-                                and event.content
-                                and event.content.parts
-                                and any(part.text for part in event.content.parts)
-                            ):
-                                has_local_answer = True
-                                if not event.turn_complete:
+                            if ctx.session.state.get("security_status") == "BLOCKED":
+                                local_security_blocked = True
+                            text_parts = (
+                                "".join(part.text or "" for part in event.content.parts).strip()
+                                if event.content and event.content.parts
+                                else ""
+                            )
+                            if event.partial and text_parts:
+                                local_partial_chunks.append(text_parts)
+                            elif text_parts:
+                                local_draft_text = text_parts
+                            if local_mgmt or local_security_blocked:
+                                if text_parts and not event.partial and not event.turn_complete:
                                     event.turn_complete = True
-                            yield event
-                    if not has_local_answer:
+                                yield event
+                            elif event.actions and (event.actions.state_delta or event.actions.artifact_delta):
+                                yield Event(
+                                    invocation_id=ctx.invocation_id,
+                                    author=event.author,
+                                    actions=event.actions,
+                                )
+                    if not local_draft_text and local_partial_chunks:
+                        local_draft_text = "".join(local_partial_chunks).strip()
+                    if not local_draft_text:
                         raise CloudModelsUnavailable("O modelo Ollama nao produziu resposta textual.")
+                    if local_security_blocked:
+                        was_security_blocked = True
+                    elif not local_mgmt:
+                        ctx.session.state["professor_draft"] = local_draft_text
+                        ctx.session.state["supervisor_loop_active"] = False
+                        async with aclosing(supervisor_agent.run_async(ctx)) as sup_events:
+                            async for sup_event in sup_events:
+                                yield sup_event
+                        if ctx.session.state.get("supervisor_verdict") == "BLOCKED":
+                            was_security_blocked = True
                 except Exception as error:
                     logger.warning(
                         "Contingencia Ollama indisponivel (%s); o NestJS executara o nivel deterministico.",

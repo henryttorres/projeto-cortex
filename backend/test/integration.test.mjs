@@ -505,6 +505,38 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       const send = event => res.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (adkMode === 'local-supervised') {
+        send({
+          actions: {
+            stateDelta: {
+              office_trace: [
+                { room: 'reception', status: 'ROUTED', details: 'classroom:academic_query', timestamp: new Date().toISOString() },
+                { room: 'security', status: 'PASSED', details: 'input_checked', timestamp: new Date().toISOString() },
+                { room: 'professor', status: 'DRAFTED', details: 'local_draft_ready_for_supervisor', timestamp: new Date().toISOString() },
+                { room: 'supervisor', status: 'APPROVED', details: 'checks_passed_with_citation', timestamp: new Date().toISOString() },
+              ],
+            },
+          },
+        });
+        send({
+          author: 'supervisor_agent',
+          turnComplete: true,
+          content: { parts: [{ text: 'Na função afim, o coeficiente a define a inclinação.' }] },
+        });
+        send({
+          author: 'root_agent',
+          customMetadata: {
+            sourceMode: 'ollama_local',
+            modelUsed: 'ollama_chat/qwen2.5:3b',
+            isAiGenerated: true,
+            selectionMode: 'manual',
+            respondingAgent: 'professor',
+            respondingRoom: 'classroom',
+          },
+        });
+        res.end();
+        return;
+      }
       if (adkMode === 'local-direct') {
         send({
           author: 'local_ollama_agent',
@@ -667,6 +699,18 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.ok(received.some(event => event.type === 'chat.completed'));
     assert.equal(received.filter(event => event.type === 'chat.deterministic').length, 2);
     assert.ok(transitions.every(event => event.seedId === undefined));
+
+    adkMode = 'local-supervised';
+    const localSupervised = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({ classId: classA.id, subjectId: subject.id, message: 'Explique função afim.', modelOverride: 'ollama_local', simulateStudent: true })
+      .expect(201);
+    assert.equal(localSupervised.body.sourceMode, 'ollama_local');
+    assert.equal(localSupervised.body.supervisorAudited, true);
+    const localSupCompletion = received.filter(event => event.type === 'chat.completed').at(-1)?.data;
+    assert.equal(localSupCompletion?.room, 'supervisor');
+    assert.equal(localSupCompletion?.status, 'COMPLETED');
 
     const offTopicSearch = await marina.get(
       `/api/classes/${classA.id}/rag-chunks?subjectId=${subject.id}&query=${encodeURIComponent('Na Constituição de 1824, qualquer cidadão votava com base no material?')}`,

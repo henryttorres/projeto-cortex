@@ -1123,7 +1123,7 @@ export class OfficeTelemetryController {
       ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
     const localRagContext = chunks.length
-      ? chunks.map(chunk => `[Fonte: ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
     const verifiedChunkIds = chunks.map(chunk => chunk.id);
     const verifiedAcervoChunks = chunks.map(chunk => ({
@@ -1306,7 +1306,9 @@ export class OfficeTelemetryController {
     }
 
     const resolvedAgent = agentMeta ?? defaultAgentFromAuthor(finalAuthor);
-    const localDirectProfessor = resolvedAgent.respondingAgent === 'professor'
+    const localDirectProfessor = !supervisorAudited
+      && !supervisorBlocked
+      && resolvedAgent.respondingAgent === 'professor'
       && provenance?.sourceMode === 'ollama_local';
     const completedRoom = resolvedAgent.respondingAgent === 'security' || supervisorBlocked
       ? 'security'

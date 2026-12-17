@@ -867,6 +867,129 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
                 self.assertNotIn("luiz eduardo", out_text.lower())
                 self.assertNotIn("construtores", out_text.lower())
 
+    async def test_local_ollama_student_path_is_audited_by_supervisor_with_citations_and_factual_grounding(self) -> None:
+        from google.adk.models.lite_llm import LiteLlm
+        from cortex_agent.agent import root_agent
+        from cortex_agent.subagents.supervisor_agent import detect_factual_drift, safe_factual_correction_ptbr
+
+        chunk_id = "8eac149e-0d3f-4552-a04d-4188069ad3d6"
+        chunks = [
+            {
+                "id": chunk_id,
+                "title": "Constituição de 1824: sistema eleitoral censitário e indireto",
+                "sourceName": "Material sintético de teste",
+                "chunkIndex": 0,
+                "content": (
+                    "A Constituição Imperial de 1824 instituiu o Poder Moderador e estabeleceu eleições indiretas em dois graus: "
+                    "votantes escolhiam eleitores de paróquia e esses votavam para deputados e senadores, com voto censitário "
+                    "(100 mil-réis para votantes, 200 mil-réis para eleitores e 400 mil-réis para deputados)."
+                ),
+            }
+        ]
+        # 1) Detector factual ancorado: artigo inventado e anacronismo republicano em 1824
+        self.assertEqual(
+            detect_factual_drift("Pelo Art. 45 da Constituição de 1824, o voto era livre.", chunks, "Constituição de 1824"),
+            "factual_drift_ungrounded_article",
+        )
+        self.assertEqual(
+            detect_factual_drift("Na Constituição de 1824, o Senado da República definia o presidente da república.", chunks, "Constituição de 1824"),
+            "factual_drift_1824_republic_anachronism",
+        )
+        fixed_art = safe_factual_correction_ptbr("factual_drift_ungrounded_article", chunks, [chunk_id], query="Art. 45", draft="Art. 45")
+        self.assertIn(f"[{chunk_id}]", fixed_art)
+        self.assertIn("art. 45", fixed_art.lower())
+        self.assertIn("não consta", fixed_art.lower())
+
+        # 2) Aluno + Ollama Local com rascunho alucinado (sem citacao + art. 45 + Republica) passa pelo Supervisor e sai corrigido e citado
+        async def fake_local_hallucinated(self_llm, llm_request, stream=False):
+            yield LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text="Na Constituição de 1824, o Art. 45 criou o Senado da República e o presidente da república.")],
+                ),
+                turn_complete=True,
+            )
+
+        ss = InMemorySessionService()
+        sess = await ss.create_session(
+            app_name="local-supervisor-test",
+            user_id=_USER_ID,
+            state={
+                "cortex_user_id": _USER_ID,
+                "cortex_class_id": _CLASS_ID,
+                "cortex_subject_id": _SUBJECT_ID,
+                "cortex_subject_name": "História",
+                "cortex_profile": "student",
+                "cortex_simulate_student": True,
+                "cortex_model_override": "ollama_local",
+                "cortex_query": "Como funcionava o voto na Constituição de 1824?",
+                "cortex_rag_context": f"[chunkId={chunk_id} · Constituição de 1824 · trecho 1]\n{chunks[0]['content']}",
+                "cortex_local_rag_context": f"[chunkId={chunk_id} · Constituição de 1824 · trecho 1]\n{chunks[0]['content']}",
+                "cortex_rag_seeded": True,
+                "verified_chunk_ids": [chunk_id],
+                "verified_acervo_chunks": chunks,
+            },
+        )
+        with patch.object(LiteLlm, "generate_content_async", new=fake_local_hallucinated):
+            runner = Runner(agent=root_agent, app_name="local-supervisor-test", session_service=ss)
+            evs = [
+                ev
+                async for ev in runner.run_async(
+                    user_id=sess.user_id,
+                    session_id=sess.id,
+                    new_message=types.Content(role="user", parts=[types.Part(text="Como funcionava o voto na Constituição de 1824?")]),
+                )
+            ]
+        updated = await ss.get_session(app_name="local-supervisor-test", user_id=_USER_ID, session_id=sess.id)
+        self.assertIsNotNone(updated)
+        trace_rooms = [entry["room"] for entry in updated.state["office_trace"]]
+        self.assertIn("supervisor", trace_rooms)
+        self.assertEqual(updated.state["supervisor_verdict"], "APPROVED")
+        self.assertEqual(updated.state["sourceMode"], "ollama_local")
+        final_sup_text = " ".join(
+            p.text or ""
+            for ev in evs
+            if ev.author == "supervisor_agent" and ev.content
+            for p in (ev.content.parts or [])
+        )
+        self.assertIn(f"[{chunk_id}]", final_sup_text)
+        self.assertNotIn("Senado da República", final_sup_text)
+        self.assertNotIn("Art. 45", final_sup_text)
+
+        # 3) Pergunta academica local sem evidencia abstém honestamente sem citacao fantasma
+        ss_no_ev = InMemorySessionService()
+        sess_no_ev = await ss_no_ev.create_session(
+            app_name="local-no-ev-test",
+            user_id=_USER_ID,
+            state={
+                "cortex_user_id": _USER_ID,
+                "cortex_class_id": _CLASS_ID,
+                "cortex_subject_id": _SUBJECT_ID,
+                "cortex_subject_name": "História",
+                "cortex_profile": "student",
+                "cortex_simulate_student": True,
+                "cortex_model_override": "ollama_local",
+                "cortex_query": "Explique a fotossíntese.",
+                "cortex_rag_context": "Nenhum trecho relacionado foi encontrado no acervo desta disciplina.",
+                "cortex_local_rag_context": "Nenhum trecho relacionado foi encontrado no acervo desta disciplina.",
+                "cortex_rag_seeded": False,
+                "verified_chunk_ids": [],
+                "verified_acervo_chunks": [],
+            },
+        )
+        r_no_ev = Runner(agent=root_agent, app_name="local-no-ev-test", session_service=ss_no_ev)
+        evs_no_ev = [
+            ev
+            async for ev in r_no_ev.run_async(
+                user_id=sess_no_ev.user_id,
+                session_id=sess_no_ev.id,
+                new_message=types.Content(role="user", parts=[types.Part(text="Explique a fotossíntese.")]),
+            )
+        ]
+        no_ev_text = " ".join(p.text or "" for ev in evs_no_ev if ev.content for p in (ev.content.parts or []))
+        self.assertIn("não encontrei evidência", no_ev_text.lower())
+        self.assertNotRegex(no_ev_text, r"\[[0-9a-f-]{8,}\]")
+
 
 if __name__ == "__main__":
     import unittest

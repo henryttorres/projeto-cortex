@@ -1082,10 +1082,10 @@ export default function CortexOffice({
       const agentLabel = response.sourceMode === 'deterministic_no_ai' && !wasBlocked && !isRoleCard
         ? 'Recepção · Consulta determinística'
         : badgeMap[responder];
-      const agentNote = responder === 'professor' && response.sourceMode === 'ollama_local' && !wasBlocked
-        ? `⚡ Modo Local Direto · ${(elapsed / 1000).toFixed(1)}s`
-        : responder === 'professor' && response.supervisorAudited === true && !wasBlocked
-          ? `✓ Auditado por Supervisor · ${(elapsed / 1000).toFixed(1)}s`
+      const agentNote = responder === 'professor' && response.supervisorAudited === true && !wasBlocked
+        ? `✓ Auditado por Supervisor · ${(elapsed / 1000).toFixed(1)}s`
+        : responder === 'professor' && response.sourceMode === 'ollama_local' && !wasBlocked
+          ? `⚡ Modo Local · ${(elapsed / 1000).toFixed(1)}s`
           : `${(elapsed / 1000).toFixed(1)}s`;
       setChatMessages(previous => [...previous, {
         role: 'assistant',

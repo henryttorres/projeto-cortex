@@ -50,7 +50,9 @@ _STEP_PREFIX_STRIP = re.compile(
     re.IGNORECASE,
 )
 _ANY_CITATION_BRACKET = re.compile(r"\s*\[(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{3,128}\]")
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_SENTENCE_SPLIT_RE = re.compile(
+    r"(?<!\bArt\.)(?<!\bArts\.)(?<!\bart\.)(?<!\barts\.)(?<!\bEx\.)(?<!\bex\.)(?<=[.!?])\s+|\n+"
+)
 _NEGATION_OF_CENSUS_RE = re.compile(
     r"\b(?:acabou|terminou|extinguiu|eliminou|encerrou|aboliu|superou|fim\s+do|deixou\s+de|"
     r"n[aã]o\s+(?:exig\w*|havia|tinha|mant\w*|prev\w*|requer\w*)|"
@@ -74,11 +76,30 @@ _DECRETO_CORRECTION_RE = re.compile(
     re.IGNORECASE,
 )
 _ART_98_RE = re.compile(r"\bart(?:igo)?\.?\s*98\b", re.IGNORECASE)
+_ANY_ARTICLE_RE = re.compile(r"\bart(?:igo)?s?\.?\s*(\d+)(?:[º°o])?\b", re.IGNORECASE)
+_ANY_ARTICLE_GROUP_RE = re.compile(r"\bart(?:igo)?s?\.?\s*([\d,\s e]+)", re.IGNORECASE)
+_MIL_REIS_VALUE_RE = re.compile(r"\b(\d+)\s*mil-r[eé]is\b", re.IGNORECASE)
+_REPUBLIC_ANACHRONISM_RE = re.compile(
+    r"\b(?:rep[uú]blica(?:n[oa])?|presidente\s+da\s+rep[uú]blica|senado\s+(?:da\s+rep[uú]blica|federal)|regime\s+republicano)\b",
+    re.IGNORECASE,
+)
+_IMPERIAL_CONTRAST_RE = re.compile(
+    r"\b(?:1889|1891|1934|1988|proclama[cç][aã]o\s+da\s+rep[uú]blica|n[aã]o\s+(?:era|havia|existia)\s+(?:uma\s+)?rep[uú]blica)\b",
+    re.IGNORECASE,
+)
 _ART_98_ABSTENTION_RE = re.compile(
     r"\b(?:n[aã]o\s+(?:consta|aparece|menciona|encontrei|est[aá]\s+no\s+acervo|h[aá]\s+refer[eê]ncia)|"
     r"ausente\s+no\s+acervo|sem\s+refer[eê]ncia\s+ao\s+art)\b",
     re.IGNORECASE,
 )
+_GROUNDING_STOPWORDS = {
+    "para", "como", "sobre", "qual", "quais", "pelo", "pela", "pelos", "pelas",
+    "este", "esta", "isso", "esse", "essa", "mais", "muito", "tambem", "entre",
+    "sem", "ate", "aos", "uma", "uns", "umas", "dos", "das", "nos", "nas",
+    "que", "porque", "pois", "entao", "assim", "aqui", "voce", "pode", "poderia",
+    "vamos", "juntos", "passo", "acervo", "disciplina", "material", "trecho",
+    "pergunta", "resposta", "conceito", "texto", "fonte", "exemplo", "qualquer",
+}
 
 
 def _chunks_corpus(verified_chunks: Any) -> str:
@@ -92,6 +113,47 @@ def _chunks_corpus(verified_chunks: Any) -> str:
         elif isinstance(item, str):
             parts.append(item)
     return "\n".join(parts)
+
+
+def _extract_article_numbers(text: str) -> set[str]:
+    nums = set(_ANY_ARTICLE_RE.findall(text or ""))
+    for match in _ANY_ARTICLE_GROUP_RE.finditer(text or ""):
+        for digits in re.findall(r"\d+", match.group(1)):
+            nums.add(digits)
+    return nums
+
+
+def _normalized_content_tokens(text: str) -> set[str]:
+    import unicodedata
+    norm = unicodedata.normalize("NFD", text or "")
+    ascii_text = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn").lower()
+    return {
+        tok
+        for tok in re.findall(r"[a-z0-9]{4,}", ascii_text)
+        if tok not in _GROUNDING_STOPWORDS
+    }
+
+
+def _extract_grounded_excerpt(verified_chunks: Any, max_chars: int = 240) -> str:
+    if not isinstance(verified_chunks, list) or not verified_chunks:
+        return ""
+    first = verified_chunks[0]
+    content = str(first.get("content") or "") if isinstance(first, Mapping) else str(first or "")
+    content = re.sub(r"\s+", " ", content).strip()
+    if not content:
+        return ""
+    if len(content) <= max_chars:
+        return content
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", content) if s.strip()]
+    acc = ""
+    for sent in sentences:
+        candidate = f"{acc} {sent}".strip() if acc else sent
+        if len(candidate) > max_chars and acc:
+            break
+        acc = candidate
+        if len(acc) >= 120:
+            break
+    return acc[:max_chars].rstrip(" ,;:")
 
 
 def detect_factual_drift(
@@ -122,17 +184,35 @@ def detect_factual_drift(
                     re.IGNORECASE,
                 ):
                     return "factual_drift_1891_values"
+        if _REPUBLIC_ANACHRONISM_RE.search(sentence) and not _IMPERIAL_CONTRAST_RE.search(sentence):
+            if "1824" in sentence or ("1824" in query and corpus_lower and "república" not in corpus_lower and "republica" not in corpus_lower):
+                return "factual_drift_1824_republic_anachronism"
 
     if corpus_lower and "constitui" in corpus_lower and "decreto" not in corpus_lower:
         if _DECRETO_MISNOMER_RE.search(draft) and not _DECRETO_CORRECTION_RE.search(draft):
             return "factual_drift_decreto_vs_constituicao"
 
-    if corpus_lower and not _ART_98_RE.search(corpus):
-        if _ART_98_RE.search(draft) and not _ART_98_ABSTENTION_RE.search(draft):
-            return "factual_drift_ungrounded_article"
-        if query and _ART_98_RE.search(query):
-            if not (_ART_98_RE.search(draft) and _ART_98_ABSTENTION_RE.search(draft)):
+    if corpus_lower:
+        corpus_articles = _extract_article_numbers(corpus)
+        for sentence in sentences:
+            sent_articles = _extract_article_numbers(sentence)
+            ungrounded_articles = sent_articles - corpus_articles
+            if ungrounded_articles and not _ART_98_ABSTENTION_RE.search(sentence):
                 return "factual_drift_ungrounded_article"
+        query_articles = _extract_article_numbers(query)
+        missing_query_articles = query_articles - corpus_articles
+        if missing_query_articles and not _ART_98_ABSTENTION_RE.search(draft):
+            return "factual_drift_ungrounded_article"
+
+        corpus_values = set(_MIL_REIS_VALUE_RE.findall(corpus))
+        draft_values = set(_MIL_REIS_VALUE_RE.findall(draft))
+        if corpus_values and (draft_values - corpus_values):
+            return "factual_drift_ungrounded_claim"
+
+        corpus_tokens = _normalized_content_tokens(corpus)
+        draft_tokens = _normalized_content_tokens(draft)
+        if len(corpus_tokens) >= 4 and len(draft_tokens & corpus_tokens) < 2:
+            return "factual_drift_ungrounded_claim"
 
     return None
 
@@ -141,6 +221,8 @@ def safe_factual_correction_ptbr(
     reason: str,
     verified_chunks: Any = None,
     evidence_ids: list[str] | None = None,
+    query: str = "",
+    draft: str = "",
 ) -> str:
     first_cit = f" [{evidence_ids[0]}]" if evidence_ids else ""
     if reason == "factual_drift_1988_income":
@@ -165,12 +247,27 @@ def safe_factual_correction_ptbr(
             "Qual dessas Constituições você quer analisar primeiro passo a passo?"
         )
     if reason == "factual_drift_ungrounded_article":
+        corpus_articles = _extract_article_numbers(_chunks_corpus(verified_chunks))
+        mentioned = sorted((_extract_article_numbers(query) | _extract_article_numbers(draft)) - corpus_articles)
+        art_label = f"o art. {mentioned[0]}" if mentioned else "esse artigo específico"
+        excerpt = _extract_grounded_excerpt(verified_chunks)
+        if excerpt:
+            return (
+                f"Pelo acervo desta disciplina: {excerpt}{first_cit} "
+                f"Observação importante: {art_label} não consta nos trechos indexados desta disciplina. "
+                "Qual ponto do trecho verificado acima você gostaria de explorar primeiro?"
+            )
         return (
-            "O acervo desta disciplina confirma que a Constituição Imperial de 1824 instituiu o Poder Moderador "
-            f"e estabeleceu eleições indiretas em dois graus com voto censitário{first_cit}, "
-            "mas o art. 98 não consta nos trechos indexados desta disciplina. "
-            "Podemos explorar o papel do Poder Moderador a partir do que consta no material — o que você já identificou sobre ele?"
+            f"Não encontrei referência a {art_label} nos trechos indexados desta disciplina{first_cit}. "
+            "Qual aspecto do material carregado você quer revisar primeiro?"
         )
+    if reason in {"factual_drift_1824_republic_anachronism", "factual_drift_ungrounded_claim"}:
+        excerpt = _extract_grounded_excerpt(verified_chunks)
+        if excerpt:
+            return (
+                f"Com base exclusivamente no acervo desta disciplina: {excerpt}{first_cit} "
+                "Qual detalhe desse trecho verificado você gostaria de analisar no próximo passo?"
+            )
     return (
         "Não encontrei respaldo suficiente nos trechos verificados do acervo para confirmar todos os detalhes solicitados. "
         "Podemos retomar exatamente o que consta no material da disciplina — qual ponto você quer revisar primeiro?"
@@ -261,10 +358,20 @@ def _feedback_for_revision(reason: str, available_ids: list[str]) -> str:
             "Corrija o termo documental: o acervo trata da Constituição (1824, 1891, 1988), não de um decreto. "
             "Se o estudante mencionar decreto, esclareça que se trata de Constituição."
         )
+    if reason == "factual_drift_1824_republic_anachronism":
+        return (
+            "Corrija o anacronismo: a Constituição de 1824 instituiu o Império/Monarquia com Poder Moderador, "
+            "não uma república ou Senado da República."
+        )
+    if reason == "factual_drift_ungrounded_claim":
+        return (
+            "Responda exclusivamente com os fatos e valores presentes nos trechos verificados do acervo, "
+            "sem inventar artigos, valores ou instituições."
+        )
     if reason == "factual_drift_ungrounded_article":
         return (
-            "O art. 98 não consta no acervo desta disciplina: responda apenas o que o trecho confirma sobre o Poder Moderador "
-            "e declare explicitamente que o art. 98 não consta no acervo."
+            "O artigo citado não consta no acervo desta disciplina: responda apenas o que os trechos confirmam "
+            "e declare explicitamente que o artigo específico não consta no acervo."
         )
     if reason == "invalid_citation":
         return (
@@ -594,6 +701,8 @@ class DeterministicSupervisorAgent(BaseAgent):
                 reason,
                 state.get("verified_acervo_chunks", []),
                 evidence_ids,
+                query=query,
+                draft=draft,
             )
             state["professor_draft"] = draft
             verdict, reason = "APPROVED", f"corrected_{reason}"
