@@ -16,6 +16,7 @@ from ..callbacks.security_callbacks import (
     has_raw_latex_delimiters,
     record_office_trace,
     sanitize_math_delimiters,
+    strip_internal_classification_labels,
 )
 
 _CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_.:=-]{3,128})\]")
@@ -102,6 +103,26 @@ _IMPERIAL_CONTRAST_RE = re.compile(
     r"\b(?:1889|1891|1934|1988|proclama[cç][aã]o\s+da\s+rep[uú]blica|n[aã]o\s+(?:era|havia|existia)\s+(?:uma\s+)?rep[uú]blica)\b",
     re.IGNORECASE,
 )
+_FABRICATED_HISTORICAL_ORGANS_RE = re.compile(
+    r"(?:\bConselho\s+Moderador\b"
+    r"|\bC[aâ]mara\s+Moderadora\b"
+    r"|\bConstitui[cç][aã]o\s+Provis[oó]ria\b"
+    r"|\bConstitui[cç][aã]o\s+de\s+1932\b"
+    r"|\bConstitui[cç][aã]o\s+Cidad[aã]\s+de\s+1934\b"
+    r"|\bPoder\s+Moderador\b[^.!?]{0,70}\b(?:exercido|composto|formado|administrado)\s+pelo\s+"
+    r"(?:Conselho|Senado|Parlamento|Congresso)\b)",
+    re.IGNORECASE,
+)
+_PODER_MODERADOR_RE = re.compile(r"\bpoder\s+moderador\b", re.IGNORECASE)
+_VOTO_CENSITARIO_ONLY_RE = re.compile(
+    r"\b(?:voto\s+censit[aá]rio|mil-r[eé]is|renda\s+l[ií]quida)\b",
+    re.IGNORECASE,
+)
+_ABBREV_BEFORE_DOT_RE = re.compile(
+    r"(?:^|[\s(\[\"“'])(?:D|Dr|Dra|Sr|Sra|Prof|Profa|Art|Arts|Ex|p[aá]g|pag|n[º°o]?|inc|cap|cf)$",
+    re.IGNORECASE,
+)
+_LIST_NUMBER_DOT_RE = re.compile(r"(?:^|\n|\s)\d+$")
 _ART_98_ABSTENTION_RE = re.compile(
     r"\b(?:n[aã]o\s+(?:consta|aparece|menciona|encontrei|est[aá]\s+no\s+acervo|h[aá]\s+refer[eê]ncia)|"
     r"ausente\s+no\s+acervo|sem\s+refer[eê]ncia\s+ao\s+art)\b",
@@ -149,7 +170,7 @@ def _normalized_content_tokens(text: str) -> set[str]:
     }
 
 
-def _extract_grounded_excerpt(verified_chunks: Any, max_chars: int = 240) -> str:
+def _extract_grounded_excerpt(verified_chunks: Any, max_chars: int = 360) -> str:
     if not isinstance(verified_chunks, list) or not verified_chunks:
         return ""
     first = verified_chunks[0]
@@ -166,9 +187,77 @@ def _extract_grounded_excerpt(verified_chunks: Any, max_chars: int = 240) -> str
         if len(candidate) > max_chars and acc:
             break
         acc = candidate
-        if len(acc) >= 120:
+        if len(acc) >= 160:
             break
-    return acc[:max_chars].rstrip(" ,;:")
+    if len(acc) <= max_chars:
+        return acc
+    trimmed = ensure_complete_sentences(acc[:max_chars])
+    return trimmed if trimmed else acc[:max_chars].rstrip(" ,;:-—–") + "."
+
+
+def ensure_complete_sentences(text: str, min_chars: int = 35) -> str:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+
+    trailing_cit = ""
+    cit_match = re.search(
+        r"\s*(\[(?:chunkId=|chunk_id=|id=)?([A-Za-z0-9_.:=-]{6,128})\])\s*$",
+        cleaned,
+    )
+    if cit_match:
+        trailing_cit = cit_match.group(1)
+        prose = cleaned[: cit_match.start()].rstrip()
+    else:
+        prose = cleaned
+
+    # Remove fragmentos incompletos no fim (colchetes abertos, pontuacao pendente ou marcador de lista sem texto).
+    prose = re.sub(r"\s*\[[^\]]*$", "", prose).rstrip()
+    prose = re.sub(r"(?:^|\n)\s*\d+\.?\s*$", "", prose).rstrip()
+    if prose.count("**") % 2 == 1:
+        last_bold = prose.rfind("**")
+        if last_bold >= 0:
+            prose = prose[:last_bold].rstrip()
+    prose = prose.rstrip(" ,;:-—–(")
+
+    def _is_genuine_terminator(src: str, idx: int) -> bool:
+        ch = src[idx]
+        if ch in "!?…":
+            return True
+        if ch != ".":
+            return False
+        before = src[:idx]
+        if idx > 0 and idx + 1 < len(src) and src[idx - 1].isdigit() and src[idx + 1].isdigit():
+            return False
+        if _ABBREV_BEFORE_DOT_RE.search(before):
+            return False
+        if _LIST_NUMBER_DOT_RE.search(before):
+            return False
+        return True
+
+    already_complete = bool(prose) and _is_genuine_terminator(prose, len(prose) - 1)
+    if not already_complete:
+        cut_pos = -1
+        for idx in range(len(prose) - 1, -1, -1):
+            if _is_genuine_terminator(prose, idx):
+                cut_pos = idx
+                break
+        if cut_pos + 1 < min_chars:
+            return ""
+        prose = prose[: cut_pos + 1].strip()
+        if prose.count("**") % 2 == 1:
+            last_bold = prose.rfind("**")
+            if last_bold >= 0:
+                prose = prose[:last_bold].rstrip()
+        if not prose or len(prose) < min_chars:
+            return ""
+
+    if trailing_cit:
+        inner_id = _normalize_citation(trailing_cit.strip("[]"))
+        short_key = inner_id[:8].lower()
+        if short_key not in prose.lower():
+            return f"{prose} {trailing_cit}".strip()
+    return prose
 
 
 def detect_factual_drift(
@@ -203,6 +292,9 @@ def detect_factual_drift(
             if "1824" in sentence or ("1824" in query and corpus_lower and "república" not in corpus_lower and "republica" not in corpus_lower):
                 return "factual_drift_1824_republic_anachronism"
 
+    if _FABRICATED_HISTORICAL_ORGANS_RE.search(draft):
+        return "factual_drift_fabricated_organ"
+
     if corpus_lower and "constitui" in corpus_lower and "decreto" not in corpus_lower:
         if _DECRETO_MISNOMER_RE.search(draft) and not _DECRETO_CORRECTION_RE.search(draft):
             return "factual_drift_decreto_vs_constituicao"
@@ -219,6 +311,17 @@ def detect_factual_drift(
         if missing_query_articles and not _ART_98_ABSTENTION_RE.search(draft):
             return "factual_drift_ungrounded_article"
 
+    if _PODER_MODERADOR_RE.search(query) and "poder moderador" in corpus_lower:
+        if not _PODER_MODERADOR_RE.search(draft):
+            return "factual_drift_poder_moderador_incomplete"
+        if _VOTO_CENSITARIO_ONLY_RE.search(draft) and not re.search(
+            r"\b(?:quatro\s+poderes|imperador|d\.\s*pedro|instituiu\s+o\s+poder\s+moderador)\b",
+            draft,
+            re.IGNORECASE,
+        ):
+            return "factual_drift_poder_moderador_incomplete"
+
+    if corpus_lower:
         corpus_values = set(_MIL_REIS_VALUE_RE.findall(corpus))
         draft_values = set(_MIL_REIS_VALUE_RE.findall(draft))
         if corpus_values and (draft_values - corpus_values):
@@ -276,6 +379,21 @@ def safe_factual_correction_ptbr(
             f"Não encontrei referência a {art_label} nos trechos indexados desta disciplina{first_cit}. "
             "Qual aspecto do material carregado você quer revisar primeiro?"
         )
+    if reason in {"factual_drift_fabricated_organ", "factual_drift_poder_moderador_incomplete"}:
+        if _PODER_MODERADOR_RE.search(query) or "poder moderador" in _chunks_corpus(verified_chunks).lower():
+            return (
+                "Na Constituição Imperial de 1824, foi instituído o Poder Moderador (e não um 'Conselho Moderador') "
+                "no regime monárquico imperial, ao lado das eleições indiretas em dois graus e do voto censitário "
+                f"{first_cit}. Os trechos indexados desta disciplina confirmam a instituição do Poder Moderador na Carta "
+                "de 1824 sem detalhar artigos específicos sobre todas as suas atribuições. "
+                "Que aspecto da organização política de 1824 você gostaria de examinar a seguir?"
+            ).replace("  ", " ")
+        excerpt = _extract_grounded_excerpt(verified_chunks)
+        if excerpt:
+            return (
+                f"Com base exclusivamente nos trechos verificados desta disciplina: {excerpt}{first_cit} "
+                "Qual ponto desse trecho você gostaria de explorar primeiro?"
+            )
     if reason in {"factual_drift_1824_republic_anachronism", "factual_drift_ungrounded_claim"}:
         excerpt = _extract_grounded_excerpt(verified_chunks)
         if excerpt:
@@ -594,11 +712,30 @@ class DeterministicSupervisorAgent(BaseAgent):
 
         intent = str(state.get("conversation_intent", "academic_query") or "academic_query")
         raw_draft = state.get("professor_draft")
-        draft = sanitize_math_delimiters(raw_draft.strip()) if isinstance(raw_draft, str) else ""
+        draft = strip_internal_classification_labels(sanitize_math_delimiters(raw_draft.strip())) if isinstance(raw_draft, str) else ""
         if intent in {"greeting", "office_meta", "notebook_status"}:
             draft = strip_notebooklm_footer(strip_all_citations(draft))
         elif draft and _NO_EVIDENCE_PATTERN.search(draft):
             draft = strip_all_citations(draft)
+        if draft:
+            draft = ensure_complete_sentences(draft)
+        evidence_ids = [item for item in state.get("verified_chunk_ids", []) if isinstance(item, str)]
+        if not draft and intent == "lesson_plan":
+            excerpt = _extract_grounded_excerpt(state.get("verified_acervo_chunks", []), max_chars=220)
+            cit = f" [{evidence_ids[0]}]" if evidence_ids else ""
+            if excerpt:
+                draft = (
+                    f"Plano de aula sugerido (rascunho): analisar o conteúdo verificado do acervo — {excerpt}{cit}\n\n"
+                    "Atividade em aula: leitura orientada do trecho citado, identificação dos pontos centrais em duplas e síntese final.\n\n"
+                    "Rascunho para revisão humana — publicação bloqueada até aprovação docente."
+                )
+        elif not draft and intent == "academic_query" and evidence_ids:
+            excerpt = _extract_grounded_excerpt(state.get("verified_acervo_chunks", []), max_chars=220)
+            if excerpt:
+                draft = (
+                    f"Pelo acervo desta disciplina: {excerpt} [{evidence_ids[0]}] "
+                    "Qual parte desse ponto você gostaria de aprofundar primeiro?"
+                )
         if draft:
             state["professor_draft"] = draft
 
@@ -606,7 +743,6 @@ class DeterministicSupervisorAgent(BaseAgent):
         attempt = int(state.get("supervisor_revision_count", 0) or 0) + 1
         state["supervisor_revision_count"] = attempt
         loop_active = bool(state.get("supervisor_loop_active"))
-        evidence_ids = [item for item in state.get("verified_chunk_ids", []) if isinstance(item, str)]
 
         if verdict == "REVISION_REQUIRED" and loop_active and attempt < 2:
             state["supervisor_verdict"] = verdict
@@ -774,6 +910,11 @@ class DeterministicSupervisorAgent(BaseAgent):
             verdict = "BLOCKED" if has_foreign_language_drift(raw_draft or "") else "APPROVED"
             reason = f"sanitized_{reason}"
 
+        draft = strip_internal_classification_labels(draft)
+        if intent not in {"greeting", "office_meta", "notebook_status"}:
+            complete_draft = ensure_complete_sentences(draft)
+            if complete_draft:
+                draft = complete_draft
         state["supervisor_verdict"] = verdict
         state["supervisor_reason"] = reason
         state["supervisor_feedback"] = ""

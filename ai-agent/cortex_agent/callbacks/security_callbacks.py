@@ -266,6 +266,64 @@ _VERIFIED_CHIP_LITERAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_PEDAGOGICAL_LABEL_PTBR = {
+    "tentativa_cola": "pedido de resposta pronta (anti-cola)",
+    "erro_conceitual": "dificuldade conceitual",
+    "duvida_recorrente": "dúvida recorrente",
+    "progresso": "progresso guiado",
+    "liberado_responsavel": "liberado ao responsável",
+    "registrado": "registrado",
+    "revisado": "revisado pela equipe",
+    "academic_query": "dúvida pedagógica",
+    "office_meta": "apresentação do Escritório",
+    "notebook_status": "status das fontes",
+    "bug_report": "relato técnico",
+    "persona_sim": "simulação de personas",
+    "lesson_plan": "plano de aula",
+    "greeting": "saudação",
+    "auth_required:reachable": "autenticação necessária no NotebookLM (acessível)",
+    "auth_required:unreachable": "NotebookLM indisponível no momento",
+}
+
+_INTERNAL_LABEL_TOKEN_RE = re.compile(
+    r"\b(?:tentativa_cola|erro_conceitual|duvida_recorrente|liberado_responsavel|"
+    r"academic_query|office_meta|notebook_status|lesson_plan|persona_sim|bug_report|"
+    r"auth_required:(?:un)?reachable|cortex_profile|cortex_management_query|"
+    r"StudentStudyRecord|LearningGap)\b",
+    re.IGNORECASE,
+)
+_INTERNAL_PROMPT_LINE_RE = re.compile(
+    r"(?:^|\n)\s*(?:Inten[cç][aã]o\s+(?:detectada|classificada(?:\s+na\s+Recep[cç][aã]o)?)|"
+    r"Perfil\s+do\s+(?:usu[aá]rio|interlocutor)|Disponibilidade\s+NotebookLM)\s*:\s*[^\n]*(?=\n|$)",
+    re.IGNORECASE,
+)
+
+
+def humanize_pedagogical_label(code: str) -> str:
+    cleaned = (code or "").strip()
+    if not cleaned:
+        return ""
+    return _PEDAGOGICAL_LABEL_PTBR.get(cleaned.lower(), cleaned.replace("_", " "))
+
+
+def strip_internal_classification_labels(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = _INTERNAL_PROMPT_LINE_RE.sub("", text)
+
+    def _replace_token(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        low = raw.lower()
+        if low == "learninggap":
+            return "lacuna pedagógica"
+        if low == "studentstudyrecord":
+            return "registro pedagógico"
+        return humanize_pedagogical_label(raw)
+
+    cleaned = _INTERNAL_LABEL_TOKEN_RE.sub(_replace_token, cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
 
 def has_foreign_language_drift(text: str) -> bool:
     if not text:

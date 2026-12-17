@@ -12,6 +12,7 @@ from ..callbacks.security_callbacks import (
     security_after_model_callback,
     security_before_model_callback,
     security_before_tool_callback,
+    strip_internal_classification_labels,
 )
 from ..settings import MODEL_SMART, get_generate_config
 from ..tools.acervo_tool import buscar_acervo
@@ -74,7 +75,7 @@ def _professor_after_model(
     if llm_response.content and llm_response.content.parts:
         for part in llm_response.content.parts:
             if part.text:
-                cleaned = sanitize_math_delimiters(part.text)
+                cleaned = strip_internal_classification_labels(sanitize_math_delimiters(part.text))
                 if intent in {"greeting", "office_meta"}:
                     from .supervisor_agent import strip_all_citations, strip_notebooklm_footer
                     cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))

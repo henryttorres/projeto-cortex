@@ -661,12 +661,12 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         self.assertEqual(os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP"), "True")
         self.assertIn("127.0.0.1", os.environ.get("NO_PROXY", ""))
         args = LOCAL_FALLBACK_MODEL._additional_args
-        self.assertEqual(args.get("num_ctx"), 2048)
+        self.assertEqual(args.get("num_ctx"), 3072)
         self.assertEqual(args.get("num_gpu"), 99)
-        self.assertEqual(args.get("max_tokens"), 384)
+        self.assertEqual(args.get("max_tokens"), 512)
         self.assertEqual(args.get("keep_alive"), "30m")
         self.assertEqual(args.get("timeout"), 65)
-        self.assertEqual(args.get("temperature"), 0.2)
+        self.assertEqual(args.get("temperature"), 0.0)
 
         opts = get_optional_params(
             model="qwen2.5:3b",
@@ -686,8 +686,8 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(req["keep_alive"], "30m")
         self.assertEqual(req["options"]["num_gpu"], 99)
-        self.assertEqual(req["options"]["num_ctx"], 2048)
-        self.assertEqual(req["options"]["num_predict"], 384)
+        self.assertEqual(req["options"]["num_ctx"], 3072)
+        self.assertEqual(req["options"]["num_predict"], 512)
 
     def test_direct_specialist_targets_answer_as_selected_agent(self) -> None:
         from cortex_agent.callbacks.security_callbacks import classify_target_agent
@@ -1076,6 +1076,158 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         )
         self.assertIn(f"[{chunk_id}]", sup_text)
         self.assertNotIn("Além disso, essa estrutura", sup_text)
+
+    async def test_fatia_h_poder_moderador_completeness_sentence_boundary_and_no_raw_labels(self) -> None:
+        from google.adk.models.lite_llm import LiteLlm
+        from google.adk.models.llm_response import LlmResponse
+        from google.adk.runners import Runner
+        from google.adk.sessions import InMemorySessionService
+        from cortex_agent.agent import _sanitize_local_after_model, root_agent
+        from cortex_agent.subagents.supervisor_agent import (
+            detect_factual_drift,
+            ensure_complete_sentences,
+            safe_factual_correction_ptbr,
+        )
+
+        chunk_id = "8eac149e-0d3f-4552-a04d-4188069ad3d6"
+        chunks = [
+            {
+                "id": chunk_id,
+                "title": "Constituição de 1824: sistema eleitoral censitário e indireto",
+                "sourceName": "Material sintético de teste",
+                "chunkIndex": 0,
+                "content": (
+                    "A Constituição Imperial de 1824 instituiu o Poder Moderador e estabeleceu eleições indiretas "
+                    "em dois graus: os cidadãos chamados votantes escolhiam os eleitores de paróquia em assembleias "
+                    "locais, e esses eleitores de província votavam para deputados e senadores."
+                ),
+            }
+        ]
+
+        # Caso 1: Conselho Moderador inventado e desvio puro para voto censitario devem ser corrigidos
+        self.assertEqual(
+            detect_factual_drift(
+                f"O Conselho Moderador regulava as eleições no Império [{chunk_id}].",
+                chunks,
+                "O que era o Poder Moderador na Constituição de 1824?",
+            ),
+            "factual_drift_fabricated_organ",
+        )
+        self.assertEqual(
+            detect_factual_drift(
+                f"Na Constituição de 1824, o voto censitário exigia renda líquida anual mínima [{chunk_id}].",
+                chunks,
+                "O que era o Poder Moderador na Constituição de 1824?",
+            ),
+            "factual_drift_poder_moderador_incomplete",
+        )
+        corrected_pm = safe_factual_correction_ptbr(
+            "factual_drift_poder_moderador_incomplete",
+            chunks,
+            [chunk_id],
+            query="O que era o Poder Moderador na Constituição de 1824?",
+        )
+        self.assertIn("Poder Moderador", corrected_pm)
+        self.assertIn(f"[{chunk_id}]", corrected_pm)
+        self.assertTrue(corrected_pm.endswith("?"))
+
+        # Caso 5: truncamento sem MAX_TOKENS com abreviacoes (D. Pedro I, Art. 98) e lista numerada solta
+        cut_with_abbrev = (
+            f"A Carta de 1824 foi outorgada no período de D. Pedro I e citou o Poder Moderador [{chunk_id}].\n\n"
+            "4. Atividade com os alunos"
+        )
+        trimmed = ensure_complete_sentences(cut_with_abbrev)
+        self.assertTrue(trimmed.endswith("."), msg=trimmed)
+        self.assertNotIn("Atividade com os alunos", trimmed)
+        self.assertIn("D. Pedro I", trimmed)
+
+        # Caso 6: remocao de rotulos internos na saida do modelo local
+        ctx_labels = SimpleNamespace(
+            state={
+                "cortex_profile": "admin",
+                "conversation_intent": "academic_query",
+                "cortex_query": "Explique a Constituição de 1824",
+                "verified_chunk_ids": [chunk_id],
+                "verified_acervo_chunks": chunks,
+            }
+        )
+        resp_labels = LlmResponse(
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(
+                        text=(
+                            "Intenção detectada: academic_query\n"
+                            "Na Constituição de 1824 havia o Poder Moderador, e o painel aponta "
+                            f"tentativa_cola e liberado_responsavel em LearningGap [{chunk_id}]."
+                        )
+                    )
+                ],
+            )
+        )
+        _sanitize_local_after_model(ctx_labels, resp_labels)
+        sanitized = resp_labels.content.parts[0].text
+        for leaked in ("academic_query", "tentativa_cola", "liberado_responsavel", "LearningGap", "Intenção detectada"):
+            self.assertNotIn(leaked, sanitized)
+
+        # Fluxo completo Admin + Ollama Local: rascunho truncado no meio da frase e com rotulo vaza zero texto cortado
+        async def fake_truncated_admin(self_llm, llm_request, stream=False):
+            yield LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            text=(
+                                f"Plano de aula sobre a Constituição de 1824 e Poder Moderador [{chunk_id}]. Objetivos incluem analisar eleições e\n\n4."
+                            )
+                        )
+                    ],
+                ),
+                turn_complete=True,
+            )
+
+        ss = InMemorySessionService()
+        sess = await ss.create_session(
+            app_name="local-fatia-h",
+            user_id=_USER_ID,
+            state={
+                "cortex_user_id": _USER_ID,
+                "cortex_class_id": _CLASS_ID,
+                "cortex_subject_id": _SUBJECT_ID,
+                "cortex_subject_name": "História",
+                "cortex_profile": "admin",
+                "cortex_simulate_student": False,
+                "cortex_model_override": "ollama_local",
+                "cortex_query": "Monte um plano de aula sobre a Constituição de 1824",
+                "cortex_rag_context": chunks[0]["content"],
+                "cortex_local_rag_context": f"[chunkId={chunk_id} · Constituição de 1824]\n{chunks[0]['content']}",
+                "cortex_rag_seeded": True,
+                "verified_chunk_ids": [chunk_id],
+                "verified_acervo_chunks": chunks,
+            },
+        )
+        with patch.object(LiteLlm, "generate_content_async", new=fake_truncated_admin):
+            runner = Runner(agent=root_agent, app_name="local-fatia-h", session_service=ss)
+            evs = [
+                ev
+                async for ev in runner.run_async(
+                    user_id=sess.user_id,
+                    session_id=sess.id,
+                    new_message=types.Content(
+                        role="user",
+                        parts=[types.Part(text="Monte um plano de aula sobre a Constituição de 1824")],
+                    ),
+                )
+            ]
+        sup_text = " ".join(
+            p.text or ""
+            for ev in evs
+            if ev.author == "supervisor_agent" and ev.content
+            for p in (ev.content.parts or [])
+        ).strip()
+        self.assertTrue(sup_text.endswith((".", "?", f"[{chunk_id}]")), msg=sup_text)
+        self.assertNotIn("analisar eleições e", sup_text)
+        self.assertNotIn("\n\n4.", sup_text)
 
 
 if __name__ == "__main__":

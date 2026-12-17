@@ -167,7 +167,9 @@ class RoleRoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(updated.state["responding_agent"], "coordinator")
                 self.assertIn("Lucas", response_text)
                 self.assertIn("Constituição de 1824", response_text)
-                self.assertIn("tentativa_cola", response_text)
+                self.assertIn("pedido de resposta pronta", response_text)
+                self.assertNotIn("tentativa_cola", response_text)
+                self.assertNotIn("LearningGap", response_text)
                 self.assertFalse(
                     any(event.author in {"professor_agent", "supervisor_agent"} for event in events)
                 )
