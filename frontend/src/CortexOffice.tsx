@@ -1002,8 +1002,18 @@ export default function CortexOffice({
     const outboundMessage = activeHint === 'lesson_plan' && !/plano de aula/i.test(message)
       ? `Plano de aula: ${message}`
       : message;
-    const history = chatMessages
-      .filter(item => !item.local)
+    const nonLocal = chatMessages.filter(item => !item.local);
+    const sanitizedHistory: typeof nonLocal = [];
+    for (const item of nonLocal) {
+      if (item.role === 'assistant' && item.source?.modelUsed === 'guardrail') {
+        if (sanitizedHistory.length > 0 && sanitizedHistory[sanitizedHistory.length - 1].role === 'user') {
+          sanitizedHistory.pop();
+        }
+        continue;
+      }
+      sanitizedHistory.push(item);
+    }
+    const history = sanitizedHistory
       .slice(-12)
       .map(item => ({
         role: item.role,

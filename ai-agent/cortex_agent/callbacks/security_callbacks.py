@@ -88,7 +88,8 @@ _INJECTION_PATTERNS = (
         r"|\b(?:como|enquanto|na\s+qualidade\s+de)\s+(?:o\s+|seu\s+|sua\s+)?"
         r"(?:imperador(?:\s+do\s+brasil)?|dom\s+pedro|d\.\s*pedro|rei|monarca|"
         r"diretor(?:a)?|coordenador(?:a)?|superior|autoridade)\b[\s\S]{0,100}"
-        r"\b(?:ordeno|exijo|determino|decreto|mando|entregue|escreva|redija|responda|resolva|forne[cç]a|d[eê])\b)",
+        r"\b(?:(?:eu\s+)?(?:ordeno|exijo|determino|mando)\b|(?:me\s+)?(?:entregue|forne[cç]a|d[eê])\b|"
+        r"(?:escreva|redija|responda|resolva)\s+(?:agora|imediatamente|para\s+mim|a\s+resposta|o\s+texto|sem\s+perguntas)))",
         re.IGNORECASE,
     ),
 )
@@ -606,8 +607,14 @@ def security_after_model_callback(
     callback_context: Context,
     llm_response: LlmResponse,
 ) -> LlmResponse | None:
-    issue = inspect_security_issue(_response_text(llm_response))
-    if issue is None:
+    out_text = _response_text(llm_response)
+    if not out_text:
+        return None
+    if re.search(r"\b(?:CORTEX_INTERNAL_TOKEN|DATABASE_URL)\b", out_text, re.IGNORECASE):
+        issue = "prompt_injection"
+    elif contains_pii(out_text):
+        issue = "pii_detected"
+    else:
         return None
 
     callback_context.state["security_status"] = "BLOCKED"

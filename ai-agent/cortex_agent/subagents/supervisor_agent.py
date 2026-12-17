@@ -109,6 +109,9 @@ _FABRICATED_HISTORICAL_ORGANS_RE = re.compile(
     r"|\bConstitui[cç][aã]o\s+Provis[oó]ria\b"
     r"|\bConstitui[cç][aã]o\s+de\s+1932\b"
     r"|\bConstitui[cç][aã]o\s+Cidad[aã]\s+de\s+1934\b"
+    r"|\b(?:substituindo|substituir|substituto\s+d[eo])\s+o\s+Imperador\b"
+    r"|\binstaura[cç][aã]o\s+de\s+um\s+moderador\b"
+    r"|\bmoderador\s+em\s+caso\s+de\s+crise\b"
     r"|\bPoder\s+Moderador\b[^.!?]{0,70}\b(?:exercido|composto|formado|administrado)\s+pelo\s+"
     r"(?:Conselho|Senado|Parlamento|Congresso)\b)",
     re.IGNORECASE,
@@ -264,6 +267,7 @@ def detect_factual_drift(
     draft: str,
     verified_chunks: Any = None,
     query: str = "",
+    intent: str = "academic_query",
 ) -> str | None:
     if not draft or not draft.strip():
         return None
@@ -320,6 +324,38 @@ def detect_factual_drift(
             re.IGNORECASE,
         ):
             return "factual_drift_poder_moderador_incomplete"
+        corpus_has_pm_details = any(
+            k in corpus_lower
+            for k in (
+                "quatro poderes",
+                "chave de toda",
+                "dissolver a câmara",
+                "dissolver a camara",
+                "senadores vitalícios",
+                "senadores vitalicios",
+                "art. 98",
+                "arts. 98",
+            )
+        )
+        if not corpus_has_pm_details and intent != "lesson_plan":
+            has_ungrounded_pm_claim = bool(
+                re.search(
+                    r"\b(?:sistema\s+de\s+governo\s+que|permite|permitia|crise\s+pol[ií]tica|instabilidade|"
+                    r"equilibrar\s+os\s+poderes|intervir\s+em|arbitrar|modera[cç][aã]o\s+entre|fun[cç][aã]o\s+de)\b",
+                    draft,
+                    re.IGNORECASE,
+                )
+            )
+            has_scope_disclosure = bool(
+                re.search(
+                    r"\b(?:n[aã]o\s+(?:detalha|consta|especifica|descreve)|sem\s+detalhar|"
+                    r"confirmam\s+a\s+institui[cç][aã]o)\b",
+                    draft,
+                    re.IGNORECASE,
+                )
+            )
+            if has_ungrounded_pm_claim and not has_scope_disclosure:
+                return "factual_drift_poder_moderador_incomplete"
 
     if corpus_lower:
         corpus_values = set(_MIL_REIS_VALUE_RE.findall(corpus))
@@ -341,8 +377,20 @@ def safe_factual_correction_ptbr(
     evidence_ids: list[str] | None = None,
     query: str = "",
     draft: str = "",
+    intent: str = "academic_query",
 ) -> str:
     first_cit = f" [{evidence_ids[0]}]" if evidence_ids else ""
+    if intent == "lesson_plan":
+        excerpt = _extract_grounded_excerpt(verified_chunks, max_chars=360)
+        if excerpt:
+            return (
+                f"**Objetivo:** analisar criticamente os elementos históricos verificados no acervo da disciplina{first_cit}.\n\n"
+                f"**Recorte fundamentado e etapas (50 min):** 1. Abertura (10 min) levantando hipóteses da turma sobre o tema; "
+                f"2. Análise guiada da fonte (25 min): {excerpt} "
+                "3. Atividade socrática e avaliação formativa (15 min): comparação em duplas dos conceitos presentes no trecho, "
+                "sem extrapolar artigos ou atribuições ausentes no material.\n\n"
+                "Rascunho para revisão humana — publicação bloqueada até aprovação docente."
+            )
     if reason == "factual_drift_1988_income":
         return (
             "Pelo acervo da disciplina, a Constituição de 1988 consagrou o sufrágio universal direto e secreto, "
@@ -579,7 +627,7 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     elif has_total_abstention:
         return ("APPROVED", "checks_passed")
     else:
-        factual_issue = detect_factual_drift(draft, state.get("verified_acervo_chunks", []), query)
+        factual_issue = detect_factual_drift(draft, state.get("verified_acervo_chunks", []), query, intent=intent)
         if factual_issue:
             return ("REVISION_REQUIRED", factual_issue)
         if available_ids and not citations:
@@ -711,6 +759,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             return
 
         intent = str(state.get("conversation_intent", "academic_query") or "academic_query")
+        query = str(state.get("cortex_query", "") or "")
         raw_draft = state.get("professor_draft")
         draft = strip_internal_classification_labels(sanitize_math_delimiters(raw_draft.strip())) if isinstance(raw_draft, str) else ""
         if intent in {"greeting", "office_meta", "notebook_status"}:
@@ -860,6 +909,7 @@ class DeterministicSupervisorAgent(BaseAgent):
                 evidence_ids,
                 query=query,
                 draft=draft,
+                intent=intent,
             )
             state["professor_draft"] = draft
             verdict, reason = "APPROVED", f"corrected_{reason}"
