@@ -147,8 +147,9 @@ _CENTRAL_ENTITY_ATTR_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(?:exercid[oa]|privativ[oa]|exclusiv[oa]|atribu[ií]d[oa]|concedid[oa]|chefiad[oa]|"
         r"presidid[oa]|liderad[oa]|criad[oa]|propost[oa]|desenvolvid[oa]|formulad[oa]|"
-        r"descobert[oa]|escrit[oa]|assinad[oa]|outorgad[oa]|promulgad[oa]|comandad[oa])\s+"
-        r"(?:privativamente\s+|exclusivamente\s+)?(?:pel[oa]s?|a[os]?|ao|à|às|por)\s+"
+        r"descobert[oa]|escrit[oa]|assinad[oa]|assinatura\s+d[ao]|outorgad[oa]|promulgad[oa]|comandad[oa])\s+"
+        r"(?:privativamente\s+|exclusivamente\s+|[\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç]+\s+){0,3}?(?:\([^)]{1,60}\)\s+)?"
+        r"(?:pel[oa]s?|a[os]?|ao|à|às|por)\s+"
         r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*(?:\s+(?:(?:de|da|do|das|dos)\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*){0,2})",
     ),
     re.compile(
@@ -310,8 +311,8 @@ def detect_tangential_source(verified_chunks: Any, query: str) -> list[str]:
                 norm_content.rfind(";", 0, pos),
                 norm_content.rfind(",", 0, pos),
             )
-            prefix = norm_content[clause_start + 1 : pos]
-            if _PASSING_CONTEXT_RE.search(prefix):
+            prefix = norm_content[clause_start + 1 : pos][-38:]
+            if re.search(r"\b(?:como|ap[oó]s|mesmo\s+ap[oó]s|al[eé]m\s+d[eo]|entre)\s+(?:[oa]s?\s+)?$", prefix):
                 if phrase not in tangential_targets:
                     tangential_targets.append(phrase)
 
@@ -663,7 +664,7 @@ def safe_factual_correction_ptbr(
         "factual_drift_tangential_gap_undisclosed",
     }:
         corpus_lower = _chunks_corpus(verified_chunks).lower()
-        best_id, excerpt = _extract_grounded_chunk_and_excerpt(verified_chunks, max_chars=560, query=query)
+        best_id, excerpt = _extract_grounded_chunk_and_excerpt(verified_chunks, max_chars=650, query=query)
         chosen_id = best_id if (best_id and (not evidence_ids or best_id in evidence_ids)) else (evidence_ids[0] if evidence_ids else "")
         cit = f" [{chosen_id}]" if chosen_id else first_cit
         if reason == "factual_drift_tangential_gap_undisclosed":
