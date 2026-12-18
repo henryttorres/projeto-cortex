@@ -844,4 +844,17 @@ Nenhum `git push` foi executado.
 - **Correção pós-Fatia 4 (`2bfa182`):** corrigida colisão de 1 palavra (`Revolução` Industrial vs. Praieira) via `countMatchedQueryWords` em [`rag-ingest.ts`](../backend/src/rag-ingest.ts) + [`rag-curricular-base.test.mjs`](../backend/test/rag-curricular-base.test.mjs) (`backend`: `tsc` ok, **`10/10 PASS` em `1165.7679 ms`**, exit `0`) e removido corte precoce em `_extract_grounded_excerpt` (`supervisor_agent.py`, `34/34 OK` em `0.579 s`). Revalidação ao vivo confirmou **100%** dos temas P1, `1937 e 1967` com lacuna completa e `Revolução Industrial` em recusa limpa (`58 ms` local / `16803 ms` Auto).
 - **Fila restante (sem ingestão automática):** P2 (Abolição/República Velha), P3 (Iluminismo/Revoluções Burguesas/Rev. Industrial), P4 (Brasil Colônia/África) e P5 (Mundo Moderno).
 
+## Etapa 36 — Onda B (P2): Abolicionismo, Trabalho, Imigração e Primeira República (18/12/2026, `fix/ollama-local-aluno`, sem push)
+
+- **Ingestão P2 via Single Writer (`6104dc5`):** [`ingest-p2-republica-abolicao.mjs`](../scripts/ingest-p2-republica-abolicao.mjs) ingeriu `5` trechos revisados com fontes oficiais / domínio público (`Câmara dos Deputados` `constituicao-35081`, `Senado Federal BDSF id/137570`, `Arquivo Nacional`, acessadas em `2026-12-18`) em `História · 2º ano A` (`IV Bimestre` PE / SSA 2 itens `4.9` e `5.1–5.7`):
+  - `` `#60ccc3f1` `` — *Abolicionismo e Leis Abolicionistas no Brasil (1850–1888)*
+  - `` `#cf4c8274` `` — *Transição ao Trabalho Assalariado e Imigração Europeia e Asiática*
+  - `` `#7710afa2` `` — *Proclamação da República (1889) e Constituição de 1891*
+  - `` `#f746d8c7` `` — *Primeira República: Coronelismo, Política dos Governadores e Café com Leite*
+  - `` `#8a5fdaf3` `` — *Movimentos Sociais na Primeira República: Canudos, Contestado, Vacina e Chibata*
+- **Acervo `História · 2º ano A`:** `12` chunks ativos (`3` base + `4` P1 + `5` P2), `2` em quarentena (`` `#596ed6ed` `` e `` `#79aa0550` `` intactos).
+- **Refino pós-prova (`32ffc45`):** ajustado `detect_tangential_source` em [`supervisor_agent.py`](../ai-agent/cortex_agent/subagents/supervisor_agent.py) para exigir conectivo de passagem imediato nos `-38` chars anteriores (evitando falso tangencial em `Lei Áurea` de `#60ccc3f1`), ampliada extração de entidade (`assinatura da ... pela ...`) e elevado teto do fallback para `650` chars (`tests.test_ala1_flow tests.test_bloco_a_guardrails`: **`34/34 OK` em `0.935 s`**, exit `0`).
+- **Prova ao vivo (`16` turnos `P2 + regressões` + revalidação pós-`32ffc45`):** todos os `5` temas P2 (`Princesa Isabel` + `#60ccc3f1`, transição/imigração + `#cf4c8274`, `Deodoro da Fonseca` + `#7710afa2`, `Campos Sales`/oligarquias + `#f746d8c7`, `Antônio Conselheiro`/`João Cândido` + `#8a5fdaf3`) e as `3` regressões (`Poder Moderador` `#71c93254`, `1937/1967` `#b29f7011`, `Revolução Industrial` recusa limpa `0` citações) aprovados em `ollama_local` e `auto`.
+- **Fila restante (sem ingestão automática):** P3 (Iluminismo, Liberalismo, Revoluções Burguesas e Revolução Industrial), P4 (Brasil Colônia e África) e P5 (Mundo Moderno).
+
 
