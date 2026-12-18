@@ -857,4 +857,26 @@ Nenhum `git push` foi executado.
 - **Prova ao vivo (`16` turnos `P2 + regressões` + revalidação pós-`32ffc45`):** todos os `5` temas P2 (`Princesa Isabel` + `#60ccc3f1`, transição/imigração + `#cf4c8274`, `Deodoro da Fonseca` + `#7710afa2`, `Campos Sales`/oligarquias + `#f746d8c7`, `Antônio Conselheiro`/`João Cândido` + `#8a5fdaf3`) e as `3` regressões (`Poder Moderador` `#71c93254`, `1937/1967` `#b29f7011`, `Revolução Industrial` recusa limpa `0` citações) aprovados em `ollama_local` e `auto`.
 - **Fila restante (sem ingestão automática):** P3 (Iluminismo, Liberalismo, Revoluções Burguesas e Revolução Industrial), P4 (Brasil Colônia e África) e P5 (Mundo Moderno).
 
+## Etapa 37 — Fechamento do Acervo Base de História (2º ano EM): P3, P4 e P5 (18/12/2026, `fix/ollama-local-aluno`, sem push)
+
+- **Ingestão P3 via Single Writer (`8a1828b`):** [`ingest-p3-iluminismo-revolucoes.mjs`](../scripts/ingest-p3-iluminismo-revolucoes.mjs) ingeriu `4` trechos revisados (II e III Bimestres PE / SSA 2 itens `3.1–3.5` e `3.9`) em `História · 2º ano A`:
+  - `` `#3f3f0a50` `` — *Iluminismo, Liberalismo, Nacionalismo e Socialismo* (`Portal Domínio Público MEC` & `Senado BDSF`)
+  - `` `#626189e7` `` — *Revoluções Burguesas: Revoluções Inglesas e Revolução Francesa (1789)* (`Bill of Rights 1689` & `Declaração de 1789`, `BVDH-USP` / `Senado Federal`)
+  - `` `#1ff9903d` `` — *Independências na América e Movimentos Emancipacionistas no Brasil* (`Declaração EUA 1776`, `Arquivo Nacional` & `BVDH-USP`)
+  - `` `#24bb8499` `` — *Revolução Industrial e Transformações do Trabalho* (`Organizador Curricular FGB História SEE-PE` & `Portal Domínio Público MEC`)
+- **Ingestão P4 via Single Writer (`b4e8fa4`):** [`ingest-p4-africa-brasil-colonia.mjs`](../scripts/ingest-p4-africa-brasil-colonia.mjs) ingeriu `4` trechos revisados (I e II Bimestres PE / SSA 2 itens `2.1–2.5` e `4.1–4.5`) em `História · 2º ano A`:
+  - `` `#e1af77b6` `` — *África (sécs. XV–XVIII), Tráfico Atlântico e Resistências à Escravidão* (`Arquivo Nacional MAPA` & `Fundação Cultural Palmares / MEC`)
+  - `` `#7b062a1e` `` — *Povos Indígenas no Brasil e em Pernambuco Colonial* (`Arquivo Nacional MAPA` & `SEE-PE`)
+  - `` `#243ab953` `` — *Brasil Colônia: Administração Colonial e Economia Açucareira* (`Arquivo Nacional MAPA / Gov.br`)
+  - `` `#6a3f7ad1` `` — *Mineração no Século XVIII, Reformas Pombalinas e Crise do Sistema Colonial* (`Arquivo Nacional MAPA` & `Senado BDSF`)
+- **Ingestão P5 via Single Writer (`3a308e0`):** [`ingest-p5-mundo-moderno.mjs`](../scripts/ingest-p5-mundo-moderno.mjs) ingeriu `4` trechos revisados (I Bimestre PE / SSA 2 itens `1.1–1.8`) em `História · 2º ano A`:
+  - `` `#476dc1a1` `` — *Feudalismo, Cruzadas e Crise do Século XIV* (`SEE-PE` & `Portal Domínio Público MEC`)
+  - `` `#dfef8e64` `` — *Expansão Islâmica e Império Turco Otomano* (`SEE-PE` & `Matriz SSA 2 UPE`)
+  - `` `#a0b03293` `` — *Estados Nacionais, Absolutismo e Grandes Navegações* (`Carta de Pero Vaz de Caminha 1500 / Domínio Público MEC` & `Arquivo Nacional`)
+  - `` `#8de1f928` `` — *Renascimento Cultural, Reformas Protestantes e Contrarreforma* (`SEE-PE` & `Portal Domínio Público MEC`)
+- **Cobertura consolidada (`História · 2º ano A`):** `24` chunks ativos (`3` base + `4` P1 + `5` P2 + `4` P3 + `4` P4 + `4` P5), `2` chunks institucionais em quarentena preservados intactos (`` `#596ed6ed` `` e `` `#79aa0550` ``), cobrindo do `I` ao `IV Bimestre` do 2º ano EM conforme Organizador PE e SSA 2 UPE (conteúdos de 1º e 3º anos ficam declarados como fora do escopo desta série).
+- **Prova ao vivo enxuta (`Simular Aluno`, economia de cota):** `7` casos representativos (`P3` Revolução Industrial `#24bb8499` / `James Watt`, `P4` Quilombo dos Palmares `#e1af77b6` / `Zumbi`/`Dandara`, `P5` Reforma e Contrarreforma `#8de1f928` / `Martinho Lutero`/`Concílio de Trento`, fora do acervo `Guerra Fria` abstenção limpa `0` citações, e regressões `Poder Moderador` `#71c93254`, `1937/1967` lacuna declarada com `#8eac149e`, `Lei Áurea` `#60ccc3f1` / `Princesa Isabel`) aprovados em `ollama_local` (`90–4221 ms`) e `auto` (`gemini-flash-lite-latest`, `2604–20749 ms`).
+- **Próximo passo:** piloto **CodeGraph** fora do repositório (`dev-3e5a05e` preservado em `fix/ollama-local-aluno`, sem push).
+
+
 
