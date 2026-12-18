@@ -10,13 +10,13 @@ Aplicação inicial em 29/09/2026, ainda em evolução para alta fidelidade.
 
 | Cor | Papel |
 |---|---|
-| #102B3F | Títulos e base institucional |
-| #16666B | CTA principal, foco e orientação |
-| #58CDD2 | Destaques e acabamento do degradê |
-| #F7F7F2 | Fundo acolhedor |
-| #20323D | Referência de texto na proposta de marca |
+| `#102B3F` | Títulos e base institucional |
+| `#16666B` | CTA principal, foco e orientação |
+| `#58CDD2` | Destaques e acabamento do degradê |
+| `#F7F7F2` | Fundo acolhedor |
+| `#20323D` | Referência de texto na proposta de marca |
 
-Na interface, texto secundário usa #435B63. Degradês ficam em superfícies e detalhes; CTA principal é sólido para facilitar leitura. Evitar texto branco sobre ciano. A revisão de contraste de todos os estados permanece pendente.
+Na interface, texto secundário usa `#435B63`. Degradês ficam em superfícies e detalhes; CTA principal é sólido para facilitar leitura. Evitar texto branco sobre ciano. A revisão de contraste de todos os estados permanece pendente.
 
 ## Marca
 cortex-direcao-01.png é uma prancha conceitual raster gerada em 28/09 com ImageGen. Higgsfield foi tentado, mas exigiu plano Basic ou superior; não produziu a imagem. A proposta associa cérebro, conexões e aprendizagem, com C em espaço negativo e sugestão de livro. Não é um logotipo vetorial final nem marca aprovada. Refinar símbolo, versão monocromática e legibilidade reduzida antes da substituição do monograma C atual.

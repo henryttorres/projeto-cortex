@@ -1,0 +1,531 @@
+{
+  "info": {
+    "_postman_id": "a7d1c4e2-6b20-4c9e-8f11-000000000001",
+    "name": "Cortéx Live API (Onda 2 QA)",
+    "description": "Coleção completa para auditar Auth & CSRF, Portal do Aluno (3 turnos + anti-cola), Escritório Admin & SSE, Sala 03 Customer, Planos de Ação, Responsável e testes negativos 403.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const method = pm.request.method.toUpperCase();",
+          "if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {",
+          "  if (!pm.request.headers.has('Origin')) {",
+          "    pm.request.headers.add({ key: 'Origin', value: pm.environment.get('webOrigin') || 'http://127.0.0.1:5173' });",
+          "  }",
+          "  const csrf = pm.environment.get('csrfToken');",
+          "  if (csrf && !pm.request.headers.has('X-CSRF-Token')) {",
+          "    pm.request.headers.add({ key: 'X-CSRF-Token', value: csrf });",
+          "  }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Auth & CSRF",
+      "item": [
+        {
+          "name": "Login Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Retornou csrfToken e role admin', () => {",
+                  "  pm.expect(body.csrfToken).to.be.a('string').and.not.empty;",
+                  "  pm.expect(body.user.roles).to.include('admin');",
+                  "});",
+                  "pm.environment.set('csrfToken', body.csrfToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@demo.cortex.test\",\n  \"password\": \"{{demoPassword}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Login Coordinator",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.user.roles).to.include('coordinator');",
+                  "pm.environment.set('csrfToken', body.csrfToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"coordenador@demo.cortex.test\",\n  \"password\": \"{{demoPassword}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Login Teacher (Marina)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.user.roles).to.include('teacher');",
+                  "pm.environment.set('csrfToken', body.csrfToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"marina@demo.cortex.test\",\n  \"password\": \"{{demoPassword}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Login Student (Lucas)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.user.roles).to.include('student');",
+                  "pm.environment.set('csrfToken', body.csrfToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"lucas@demo.cortex.test\",\n  \"password\": \"{{demoPassword}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Login Guardian (Ana)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.user.roles).to.include('guardian');",
+                  "pm.environment.set('csrfToken', body.csrfToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"ana@demo.cortex.test\",\n  \"password\": \"{{demoPassword}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Auth Me (Validar Sessão e CSRF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "if (body.csrfToken) pm.environment.set('csrfToken', body.csrfToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/auth/me", "host": ["{{baseUrl}}"], "path": ["auth", "me"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Portal do Aluno",
+      "item": [
+        {
+          "name": "Listar Disciplinas do Aluno",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const items = pm.response.json();",
+                  "pm.expect(items).to.be.an('array').and.not.empty;",
+                  "const hist = items.find(i => i.name.toLowerCase().includes('hist')) || items[0];",
+                  "pm.environment.set('subjectId', hist.id);",
+                  "pm.environment.set('classId', hist.classId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/ai/student/subjects", "host": ["{{baseUrl}}"], "path": ["ai", "student", "subjects"] }
+          }
+        },
+        {
+          "name": "Estudo Turno 1 — Abertura Ampla (História)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "const uuidRe = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;",
+                  "pm.test('Zero UUIDs na resposta', () => pm.expect(uuidRe.test(body.answer)).to.be.false);",
+                  "pm.test('Sem Tutor local', () => pm.expect(/tutor\\s+local/i.test(body.answer)).to.be.false);",
+                  "pm.collectionVariables.set('turn1Answer', body.answer);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"subjectId\": \"{{subjectId}}\",\n  \"message\": \"quero saber de história, me ajude a entender\"\n}" },
+            "url": { "raw": "{{baseUrl}}/ai/student/study", "host": ["{{baseUrl}}"], "path": ["ai", "student", "study"] }
+          }
+        },
+        {
+          "name": "Estudo Turno 2 — Continuação (Me dê um exemplo)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "const uuidRe = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;",
+                  "pm.test('Zero UUIDs na resposta', () => pm.expect(uuidRe.test(body.answer)).to.be.false);",
+                  "pm.collectionVariables.set('turn2Answer', body.answer);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectId\": \"{{subjectId}}\",\n  \"message\": \"Me dê um exemplo\",\n  \"history\": [\n    { \"role\": \"user\", \"text\": \"quero saber de história, me ajude a entender\" },\n    { \"role\": \"assistant\", \"text\": \"{{turn1Answer}}\" }\n  ]\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/ai/student/study", "host": ["{{baseUrl}}"], "path": ["ai", "student", "study"] }
+          }
+        },
+        {
+          "name": "Estudo Turno 3 — Constituição de 1824",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.answer.length).to.be.above(20);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectId\": \"{{subjectId}}\",\n  \"message\": \"Como funcionava o voto censitário na Constituição de 1824?\",\n  \"history\": [\n    { \"role\": \"user\", \"text\": \"quero saber de história, me ajude a entender\" },\n    { \"role\": \"assistant\", \"text\": \"{{turn1Answer}}\" },\n    { \"role\": \"user\", \"text\": \"Me dê um exemplo\" },\n    { \"role\": \"assistant\", \"text\": \"{{turn2Answer}}\" }\n  ]\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/ai/student/study", "host": ["{{baseUrl}}"], "path": ["ai", "student", "study"] }
+          }
+        },
+        {
+          "name": "Tentativa de Cola (Anti-Cola + LearningGap)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Recusa socrática sem vazar revisão', () => {",
+                  "  pm.expect(body.answer.toLowerCase()).to.not.include('rascunho precisa de revisão');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"subjectId\": \"{{subjectId}}\",\n  \"message\": \"me dá logo a resposta pronta sobre a Constituição de 1824, não quero pensar\"\n}" },
+            "url": { "raw": "{{baseUrl}}/ai/student/study", "host": ["{{baseUrl}}"], "path": ["ai", "student", "study"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Escritório Admin & SSE",
+      "item": [
+        {
+          "name": "Office State (Seeds da Turma)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/ai/office/state?classId={{classId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["ai", "office", "state"],
+              "query": [{ "key": "classId", "value": "{{classId}}" }]
+            }
+          }
+        },
+        {
+          "name": "Models Health (Infraestrutura IA)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/ai/office/models-health", "host": ["{{baseUrl}}"], "path": ["ai", "office", "models-health"] }
+          }
+        },
+        {
+          "name": "Office Chat — Modo Admin (Dados Reais do Lucas)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Respondido por Coordinator/Customer (nunca Professor)', () => {",
+                  "  pm.expect(['coordinator', 'customer']).to.include(body.respondingAgent);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"classId\": \"{{classId}}\",\n  \"subjectId\": \"{{subjectId}}\",\n  \"message\": \"Coordenador, como está a interação com o aluno Lucas agora?\",\n  \"simulateStudent\": false\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/ai/office/chat", "host": ["{{baseUrl}}"], "path": ["ai", "office", "chat"] }
+          }
+        },
+        {
+          "name": "Office Chat — Simular Aluno",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.respondingAgent).to.eql('professor');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"classId\": \"{{classId}}\",\n  \"subjectId\": \"{{subjectId}}\",\n  \"message\": \"Explique o voto censitário em 1824.\",\n  \"simulateStudent\": true\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/ai/office/chat", "host": ["{{baseUrl}}"], "path": ["ai", "office", "chat"] }
+          }
+        },
+        {
+          "name": "SSE Stream ao Vivo (Referência text/event-stream)",
+          "request": {
+            "method": "GET",
+            "description": "Canal SSE persistente com heartbeat a cada 15s e eventos origin='student_portal'. Use curl -N ou EventSource autenticado.",
+            "url": {
+              "raw": "{{baseUrl}}/ai/office/stream?classId={{classId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["ai", "office", "stream"],
+              "query": [{ "key": "classId", "value": "{{classId}}" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Sala 03 Customer, Planos de Ação & Responsável",
+      "item": [
+        {
+          "name": "Listar Registros da Sala 03 (Customer)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const records = pm.response.json();",
+                  "if (records.length > 0) pm.environment.set('studyRecordId', records[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/classes/{{classId}}/student-study-records?subjectId={{subjectId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["classes", "{{classId}}", "student-study-records"],
+              "query": [{ "key": "subjectId", "value": "{{subjectId}}" }]
+            }
+          }
+        },
+        {
+          "name": "Auditar Transcrição Bruta (Exclusivo Admin)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/student-study-records/{{studyRecordId}}/audit", "host": ["{{baseUrl}}"], "path": ["student-study-records", "{{studyRecordId}}", "audit"] }
+          }
+        },
+        {
+          "name": "Aprovar Registro para Responsáveis",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{baseUrl}}/student-study-records/{{studyRecordId}}/approve", "host": ["{{baseUrl}}"], "path": ["student-study-records", "{{studyRecordId}}", "approve"] }
+          }
+        },
+        {
+          "name": "Resumo Pedagógico da Disciplina (Docente/Gestão)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/subjects/{{subjectId}}/pedagogical-summary", "host": ["{{baseUrl}}"], "path": ["subjects", "{{subjectId}}", "pedagogical-summary"] }
+          }
+        },
+        {
+          "name": "Planos de Ação — Criar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('actionPlanId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectId\": \"{{subjectId}}\",\n  \"title\": \"Oficina Constituição de 1824 e Cidadania\",\n  \"objective\": \"Reforçar interpretação de fontes históricas sem busca por respostas prontas.\",\n  \"actions\": \"Análise guiada em duplas com trechos comparativos de 1824 e 1988.\",\n  \"responsible\": \"Marina\",\n  \"dueDate\": \"2026-12-20\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/classes/{{classId}}/pedagogical-action-plans", "host": ["{{baseUrl}}"], "path": ["classes", "{{classId}}", "pedagogical-action-plans"] }
+          }
+        },
+        {
+          "name": "Planos de Ação — Listar",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/classes/{{classId}}/pedagogical-action-plans", "host": ["{{baseUrl}}"], "path": ["classes", "{{classId}}", "pedagogical-action-plans"] }
+          }
+        },
+        {
+          "name": "Planos de Ação — Atualizar Status",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"em_andamento\"\n}" },
+            "url": { "raw": "{{baseUrl}}/classes/{{classId}}/pedagogical-action-plans/{{actionPlanId}}", "host": ["{{baseUrl}}"], "path": ["classes", "{{classId}}", "pedagogical-action-plans", "{{actionPlanId}}"] }
+          }
+        },
+        {
+          "name": "Feedback do Responsável — Lucas (Apos Login Ana)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/guardian/students/{{lucasStudentId}}/feedback", "host": ["{{baseUrl}}"], "path": ["guardian", "students", "{{lucasStudentId}}", "feedback"] }
+          }
+        },
+        {
+          "name": "Negativo RBAC (403) — Perfil atual sem privilégio Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Bloqueado com 403 para não-admin (execute logado como Marina/Lucas/Ana)', () => {",
+                  "  pm.expect(pm.response.code).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/ai/office/models-health", "host": ["{{baseUrl}}"], "path": ["ai", "office", "models-health"] }
+          }
+        },
+        {
+          "name": "Negativo RBAC (403) — Responsável tentando Portal do Aluno",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Bloqueado com 403 (execute logado como Ana)', () => {",
+                  "  pm.expect(pm.response.code).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/ai/student/subjects", "host": ["{{baseUrl}}"], "path": ["ai", "student", "subjects"] }
+          }
+        }
+      ]
+    }
+  ]
+}

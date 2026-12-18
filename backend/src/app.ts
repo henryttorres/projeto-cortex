@@ -1,3 +1,4 @@
+import express from 'express';
 import { TeamsController, ServiceController } from './teams';
 import 'reflect-metadata';
 import { Module, ValidationPipe } from '@nestjs/common';
@@ -12,16 +13,27 @@ import { AccessService } from './access.service';
 import { CommunicationsController } from './communications';
 import { TicketsController } from './tickets';
 import { OperationsController } from './operations';
+import { SubjectsController } from './subjects';
+import { QuestionsController } from './questions';
+import { LessonDraftsController } from './lesson-drafts';
+import { RagIngestController } from './rag-ingest';
+import { LearningGapsController } from './learning-gaps';
+import { StudentInsightsController } from './student-insights';
+import { PedagogicalActionPlansController } from './pedagogical-action-plans';
+import { AiBridgeController, AiIngestClient, AiInternalController, AiInternalGuard } from './ai-bridge';
+import { OfficeTelemetryController, OfficeTelemetryService, SeedEvaluationService } from './office-telemetry';
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60000, limit: 60 }])],
-  controllers: [AuthController, SchoolController, CommunicationsController, TicketsController, OperationsController, TeamsController, ServiceController],
-  providers: [PrismaService, SessionGuard, AccessService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  controllers: [AuthController, SchoolController, CommunicationsController, TicketsController, OperationsController, TeamsController, ServiceController, SubjectsController, QuestionsController, LessonDraftsController, RagIngestController, LearningGapsController, StudentInsightsController, PedagogicalActionPlansController, AiBridgeController, AiInternalController, OfficeTelemetryController],
+  providers: [PrismaService, SessionGuard, AccessService, AiInternalGuard, AiIngestClient, OfficeTelemetryService, SeedEvaluationService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 class AppModule {}
 
 export async function createApp() {
   const app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
+  app.use(express.json({ limit: '25mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '25mb' }));
   app.setGlobalPrefix('api');
   app.use(helmet());
   app.use(cookieParser());

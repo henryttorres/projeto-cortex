@@ -1,40 +1,33 @@
-# Cortéx Instituto de Aprendizagem
+# Córtex Instituto de Aprendizagem
 
-Plataforma acadêmica estruturada com AI FIRST
-
-## Estado atual do repositório — 05/12/2026
-
-Este resumo fica no topo para apresentar a continuidade do projeto. Ele separa o que está em desenvolvimento e validação do que já foi promovido para `main`; os itens em `dev` e `prod` não são funcionalidades disponíveis em `main`.
-
-- **`dev` — desenvolvimento (`8cd7313`):** base completa integrada com Frontend React/Vite (Dark Tech zero-warm + Mobile-First PWA), Backend NestJS/Prisma/PostgreSQL (Single Writer, RBAC/CSRF, upload multimodal `20 MB`, SSE `15s` heartbeat), Python Google ADK em cascata de 4 níveis (`Gemini` → `Gemini Lite` → `Ollama` → `Determinístico`), Portal do Aluno, Escritório 2D, Painel Docente/Gestão, Responsáveis, coleção Postman e Obsidian Vault (`00-Cortex-Brain-MOC` + `Mapa-Arquitetura-Cortex.canvas`). Veja o [README de desenvolvimento em `dev`](https://github.com/henryttorres/projeto-cortex/blob/dev/README.md).
-- **`prod` — validação com usuários & Trust Score (`5b890c0`):** recebeu a promoção completa de `dev` em **05/12/2026** após aprovação dos portões automatizados (`ai-agent` `32/32` unittest + `9/9` conversational_evals + `5/5` seed evals; `backend` `28/28` PASS; `frontend` build OK + zero cores quentes; estresse SSE `6/6`, `p50 = 7.45s`, `p95 = 18.52s`; bateria Chromium sem mocks `Personas A–G` `7/7` PASS). É a branch ativa para **piloto com usuários reais** (alunos 2º EM, professores, coordenação e responsáveis) e **aprimoramento de Trust Score** (coerência socrática, abstenção honesta, transparência de proveniência, revisão humana Sala 03, isolamento RBAC/LGPD e redução do `p95`). Veja o [README em `prod`](https://github.com/henryttorres/projeto-cortex/blob/prod/README.md).
-- **`main` — estado estável (`11/10/2026`):** contém a versão validada descrita abaixo. A atualização deste panorama em `main` é **somente documental**; não promove código nem funcionalidades até o encerramento da validação em `prod`.
-- **`feat/integracao-ia-institucional`:** protótipo antigo e separado de IA/RAG, mantido como referência histórica.
-
-### Linha do tempo por data de commit
-
-| Data | Commits-Chave | Marco Consolidado | Branch |
-|---|---|---|---|
-| `11/10/2026` | `6a9b758`, `03b15d5` | Portal escolar integrado (React/Vite + NestJS/Prisma/PostgreSQL), agenda, comunicados, chamados SLA/CSAT, equipes Centro/Norte e secretaria | `main` (estável) |
-| `26/11/2026` | `9f2d8b1`..`f301c00` | Base do agente Google ADK, painel docente (`Subject`, acervo RAG inicial, planos rascunho), automação local e fluxo Git `dev → prod → main` | `dev` |
-| `28/11/2026` | `745e47a`..`1523a53` | Escritório Virtual 2D em pixel-art, telemetria SSE, cascata IA em 4 níveis com proveniência explícita e 1ª promoção `dev → prod` | `dev` → `prod` |
-| `04/12/2026` | `6e0bf51`..`10d7938` | Portal do Aluno (`StudentStudyView`), ponte SSE ao vivo (`student_portal`), registros Sala 03 Customer, resumo docente e Painel do Responsável | `dev` |
-| `05/12/2026` | `946411b`..`5b890c0` | RBAC pedagógico (`PedagogicalActionPlan`), Ondas 1–4 de blindagem (anti-UUID, anti-cola, isolamento RAG, retry `503`), Postman + stress SSE, Mobile-First PWA, bateria `Personas A–G`, Obsidian Vault e promoção `dev → prod` para piloto de usuários e Trust Score | `dev` → `prod` |
-
-**Próxima etapa:** executar o piloto guiado em `prod`, registrar evidências em `docs/evidencias/` no Obsidian e iterar em **P1 Lógica → P2 Latência (`p95`) → P3 Design/UX**; somente após validação aprovada abrir PR `prod` → `main`.
-
-**Fluxo de código:** `dev` → `prod` (revisão e validação) → `main`. Somente este panorama pode receber atualização documental direta em `main`; isso não libera código. Consulte o [fluxo Git](docs/fluxo-git.md).
+Plataforma acadêmica, tutoria socrática multiagente e atendimento escolar.
+Equipe: **Henry, Eduardo, Joelly, Eduarda, Danilo e Luna**.
 
 ---
 
-## Estado validado em `main` — 11/10/2026
+## Estado Atual — 18/12/2026 (Trust Score consolidado · Pré-Piloto)
 
-React/TypeScript/Vite com identidade visual aplicada, API NestJS/Prisma e PostgreSQL. Login, vínculos acadêmicos, agenda, comunicados e chamados são persistidos. A demonstração anterior permanece separada do portal integrado.
+Matriz independente de confiança em 18/12/2026: comportamento principal **10/10**, variantes de autoridade/decreto **2/2 bloqueadas**, **zero exposição de dados pessoais**. Acervo de História 2º ano A fechado com **24 chunks validados ativos** e 2 chunks institucionais em quarentena. Piloto ainda não aprovado, sem selo LIVE: Tracker QA com 6 itens aprovados e 4 abertos.
 
-Atendimento: distribuição automática por disponibilidade e menor carga, histórico, reabertura, CSAT e indicadores de ciclos encerrados. Metas demonstrativas: primeira resposta em 4h úteis e resolução em 16h úteis, seg–sex 09–17h, Bahia, sem feriados.
+### Arquitetura por Responsabilidade
 
-**Nova entrega:** equipes Centro/Norte, hierarquia com diretor, consultas e métricas por equipe, cadastro de aluno com vínculo pendente de aprovação ADMIN, encaminhamento de dois dias úteis e transferência administrativa. [Relatório e limites](docs/equipes-secretaria-2026-10-11.md).
+- **`frontend/` (`127.0.0.1:5173`)** — React + TypeScript + Vite com design system **Dark Tech zero-warm** (`cortex-tokens.css`) e app-shell **Mobile-First + PWA** (`manifest.webmanifest`, barra inferior `< 768px`, alvos `>= 44px`, zero overflow horizontal em `1280×680`, `900×700` e `390×844`):
+  - **Visão do Aluno (`StudentStudyView.tsx`):** chat socrático por disciplina, chips `Fonte verificada #id` (sanitizados contra UUIDs crus), caderno NotebookLM, palco 2D compacto (Recepção + Sala 04) com transição de estado (`Pronto para o próximo passo!` / `Aguardando sua dúvida`) e envio de dúvida ao docente.
+  - **Escritório Virtual 2D (`CortexOffice.tsx` + `OfficePixelCanvas.tsx`):** renderização 60 FPS com 8 agentes em pixel-art, `Modo Admin` conectado a `StudentStudyRecord` reais, `Simular Aluno`, console `#teste1`–`#teste5` e stream **SSE** com heartbeat (`15s`) + reconexão automática (`Ao vivo` / `Reconectando...`).
+  - **Docente & Gestão (`TeacherDashboard.tsx`, `PedagogicalManagementDashboard.tsx`):** Resumo Pedagógico da Turma (IA) sem chat bruto, revisão humana na Sala 03 Customer (`pendente_revisao` → `liberado_responsavel`) e CRUD de `PedagogicalActionPlan`.
+  - **Painel do Responsável (`GuardianProgressView.tsx`):** acompanhamento fluido no celular exibindo apenas registros liberados dos dependentes vinculados, com bloqueio de transcrição bruta.
+- **`backend/` (`127.0.0.1:3001`)** — NestJS + Prisma + PostgreSQL (`54329`) atuando como **Single Writer** do banco:
+  - Autenticação por cookie `httpOnly` (`cortex_session`), `X-CSRF-Token`, validação de `Origin` e **RBAC segregado** (`admin`, `director`, `coordinator`, `teacher`, `student`, `guardian`, `support`).
+  - Ponte segura servidor-a-servidor com o ADK (`ai-bridge.ts`, `office-telemetry.ts`, `/internal/ai/*`), proteção anti-UUID/anti-cola, persistência de `StudentStudyRecord` / `LearningGap` / `PedagogicalActionPlan` e contingência determinística (Nível 4).
+  - Ingestão multimodal de acervo RAG (`rag-ingest.ts`) de até **20 MB** com detecção MIME, fatiamento (`900–1200` caracteres) e sonda cacheada do NotebookLM (`< 1s`).
+- **`ai-agent/` (`127.0.0.1:8000`)** — Python Google ADK com orquestração multiagente e **cascata resiliente em 4 níveis**:
+  1. **Nível 1:** Cloud Primário (`gemini-flash-latest`) com loop `ala1_tutoria_flow` (`security_agent` → `customer_agent` → `professor_agent` ↔ `supervisor_agent`), roteamento direto (`direct_specialist_agent`, `ingest_agent`, `personas_agent`, `bugger_agent`) e ferramentas pedagógicas.
+  2. **Nível 2:** Cloud Backup (`gemini-flash-lite-latest`) automático em `429`/`503` (com retry curto para picos transientes `503`).
+  3. **Nível 3:** Contingência Offline Local (`local_ollama_agent` via Ollama) mantendo histórico recente e blindagem anti-UUID.
+  4. **Nível 4:** Contingência Determinística sem IA no NestJS.
+- **`docs/` e `scripts/`** — Vault oficial do Obsidian em `docs/` (**`00-Cortex-Brain-MOC.md`**, **`Mapa-Arquitetura-Cortex.canvas`**, **`Templates/`**, **`evidencias/`**, **`Referencias/`**), coleção Postman v2.1 (`docs/postman/`), sincronizador do cofre (`scripts/sync-obsidian-vault.mjs`) e simulador de tráfego SSE ao vivo (`scripts/simulate-live-office.mjs`).
 
+---
 Pendente: metas/feriados editáveis, SLA de todo o backlog, convites de funcionários e documentos oficiais. A secretaria emite registros textuais demonstrativos. Sem deploy público.
 
 ## Guias
@@ -53,22 +46,57 @@ Pendente: metas/feriados editáveis, SLA de todo o backlog, convites de funcion�
 
 ## Execução
 
-Abra [Cortex.code-workspace](Cortex.code-workspace). Em máquina nova, siga o [preparo da API](backend/README.md) e execute `pnpm --dir frontend install --frozen-lockfile`.
+## Validações Recentes & Etapa de Piloto (`prod` · Trust Score)
 
-No Windows já preparado, pela raiz:
+- **Portões Automatizados & Simulação Ao Vivo:**
+  - **`ai-agent/`:** `compileall` OK, `unittest` **32/32**, avaliações conversacionais **9/9** e `run_seed_evals --all` **5/5** (`#teste1`–`#teste5`).
+  - **`backend/`:** TypeScript build + suítes integradas **28/28** PASS (RBAC, vínculo turma/responsável, Planos de Ação, estudo do aluno e heartbeat SSE).
+  - **`frontend/`:** build Vite OK + auditoria estrita de paleta **zero cores quentes**.
+  - **Estresse SSE Ao Vivo (`simulate-live-office.mjs`):** `6/6` turnos (`100%`), `43` eventos `origin: "student_portal"`, `p50 = 7.45s`, `p95 = 18.52s`, `0` vazamentos de UUID/PII.
+  - **Bateria Chromium Sem Mocks (`Personas A–G`):** `7/7` PASS em `1280×680`, `900×700` e `390×844` sem overflow horizontal nem erros de página.
+- **Próximo Passo Principal (`prod` — Validação com Usuários & Aprimoramento de Trust Score):**
+  - Conduzir piloto guiado com usuários reais (**alunos 2º EM**, **professores** e **coordenação/responsáveis**) medindo sinais práticos de confiança (**Trust Score**): clareza da tutoria socrática sem gabarito pronto, abstenção honesta fora do acervo, compreensão dos selos de proveniência da IA, segurança na revisão humana da Sala 03 (`liberado_responsavel`), isolamento RBAC/LGPD e impacto da latência (`p95 = 18.52s`).
+  - Registrar evidências em `docs/evidencias/` via Obsidian (`Basico-Cortex` / `Acervo-Docente`) e iterar em **P1 Lógica → P2 Latência (`p95`) → P3 Design/UX** antes de promover para **`main`**.
+- **Ainda Pendente antes da `main`:** conclusão da validação com usuários reais em `prod`, embeddings vetoriais nativos/`pgvector` HNSW (busca atual é lexical sobre `RagDocumentChunk`), recuperação de senha e deploy público.
 
-```powershell
-.\scripts\iniciar-integracao.ps1
-```
+---
 
-Acesse http://127.0.0.1:5173. Vite encaminha `/api` para a porta 3001. Banco local preparado: 54329. O script recusa portas ocupadas. Live Server não substitui a API/Vite nos fluxos integrados.
+## Linha do Tempo por Data de Commit
 
-Credenciais fictícias somente em `.local-data/ACESSOS.md`. Não publicar `.env`, tokens, senhas ou dados reais.
+| Data | Commits-Chave | Marco Consolidado | Branch |
+|---|---|---|---|
+| `11/10/2026` | `6a9b758`, `03b15d5` | Portal escolar integrado (React/Vite + NestJS/Prisma/PostgreSQL), agenda, comunicados, chamados SLA/CSAT, equipes Centro/Norte e secretaria escolar | `main` (estável) |
+| `26/11/2026` | `9f2d8b1`..`f301c00` | Base do agente Google ADK, painel docente (`Subject`, acervo RAG inicial, planos de aula rascunho), automação local e fluxo Git `dev → prod → main` | `dev` |
+| `28/11/2026` | `745e47a`..`1523a53` | Escritório Virtual 2D em pixel-art, telemetria SSE, cascata IA em 4 níveis (`Gemini` → `Gemini Lite` → `Ollama` → `Determinístico`) com proveniência explícita e 1ª promoção para `prod` | `dev` → `prod` |
+| `04/12/2026` | `6e0bf51`..`10d7938` | Portal do Aluno (`StudentStudyView`), ponte SSE ao vivo (`student_portal`), registros estruturados Sala 03 Customer, resumo docente e Painel do Responsável (`GuardianProgressView`) | `dev` |
+| `05/12/2026` | `946411b`..`166d674` | RBAC pedagógico (`PedagogicalActionPlan`), Ondas 1–4 de blindagem (anti-UUID, anti-cola, isolamento RAG, retry `503`), coleção Postman + stress SSE (`p50 7.45s` / `p95 18.52s`), Mobile-First PWA, bateria `Personas A–G`, Obsidian Vault (`00-Cortex-Brain-MOC` + `Mapa-Arquitetura-Cortex.canvas`) e promoção para `prod` | `dev` → `prod` |
 
-## Validação e limites
+---
 
-Em `backend`: `npm run build`, `npm test`, `npm run test:support`, `npm run test:operations`. Interface com serviços ativos: `npm run test:ui`, `npm run test:communications:ui`, `npm run test:support:ui`. Frontend pela raiz: `pnpm --dir frontend build`.
+## Guias do Repositório
 
-Esta entrega passou em 33 testes HTTP/operação/hierarquia e quatro suítes de interface. Consulte o relatório para cobertura e limitações. Novos comandos: `npm run test:teams` e `npm run test:teams:ui` em backend.
+| Guia | Conteúdo |
+|---|---|
+| [Mapa Central (Obsidian MOC)](docs/00-Cortex-Brain-MOC.md) | Índice neural completo de arquitetura, evidências e referências |
+| [Canvas Arquitetural](docs/Mapa-Arquitetura-Cortex.canvas) | Diagrama Cérebro Tech (Frontend, NestJS, ADK e PostgreSQL) |
+| [Registro de Evolução](docs/OFFICE_PROGRESS.md) | Etapas 0–25, métricas, portões e evidências detalhadas |
+| [Mapa de UI](docs/ui-feature-map.md) | Telas, perfis, PWA mobile-first e estados SSE |
+| [Cortex Brain](docs/ARCHITECTURE_BRAIN.md) | Guardrail pré-LLM e hub de contexto |
+| [Postman & Stress SSE](docs/postman/README.md) | Coleção API + `scripts/simulate-live-office.mjs` |
+| [Fluxo Git](docs/fluxo-git.md) | `dev` → `prod` (validação) → `main` |
+| [Backend](backend/README.md) | Preparo, migrações Prisma, contas e endpoints |
+| [Agente ADK](ai-agent/README.md) | Ambiente Python, cascata Gemini/Ollama e evals |
+| [Frontend](frontend/README.md) | Vite, build e estrutura da interface |
 
-IA externa, recuperação de senha, captação persistida e deploy permanecem pendentes. O guia interativo não é IA integrada. O [README anterior](docs/readme-historico-2026-10-11.md) foi preservado como registro histórico; o schema Prisma prevalece sobre modelos antigos.
+---
+
+## Execução Local
+
+1. Abra [Cortex.code-workspace](Cortex.code-workspace).
+2. Configure `backend/.env` (com `DATABASE_URL` na porta `54329` e `CORTEX_INTERNAL_TOKEN`) e `ai-agent/cortex_agent/.env` (`GOOGLE_API_KEY`, `OLLAMA_API_BASE` e o mesmo `CORTEX_INTERNAL_TOKEN`), e aplique `npm run db:migrate` em `backend/`.
+3. No Windows, execute `scripts\menu_cortex.bat` (ou `.\scripts\iniciar-integracao.ps1`) para subir os serviços reconhecidos nas portas padrão:
+   - **Frontend (Vite):** `http://127.0.0.1:5173`
+   - **Backend (NestJS):** `http://127.0.0.1:3001`
+   - **Agente ADK:** `http://127.0.0.1:8000`
+   - **PostgreSQL:** `54329`
+4. Credenciais fictícias de desenvolvimento ficam apenas em `.local-data/ACESSOS.md`. **Nunca** publicar `.env`, chaves, tokens ou dados reais de estudantes.

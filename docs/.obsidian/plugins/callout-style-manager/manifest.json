@@ -1,0 +1,10 @@
+{
+	"id": "callout-style-manager",
+	"name": "Callout Style Manager",
+	"version": "2.2.0",
+	"minAppVersion": "1.5.0",
+	"description": "Manage callout colors and icons from the settings: scan your vault for callout types, style them, rename a type across all notes, and write inline callouts inside inline code.",
+	"author": "h-ruii",
+	"authorUrl": "https://github.com/h-ruii",
+	"isDesktopOnly": false
+}

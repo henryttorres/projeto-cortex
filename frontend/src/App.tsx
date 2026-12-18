@@ -1,5 +1,6 @@
 import Guide from "./Guide";
 import ConnectedPortal, { login, restoreSession, type User } from './ConnectedPortal';
+import CortexBrandMark from "./CortexBrandMark";
 import LearningVideo from "./LearningVideo";
 import {
   FormEvent,
@@ -159,10 +160,10 @@ function Placeholder({ children, compact = false }: { children: ReactNode; compa
   );
 }
 
-function Brand({ onClick }: { onClick?: () => void }) {
+function Brand({ onClick, theme = "light" }: { onClick?: () => void; theme?: "dark" | "light" }) {
   return (
     <button className="brand" onClick={onClick} aria-label="Cortéx — ir para o início">
-      <img className="brand__logo" src="/brand/cortex-logo.png" width="842" height="317" alt="Cortéx Instituto de Aprendizagem" />
+      <CortexBrandMark variant="compact" theme={theme} />
     </button>
   );
 }
@@ -1114,15 +1115,15 @@ function SimpleScreen({
   children: ReactNode;
 }) {
   return (
-    <div className="screen">
-      <header className="simple-header">
+    <div className="screen screen--dark">
+      <header className="simple-header simple-header--dark">
         <div className="container simple-header__inner">
-          <Brand onClick={onHome} />
-          <span className="version-label">Wireframe V0.1</span>
+          <Brand onClick={onHome} theme="dark" />
+          <span className="version-label version-label--dark">Portal Acadêmico · Acesso Seguro</span>
         </div>
       </header>
-      <main className="form-page">
-        <div className="form-panel">
+      <main className="form-page form-page--dark">
+        <div className="form-panel form-panel--dark">
           <Button variant="text" onClick={onHome}>← {backLabel}</Button>
           <span className="eyebrow">{eyebrow}</span>
           <h1>{title}</h1>
@@ -1285,6 +1286,7 @@ function Landing({
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState<User | null>(null);
+  const [viewingPublicSite, setViewingPublicSite] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   useEffect(() => { restoreSession().then(setAuthenticated).catch(() => {}).finally(() => setCheckingSession(false)); }, []);
   const [screen, setScreen] = useState<Screen>("landing");
@@ -1304,10 +1306,43 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
-  }, [screen]);
+  }, [screen, viewingPublicSite]);
 
-  if (checkingSession) return <main className="container section" role="status">Carregando Cortéx…</main>;
-  if (authenticated) return <ConnectedPortal user={authenticated} onLogout={() => { setAuthenticated(null); setScreen('login'); }} />;
+  if (checkingSession) {
+    return (
+      <main className="cortex-splash" role="status" aria-live="polite">
+        <div className="cortex-splash__inner">
+          <CortexBrandMark variant="full" theme="dark" />
+          <p className="cortex-splash__note">Preparando ambiente de aprendizagem…</p>
+        </div>
+      </main>
+    );
+  }
+  if (authenticated && !viewingPublicSite) {
+    return (
+      <ConnectedPortal
+        user={authenticated}
+        onViewPublicSite={() => setViewingPublicSite(true)}
+        onLogout={() => { setAuthenticated(null); setViewingPublicSite(false); setScreen('login'); }}
+      />
+    );
+  }
+  if (authenticated && viewingPublicSite) {
+    return (
+      <>
+        <div className="cortex-public-return">
+          <button
+            type="button"
+            className="cortex-public-return__btn"
+            onClick={() => setViewingPublicSite(false)}
+          >
+            Voltar ao Escritório IA →
+          </button>
+        </div>
+        <Landing onSignup={() => setScreen("signup")} onLogin={() => setViewingPublicSite(false)} />
+      </>
+    );
+  }
   if (screen === "signup") return <SignupScreen onHome={() => setScreen("landing")} />;
   if (screen === "login") return <LoginScreen onAuthenticated={setAuthenticated} onHome={() => setScreen("landing")} onRecovery={() => setScreen("recovery")} onExplore={() => setScreen("profiles")} />;
   if (screen === "recovery") return <RecoveryScreen onHome={() => setScreen("landing")} onLogin={() => setScreen("login")} />;

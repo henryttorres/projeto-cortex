@@ -1,0 +1,65 @@
+{
+  "collapse-filter": false,
+  "search": "",
+  "showTags": true,
+  "showAttachments": true,
+  "hideUnresolved": true,
+  "showOrphans": true,
+  "collapse-color-groups": false,
+  "colorGroups": [
+    {
+      "query": "file:00-Cortex-Brain-MOC OR file:ARCHITECTURE_BRAIN OR file:Mapa-Arquitetura-Cortex OR file:00-Evidencias-MOC OR file:00-Referencias-MOC",
+      "color": {
+        "a": 1,
+        "rgb": 61695
+      }
+    },
+    {
+      "query": "path:evidencias OR tag:#evidencias",
+      "color": {
+        "a": 1,
+        "rgb": 54527
+      }
+    },
+    {
+      "query": "tag:#cortex OR path:Referencias OR file:OFFICE_PROGRESS OR file:ui-feature-map OR file:VALIDATION_WAVE_REPORT",
+      "color": {
+        "a": 1,
+        "rgb": 5819858
+      }
+    },
+    {
+      "query": "file:README OR file:contexto-atual OR file:plano-90-dias OR file:equipes-entidades-permissoes OR file:fluxo-git OR path:postman OR path:marca",
+      "color": {
+        "a": 1,
+        "rgb": 1468011
+      }
+    },
+    {
+      "query": "tag:#area OR tag:#rbac OR tag:#acervo OR tag:#status OR path:Templates",
+      "color": {
+        "a": 1,
+        "rgb": 9429992
+      }
+    },
+    {
+      "query": "file:2026-09 OR file:2026-10 OR file:fase-1 OR file:gestao-metricas OR file:readme-demonstracao",
+      "color": {
+        "a": 1,
+        "rgb": 1784670
+      }
+    }
+  ],
+  "collapse-display": true,
+  "showArrow": true,
+  "textFadeMultiplier": -1,
+  "nodeSizeMultiplier": 1.15,
+  "lineSizeMultiplier": 1.05,
+  "collapse-forces": true,
+  "centerStrength": 0.52,
+  "repelStrength": 12,
+  "linkStrength": 1,
+  "linkDistance": 260,
+  "scale": 0.13873223932665904,
+  "close": false
+}

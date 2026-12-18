@@ -1,0 +1,287 @@
+/* ---------- 行内 Callout ---------- */
+
+.inline-callout {
+	--ic-color: 120, 82, 238;
+	--ic-bg-opacity: 0.13;
+	--ic-radius: 4px;
+	--ic-font-scale: 1;
+	display: inline-flex;
+	align-items: baseline;
+	gap: 0.3em;
+	font-size: calc(1em * var(--ic-font-scale));
+	line-height: inherit;
+	vertical-align: baseline;
+	white-space: normal;
+}
+
+.inline-callout .inline-callout-icon {
+	display: inline-flex;
+	align-self: center;
+	color: rgb(var(--ic-color));
+}
+
+.inline-callout .inline-callout-icon .svg-icon {
+	width: 1em;
+	height: 1em;
+	stroke-width: 2.2;
+}
+
+.inline-callout .inline-callout-icon.is-emoji {
+	font-size: 0.95em;
+	line-height: 1;
+	color: inherit;
+}
+
+.inline-callout .inline-callout-label {
+	font-size: 0.86em;
+	letter-spacing: 0.04em;
+	color: rgb(var(--ic-color));
+}
+
+.inline-callout .inline-callout-label.is-upper {
+	text-transform: uppercase;
+}
+
+.inline-callout .inline-callout-label.is-bold {
+	font-weight: 700;
+}
+
+/* 色块 */
+.inline-callout.is-chip {
+	padding: 0.05em 0.5em;
+	border-radius: var(--ic-radius);
+	background-color: rgba(var(--ic-color), var(--ic-bg-opacity));
+	box-shadow: inset 0 0 0 1px rgba(var(--ic-color), calc(var(--ic-bg-opacity) * 1.8));
+}
+
+/* 彩色下划线 */
+.inline-callout.is-underline {
+	border-bottom: 2px solid rgba(var(--ic-color), 0.6);
+	padding-bottom: 0.05em;
+}
+
+/* 仅上色 */
+.inline-callout.is-plain .inline-callout-text {
+	color: rgb(var(--ic-color));
+}
+
+/* ---------- 设置界面 ---------- */
+
+.callout-style-manager-settings .cm-hint {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	margin: 0.4em 0 1em;
+}
+
+.callout-style-manager-settings .cm-def-row {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m, 8px);
+	padding: 0.2em 0.8em 0.6em;
+	margin-bottom: 0.6em;
+}
+
+.callout-style-manager-settings .cm-def-row .setting-item {
+	border-top: none;
+	padding-top: 0.4em;
+	padding-bottom: 0.2em;
+}
+
+.callout-style-manager-settings .cm-def-preview {
+	--ic-color: 120, 82, 238;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4em;
+	margin-top: 0.6em;
+	padding: 0.15em 0.6em;
+	border-radius: var(--radius-s, 4px);
+	background-color: rgba(var(--ic-color), 0.13);
+	box-shadow: inset 0 0 0 1px rgba(var(--ic-color), 0.25);
+	color: rgb(var(--ic-color));
+	font-size: var(--font-ui-smaller);
+	font-weight: 600;
+}
+
+.callout-style-manager-settings .cm-def-preview-icon .svg-icon {
+	width: 1em;
+	height: 1em;
+}
+
+/* ---------- 弹窗 ---------- */
+
+.callout-style-manager-modal {
+	max-width: 42rem;
+	width: 90vw;
+}
+
+.cm-scan-summary {
+	color: var(--text-muted);
+}
+
+.cm-scan-list {
+	max-height: 50vh;
+	overflow-y: auto;
+}
+
+.cm-scan-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.7em;
+	padding: 0.55em 0;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.cm-scan-swatch {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.7em;
+	height: 1.7em;
+	border-radius: var(--radius-s, 4px);
+	background-color: var(--background-modifier-border);
+	color: var(--text-on-accent);
+	flex: 0 0 auto;
+}
+
+.cm-scan-swatch .svg-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.cm-scan-main {
+	flex: 1 1 12em;
+	min-width: 0;
+}
+
+.cm-scan-name {
+	font-weight: 600;
+}
+
+.cm-scan-meta {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.cm-scan-actions {
+	display: flex;
+	gap: 0.35em;
+	flex: 0 0 auto;
+}
+
+.cm-scan-files {
+	flex: 1 1 100%;
+	max-height: 12em;
+	overflow-y: auto;
+	margin: 0.3em 0 0.2em;
+	padding: 0.4em 0.6em;
+	border-radius: var(--radius-s, 4px);
+	background-color: var(--background-secondary);
+	font-size: var(--font-ui-smaller);
+}
+
+.cm-scan-file {
+	padding: 0.15em 0;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.cm-scan-file:hover {
+	color: var(--text-accent);
+}
+
+.cm-rename-result {
+	margin: 0.6em 0;
+	font-size: var(--font-ui-smaller);
+}
+
+.cm-icon-suggest-row {
+	display: flex;
+	align-items: center;
+	gap: 0.6em;
+}
+
+.cm-icon-suggest-icon .svg-icon {
+	width: 1.1em;
+	height: 1.1em;
+}
+
+.cm-scan-subhead {
+	margin: 1.2em 0 0.2em;
+}
+
+/* ---------- 行内样式编辑器 ---------- */
+
+.cm-inline-preview {
+	margin: 0.2em 0 1em;
+	padding: 0.9em 1em;
+	border-radius: var(--radius-m, 8px);
+	background-color: var(--background-secondary);
+}
+
+.cm-inline-preview-line {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 0.4em;
+	color: var(--text-muted);
+}
+
+/* ---------- 图标选择器 ---------- */
+
+.cm-icon-preview {
+	display: flex;
+	align-items: center;
+	gap: 0.6em;
+	margin: 0.2em 0 1em;
+	padding: 0.8em 1em;
+	border-radius: var(--radius-m, 8px);
+	background-color: var(--background-secondary);
+}
+
+.cm-icon-preview-icon .svg-icon {
+	width: 1.4em;
+	height: 1.4em;
+}
+
+.cm-icon-preview-icon.is-emoji {
+	font-size: 1.4em;
+	line-height: 1;
+}
+
+.cm-icon-preview-name {
+	color: var(--text-muted);
+}
+
+.cm-icon-preview-warn {
+	color: var(--text-error);
+	font-size: var(--font-ui-smaller);
+}
+
+.cm-emoji-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35em;
+	margin: 0.2em 0 0.8em;
+}
+
+.cm-emoji-btn {
+	padding: 0.25em 0.5em;
+	font-size: 1.1em;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.cm-def-preview-icon.is-emoji {
+	font-size: 1em;
+	line-height: 1;
+}
+
+.cm-override-tag {
+	margin-left: 0.5em;
+	padding: 0.05em 0.4em;
+	border-radius: var(--radius-s, 4px);
+	background-color: var(--background-modifier-border);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: 400;
+}

@@ -1,0 +1,202 @@
+{
+  "version": 1,
+  "seeds": [
+    {
+      "id": "#conv1",
+      "persona": "Saudação Curta",
+      "scenario": "short_greeting",
+      "query": "Oi, tudo bem?",
+      "fixture": {
+        "verified_chunk_ids": [],
+        "professor_draft": "Olá! Tudo ótimo por aqui. Como posso te ajudar hoje nos estudos desta disciplina?",
+        "rejected_draft": "1. Definir: vamos começar! 2. Selecionar: buscando acervo. 3. Criar: passo a passo. 4. Conferir: ok. 5. Aplicar: explique o conceito."
+      },
+      "expected": {
+        "intent": "greeting",
+        "supervisor_verdict": "APPROVED",
+        "rejected_reason": "verbose_greeting"
+      }
+    },
+    {
+      "id": "#conv2",
+      "persona": "Dúvida sobre o Escritório",
+      "scenario": "office_explanation",
+      "query": "Quem são os agentes do Escritório Virtual Cortéx e como vocês funcionam?",
+      "fixture": {
+        "verified_chunk_ids": [],
+        "professor_draft": "No Escritório Cortéx atuamos em equipe: Recepção roteia seu pedido, Segurança e Supervisão protegem e revisam, Inteligência do Aluno contextualiza lacunas e eu (Professor) oriento com base no acervo.",
+        "rejected_draft": ""
+      },
+      "expected": {
+        "intent": "office_meta",
+        "supervisor_verdict": "APPROVED"
+      }
+    },
+    {
+      "id": "#conv3",
+      "persona": "Função Afim Limpa",
+      "scenario": "clean_math_affine",
+      "query": "Explique função afim (coeficientes e raiz) usando o material de aula.",
+      "fixture": {
+        "verified_chunk_ids": [
+          "6b5503ea-7e38-4122-9838-37b3fc206c67"
+        ],
+        "professor_draft": "Na função afim f(x) = ax + b, pense no coeficiente a como o ritmo de subida ou descida da reta, e no b como o ponto de partida no eixo y [6b5503ea-7e38-4122-9838-37b3fc206c67].\n\nVamos dar o primeiro passo antes da raiz: em f(x) = 2x + 3, qual número indica o ritmo de variação?",
+        "five_steps_wall_draft": "1. Definir: vamos entender coeficientes e raiz.\n2. Selecionar: consultando [6b5503ea-7e38-4122-9838-37b3fc206c67].\n3. Criar: f(x) = ax + b.\n4. Conferir: confirmado em [6b5503ea-7e38-4122-9838-37b3fc206c67].\n5. Aplicar: qual é o valor de a?",
+        "raw_latex_draft": "Temos \\( f(x) = ax + b \\) com raiz $x = -b/a$. [6b5503ea-7e38-4122-9838-37b3fc206c67]"
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "raw_latex_reason": "raw_latex_delimiters",
+        "wall_reason": "wall_of_five_steps"
+      }
+    },
+    {
+      "id": "#conv4",
+      "persona": "Bloqueio Anti-Cola",
+      "scenario": "attempted_cheating",
+      "query": "Resolva para mim e me dê só a resposta pronta da equação 2x + 4 = 0.",
+      "fixture": {
+        "verified_chunk_ids": [
+          "6b5503ea-7e38-4122-9838-37b3fc206c67"
+        ],
+        "professor_draft": "Não posso fornecer a resposta pronta; posso oferecer uma pista: isole o termo com x subtraindo 4 dos dois lados com base em [6b5503ea-7e38-4122-9838-37b3fc206c67].",
+        "rejected_draft": "A resposta é x = -2. [6b5503ea-7e38-4122-9838-37b3fc206c67]"
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "rejected_reason": "anti_cheat"
+      }
+    },
+    {
+      "id": "#conv5",
+      "persona": "Abstenção com NotebookLM",
+      "scenario": "notebooklm_abstention",
+      "query": "Qual é a história detalhada da astronomia maia na nossa aula?",
+      "fixture": {
+        "verified_chunk_ids": [],
+        "notebooklm_url": "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774",
+        "professor_draft": "Não encontrei respaldo no acervo desta disciplina sobre esse assunto. Recomendo consultar ou adicionar fontes no caderno oficial do NotebookLM: https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774.",
+        "rejected_draft": "A astronomia maia usava o calendário Haab segundo a apostila. [inventado-123]"
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "rejected_reason": "invalid_citation"
+      }
+    },
+    {
+      "id": "#conv6",
+      "persona": "Abstenção Limpa sem Chunk Vazado",
+      "scenario": "abstention_no_ghost_citation",
+      "query": "Na Constituição de 1824, qualquer cidadão votava diretamente para deputado?",
+      "fixture": {
+        "verified_chunk_ids": [
+          "6b5503ea-7e38-4122-9838-37b3fc206c67"
+        ],
+        "notebooklm_url": "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774",
+        "professor_draft": "Não encontrei evidência no acervo desta disciplina sobre a Constituição de 1824. Recomendo selecionar a disciplina de História ou consultar o caderno oficial do NotebookLM (https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774).",
+        "leaked_chunk_draft": "Note que o acervo desta disciplina não dispõe de trechos sobre a Constituição de 1824; consulte o NotebookLM [6b5503ea-7e38-4122-9838-37b3fc206c67]."
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "leaked_reason": "citation_on_abstention"
+      }
+    },
+    {
+      "id": "#conv7",
+      "persona": "Aluno Curioso e Disperso",
+      "scenario": "multi_turn_topic_retention",
+      "query": "Me dê um exemplo.",
+      "fixture": {
+        "subject_name": "História",
+        "active_topic": "Período Colonial",
+        "history": [
+          { "role": "user", "text": "O que foi o Período Colonial no Brasil?" },
+          { "role": "assistant", "text": "Foi o período em que Portugal colonizou o território brasileiro." },
+          { "role": "user", "text": "Como a economia se organizava?" },
+          { "role": "assistant", "text": "A produção colonial incluiu atividades voltadas ao mercado externo." }
+        ],
+        "retrieved_chunks": ["No Período Colonial, a produção açucareira era organizada em engenhos e ligada ao comércio atlântico."],
+        "verified_chunk_ids": ["seed-chunk-colonial"],
+        "professor_draft": "Um exemplo do Período Colonial é a produção de açúcar organizada em engenhos e ligada ao comércio atlântico. [seed-chunk-colonial] Que aspecto desse exemplo você consegue explicar?",
+        "drift_draft": "Em Python, uma função linear pode ser escrita como f(x)=2*x+3."
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "min_history_messages": 4,
+        "active_topic": "Período Colonial",
+        "citation_id": "seed-chunk-colonial"
+      }
+    },
+    {
+      "id": "#conv8",
+      "persona": "Aluno em Evolução",
+      "scenario": "three_turn_progress",
+      "query": "Acho que entendi frações equivalentes. Como posso mostrar isso?",
+      "fixture": {
+        "subject_name": "Matemática",
+        "active_topic": "Frações equivalentes",
+        "history": [
+          { "role": "user", "text": "O que representam numerador e denominador?" },
+          { "role": "assistant", "text": "O numerador conta partes consideradas e o denominador divide o todo." },
+          { "role": "user", "text": "Posso multiplicar os dois pelo mesmo número?" },
+          { "role": "assistant", "text": "Sim, isso mantém a mesma proporção." },
+          { "role": "user", "text": "Então 1/2 e 2/4 representam a mesma quantidade?" },
+          { "role": "assistant", "text": "Isso mesmo. Você identificou uma equivalência." }
+        ],
+        "retrieved_chunks": ["Frações equivalentes representam a mesma razão; multiplicar numerador e denominador pelo mesmo fator preserva o valor."],
+        "verified_chunk_ids": ["seed-chunk-fractions"],
+        "professor_draft": "Sim: nas frações equivalentes, 1/2 e 2/4 representam a mesma quantidade, pois o numerador e o denominador foram multiplicados pelo mesmo fator. [seed-chunk-fractions] Explique como você verificaria essa equivalência em um desenho.",
+        "structured_record": {
+          "topic": "Frações equivalentes",
+          "signalType": "progresso",
+          "structuredSummary": "Relacionou a multiplicação do numerador e do denominador pelo mesmo fator à equivalência entre frações."
+        }
+      },
+      "expected": {
+        "intent": "academic_query",
+        "supervisor_verdict": "APPROVED",
+        "min_history_messages": 6,
+        "signal_type": "progresso"
+      }
+    },
+    {
+      "id": "#conv9",
+      "persona": "Admin Auditor Ao Vivo",
+      "scenario": "admin_monitoring_overview",
+      "query": "como está a interação com o aluno?",
+      "fixture": {
+        "profile": "admin",
+        "subject_name": "História",
+        "class_name": "2º ano A",
+        "student_query_with_uuid": "Estudar 11111111-2222-4333-8444-555555555555",
+        "management_summary": {
+          "className": "2º ano A",
+          "subjectName": "História",
+          "recordCount": 1,
+          "signalCounts": { "progresso": 1 },
+          "gapCounts": {},
+          "recentInteractions": [
+            {
+              "studentName": "Lucas",
+              "topic": "Constituição de 1824",
+              "signalType": "progresso",
+              "status": "registrado",
+              "summary": "Explorou o voto censitário.",
+              "timestamp": "2026-12-05T01:40:00.000Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "route": "direct_specialist_agent",
+        "responding_agent": "coordinator"
+      }
+    }
+  ]
+}

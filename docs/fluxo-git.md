@@ -9,6 +9,9 @@ Decisão de Henry em 26/11/2026: **dev é a branch de desenvolvimento; prod rece
 5. Somente depois de aprovada a validação em `prod`, abrir PR **`prod` → `main`**. Revisar e promover; `main` recebe apenas o estado validado. Não declarar requisito planejado como implementado.
 6. Sincronizar outras cópias somente após revisar mudanças locais.
 
+Não foram configurados rulesets/checks obrigatórios remotos nesta organização. O fluxo é convenção documentada; não há pipeline de deploy público. `dev`, `prod` e `main` não avançam automaticamente juntos.
+
+Antes da promoção, confirme que `prod` contém o estado de `dev` que foi testado. Se pull requests não estiverem disponíveis, mantenha a mesma sequência com integração revisada; nunca pule `prod`.
+
 **Exceção documental:** somente o panorama de status do README principal pode ser atualizado diretamente em `main`, com data e separação explícita entre estado validado e trabalho em andamento. Isso não promove código ou funcionalidades. Sincronize essa atualização documental com `dev` no próximo ciclo para evitar divergência.
 
-Não foram configurados rulesets/checks obrigatórios remotos nesta organização. O fluxo é convenção documentada; não há pipeline de deploy público. `dev`, `prod` e `main` não avançam automaticamente juntos. Antes da promoção, confirme que `prod` contém o estado de `dev` que foi testado; nunca pule `prod`.

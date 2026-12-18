@@ -183,7 +183,7 @@ Esse conjunto valida a intenção de UX; não comprova autorização de produç�
 - [ ] Revisão com Henry/Eduardo e teste com representantes dos perfis registrados.
 - [ ] Oferta e conteúdo público confirmados; placeholders identificados.
 - [ ] Estado de baixa fidelidade preservado antes de aplicar alta.
-- [ ] Base visual: azul #0A192F, ciano #00F0FF e superfícies claras, sujeita à revisão de contraste; não usar ciano como texto pequeno sobre branco.
+- [ ] Base visual: azul `#0A192F`, ciano `#00F0FF` e superfícies claras, sujeita à revisão de contraste; não usar ciano como texto pequeno sobre branco.
 - [ ] Alta fidelidade aplica tipografia, espaçamentos, componentes e imagens aos MESMOS fluxos, sem ampliar escopo.
 
 Não incluir notas, pagamentos, frequência, contratos, diagnóstico pedagógico com IA ou matrícula completa nesta etapa.
