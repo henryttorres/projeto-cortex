@@ -8,6 +8,16 @@ const INLINE_TOKEN_PATTERN = /(\[(?:(?:chunkId=|chunk_id=|id=)?[A-Za-z0-9_.:=-]{
 const INLINE_HIDDEN_STYLE_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|%)?(?:\s*;|$)|opacity\s*:\s*0(?:\s*;|$))/i;
 const MAX_CANONICAL_RESTORES_PER_WINDOW = 4;
 const CANONICAL_WINDOW_MS = 250;
+const OWNED_CANONICAL_HOSTS = new WeakSet<Element>();
+
+function isOrContainsOwnedHost(el: Element): boolean {
+  if (OWNED_CANONICAL_HOSTS.has(el)) return true;
+  const hosts = el.querySelectorAll('[data-cortex-canonical-host="1"]');
+  for (let i = 0; i < hosts.length; i += 1) {
+    if (OWNED_CANONICAL_HOSTS.has(hosts[i])) return true;
+  }
+  return false;
+}
 
 function applyNoTranslateAttrs(el: Element): void {
   el.classList.add('notranslate');
@@ -28,9 +38,18 @@ export function isElementVisuallyHidden(el: Element): boolean {
     if (
       computed.display === 'none'
       || computed.visibility === 'hidden'
-      || computed.opacity === '0'
       || computed.fontSize === '0px'
     ) {
+      return true;
+    }
+    const hasActiveAnimation = Boolean(computed.animationName && computed.animationName !== 'none');
+    const hasActiveTransition = Boolean(
+      computed.transitionDuration
+      && computed.transitionDuration !== '0s'
+      && computed.transitionProperty
+      && computed.transitionProperty !== 'none',
+    );
+    if (computed.opacity === '0' && !hasActiveAnimation && !hasActiveTransition) {
       return true;
     }
   }
@@ -59,6 +78,7 @@ function scrubStageTwoFallback(
   }
 
   for (const node of textNodes) {
+    if ((root.textContent || '').trim() === expectedTextContent.trim()) break;
     const expected = canonicalText.get(node);
     if (expected !== undefined) {
       if (node.data !== expected) {
@@ -70,9 +90,12 @@ function scrubStageTwoFallback(
     if (!trimmed) continue;
     const isDuplicateOfCanonical = Array.from(canonicalText.values()).some(val => {
       const c = val.trim();
-      return c.length > 0 && (trimmed === c || trimmed.includes(c) && c.length >= 12);
+      return c.length > 0 && (trimmed === c || (trimmed.includes(c) && c.length >= 12));
     });
-    if (isDuplicateOfCanonical || (expectedTextContent && root.textContent && root.textContent.length > expectedTextContent.length)) {
+    if (
+      (isDuplicateOfCanonical || expectedTextContent.length > 0)
+      && (root.textContent || '').length > expectedTextContent.length
+    ) {
       node.remove();
     }
   }
@@ -153,22 +176,30 @@ export function scrubBubbleContainer(container: HTMLElement): void {
         child.remove();
         return;
       }
-      if (isElementVisuallyHidden(child) || seenSlots.has(slot)) {
-        child.remove();
+      const existing = seenSlots.get(slot);
+      if (!existing) {
+        seenSlots.set(slot, child);
         return;
       }
-      seenSlots.set(slot, child);
+      const existingOwned = isOrContainsOwnedHost(existing);
+      const childOwned = isOrContainsOwnedHost(child);
+      if (childOwned && !existingOwned) {
+        existing.remove();
+        seenSlots.set(slot, child);
+      } else {
+        child.remove();
+      }
     });
-  });
 
-  Array.from(container.querySelectorAll('*')).forEach(el => {
-    if (!el.isConnected) return;
-    if (el.closest('[data-cortex-canonical-host="1"]')) return;
-    if (el.hasAttribute('data-cortex-bubble') || el.hasAttribute('data-cortex-slot')) return;
-    if (el.querySelector('[data-cortex-canonical-host="1"]')) return;
-    if ((el.textContent || '').trim().length > 0 && isElementVisuallyHidden(el)) {
-      el.remove();
-    }
+    Array.from(bubble.querySelectorAll('*')).forEach(el => {
+      if (!el.isConnected) return;
+      if (el.closest('[data-cortex-canonical-host="1"]')) return;
+      if (el.hasAttribute('data-cortex-slot')) return;
+      if (isOrContainsOwnedHost(el)) return;
+      if ((el.textContent || '').trim().length > 0 && isElementVisuallyHidden(el)) {
+        el.remove();
+      }
+    });
   });
 }
 
@@ -233,6 +264,7 @@ export function CanonicalText({
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    OWNED_CANONICAL_HOSTS.add(host);
     const canonicalChildren = new Map<Node, Node[]>();
     const canonicalText = new Map<Text, string>();
     const node = document.createTextNode(text);
@@ -368,6 +400,7 @@ export default function FormattedChatText({ text, slot = 'body' }: { text: strin
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+    OWNED_CANONICAL_HOSTS.add(root);
 
     const paragraphs = text.split(/\n\s*\n/).filter(block => block.trim().length > 0);
     const canonicalChildren = new Map<Node, Node[]>();
