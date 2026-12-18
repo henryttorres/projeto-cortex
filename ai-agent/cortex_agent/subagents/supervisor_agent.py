@@ -368,7 +368,7 @@ def _extract_grounded_excerpt(
         if len(candidate) > max_chars and acc:
             break
         acc = candidate
-        if len(acc) >= 160:
+        if len(acc) >= min(max_chars, 320):
             break
     if len(acc) <= max_chars:
         return acc
@@ -663,7 +663,7 @@ def safe_factual_correction_ptbr(
         "factual_drift_tangential_gap_undisclosed",
     }:
         corpus_lower = _chunks_corpus(verified_chunks).lower()
-        best_id, excerpt = _extract_grounded_chunk_and_excerpt(verified_chunks, max_chars=420, query=query)
+        best_id, excerpt = _extract_grounded_chunk_and_excerpt(verified_chunks, max_chars=560, query=query)
         chosen_id = best_id if (best_id and (not evidence_ids or best_id in evidence_ids)) else (evidence_ids[0] if evidence_ids else "")
         cit = f" [{chosen_id}]" if chosen_id else first_cit
         if reason == "factual_drift_tangential_gap_undisclosed":

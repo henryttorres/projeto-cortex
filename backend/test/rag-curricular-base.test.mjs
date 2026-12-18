@@ -103,3 +103,31 @@ test('searchRagChunks filtra por classId, subjectId e theme antes da similaridad
   assert.equal(meta.validationStatus, 'validated');
   assert.equal(meta.sourceLicense, 'Domínio público');
 });
+
+test('searchRagChunks nao faz falso positivo por colisao de 1 palavra em consulta multi-termo fora do acervo', async () => {
+  const dataset = [
+    {
+      id: 'praieira-1',
+      classId: CLASS_A,
+      subjectId: HISTORIA_ID,
+      title: 'Pernambuco no Império: Confederação do Equador (1824) e Revolução Praieira (1848–1850)',
+      sourceName: 'Senado Federal (BDSF)',
+      chunkIndex: 0,
+      content: 'A Revolução Praieira (1848–1850) em Pernambuco opôs liberais da Praia aos conservadores no Recife.',
+      embeddingJson: null,
+      createdAt: new Date('2026-12-18T12:00:00Z'),
+    },
+  ];
+  const fakeDb = {
+    ragDocumentChunk: {
+      findMany: async () => dataset,
+    },
+  };
+  const hits = await searchRagChunks(fakeDb, {
+    classId: CLASS_A,
+    subjectId: HISTORIA_ID,
+    query: 'Explique as causas da Revolução Industrial na Inglaterra com base no material da disciplina.',
+    audience: 'student',
+  });
+  assert.equal(hits.length, 0);
+});

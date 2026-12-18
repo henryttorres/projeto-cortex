@@ -188,6 +188,34 @@ function matchesMorphologicalPrefix(queryWord: string, candidateWords: string[])
   );
 }
 
+export function countMatchedQueryWords(
+  record: { title: string; sourceName: string; content: string },
+  contentWords: string[],
+): number {
+  const titleWords = normalizedWords(`${record.title} ${record.sourceName}`);
+  const contentWordsList = normalizedWords(record.content);
+  const titleSet = new Set(titleWords);
+  const contentSet = new Set(contentWordsList);
+  const titleStems = new Set(titleWords.map(canonicalPtStem));
+  const contentStems = new Set(contentWordsList.map(canonicalPtStem));
+  const allWords = [...titleSet, ...contentSet];
+
+  let matched = 0;
+  for (const word of contentWords) {
+    const stem = canonicalPtStem(word);
+    if (
+      titleSet.has(word)
+      || titleStems.has(stem)
+      || contentSet.has(word)
+      || contentStems.has(stem)
+      || matchesMorphologicalPrefix(word, allWords)
+    ) {
+      matched += 1;
+    }
+  }
+  return matched;
+}
+
 export function scoreChunkRelevance(
   record: { title: string; sourceName: string; content: string },
   query: string,
@@ -369,7 +397,9 @@ export async function searchRagChunks(
   if (!rawWords.length) return eligibleRecords.slice(0, limit);
   const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
   if (!contentWords.length) return [];
+  const minMatchedWords = contentWords.length >= 3 ? 2 : 1;
   const scored = eligibleRecords
+    .filter(record => countMatchedQueryWords(record, contentWords) >= minMatchedWords)
     .map(record => ({ record, score: scoreChunkRelevance(record, input.query || '') }))
     .filter(item => item.score >= 2.0);
   if (!scored.length) return [];
