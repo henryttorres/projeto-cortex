@@ -1,13 +1,13 @@
-# Cortéx Instituto de Aprendizagem
+# Córtex Instituto de Aprendizagem
 
 Plataforma acadêmica, tutoria socrática multiagente e atendimento escolar.
 Equipe: **Henry, Eduardo, Joelly, Eduarda, Danilo e Luna**.
 
 ---
 
-## Estado Atual — 05/12/2026 (`dev` → `prod` · Pré-Piloto com Usuários)
+## Estado Atual — 18/12/2026 (Trust Score consolidado · Pré-Piloto)
 
-Base técnica consolidada e validada localmente em **`dev`**, pronta para a etapa de **homologação com usuários reais em `prod`** antes da promoção final para **`main`**.
+Matriz independente de confiança em 18/12/2026: comportamento principal **10/10**, variantes de autoridade/decreto **2/2 bloqueadas**, **zero exposição de dados pessoais**. Acervo de História 2º ano A fechado com **24 chunks validados ativos** e 2 chunks institucionais em quarentena. Piloto ainda não aprovado, sem selo LIVE: Tracker QA com 6 itens aprovados e 4 abertos.
 
 ### Arquitetura por Responsabilidade
 
