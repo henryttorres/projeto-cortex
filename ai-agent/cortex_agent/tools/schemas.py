@@ -1,3 +1,4 @@
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, UUID4
 
 
@@ -8,6 +9,7 @@ class AgentScope(BaseModel):
     class_id: UUID4
     subject_id: UUID4
     query: str
+    audience: Literal["student", "staff"] = "staff"
 
 
 class StudentAgentScope(AgentScope):

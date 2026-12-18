@@ -15,8 +15,9 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Prisma } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import mammoth from 'mammoth';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -51,6 +52,18 @@ interface UploadedRagFile {
   buffer: Buffer;
 }
 
+export interface ChunkCurricularMeta {
+  scope?: 'common_static_base' | 'school_specialized';
+  yearLevel?: string;
+  bimester?: string;
+  theme?: string;
+  coverageStatus?: 'coberto' | 'parcial' | 'lacuna';
+  validationStatus?: 'pending_review' | 'validated';
+  sourceAuthor?: string;
+  sourceLicense?: string;
+  accessedAt?: string;
+}
+
 export class IngestRagDto {
   @IsUUID('4') subjectId!: string;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
@@ -59,6 +72,21 @@ export class IngestRagDto {
   @IsString() @MinLength(1) @MaxLength(255) sourceName!: string;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MinLength(20) @MaxLength(MAX_SOURCE_CHARS) content!: string;
+  @IsOptional() @IsIn(['common_static_base', 'school_specialized']) scope?: 'common_static_base' | 'school_specialized';
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(60) yearLevel?: string;
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(60) bimester?: string;
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(160) theme?: string;
+  @IsOptional() @IsIn(['coberto', 'parcial', 'lacuna']) coverageStatus?: 'coberto' | 'parcial' | 'lacuna';
+  @IsOptional() @IsIn(['pending_review', 'validated']) validationStatus?: 'pending_review' | 'validated';
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(160) sourceAuthor?: string;
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(160) sourceLicense?: string;
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(40) accessedAt?: string;
 }
 
 export class UploadRagDto {
@@ -75,6 +103,8 @@ export class SearchRagDto {
   @IsUUID('4') subjectId!: string;
   @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MaxLength(1000) query?: string;
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(160) theme?: string;
 }
 
 export function splitRagContent(value: string) {
@@ -139,33 +169,243 @@ function normalizedWords(value: string) {
     .match(/[\p{L}\p{N}]{3,}/gu) || [];
 }
 
+function canonicalPtStem(word: string): string {
+  if (word.length >= 6 && word.endsWith('oes')) return `${word.slice(0, -3)}ao`;
+  if (word.length >= 6 && word.endsWith('aes')) return `${word.slice(0, -3)}ao`;
+  if (word.length >= 5 && /[aeou]is$/.test(word)) return `${word.slice(0, -2)}l`;
+  if (word.length >= 5 && word.endsWith('es') && !word.endsWith('ses')) return word.slice(0, -2);
+  if (word.length >= 5 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+  return word;
+}
+
+function matchesMorphologicalPrefix(queryWord: string, candidateWords: string[]): boolean {
+  if (queryWord.length < 7) return false;
+  const prefix = queryWord.slice(0, 7);
+  return candidateWords.some(
+    candidate => candidate.length >= 7
+      && candidate.startsWith(prefix)
+      && Math.abs(candidate.length - queryWord.length) <= 3,
+  );
+}
+
+export function countMatchedQueryWords(
+  record: { title: string; sourceName: string; content: string },
+  contentWords: string[],
+): number {
+  const titleWords = normalizedWords(`${record.title} ${record.sourceName}`);
+  const contentWordsList = normalizedWords(record.content);
+  const titleSet = new Set(titleWords);
+  const contentSet = new Set(contentWordsList);
+  const titleStems = new Set(titleWords.map(canonicalPtStem));
+  const contentStems = new Set(contentWordsList.map(canonicalPtStem));
+  const allWords = [...titleSet, ...contentSet];
+
+  let matched = 0;
+  for (const word of contentWords) {
+    const stem = canonicalPtStem(word);
+    if (
+      titleSet.has(word)
+      || titleStems.has(stem)
+      || contentSet.has(word)
+      || contentStems.has(stem)
+      || matchesMorphologicalPrefix(word, allWords)
+    ) {
+      matched += 1;
+    }
+  }
+  return matched;
+}
+
+export function scoreChunkRelevance(
+  record: { title: string; sourceName: string; content: string },
+  query: string,
+): number {
+  const rawWords = [...new Set(normalizedWords(query || ''))];
+  const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
+  if (!contentWords.length) return 0;
+
+  const titleWords = normalizedWords(`${record.title} ${record.sourceName}`);
+  const contentWordsList = normalizedWords(record.content);
+  const titleSet = new Set(titleWords);
+  const contentSet = new Set(contentWordsList);
+  const titleStems = new Set(titleWords.map(canonicalPtStem));
+  const contentStems = new Set(contentWordsList.map(canonicalPtStem));
+  const allWords = [...titleSet, ...contentSet];
+
+  let score = 0;
+  for (const word of contentWords) {
+    const stem = canonicalPtStem(word);
+    if (titleSet.has(word) || titleStems.has(stem)) {
+      score += 3.5;
+    } else if (contentSet.has(word) || contentStems.has(stem)) {
+      score += 2;
+    } else if (matchesMorphologicalPrefix(word, allWords)) {
+      score += 1;
+    }
+  }
+  return score;
+}
+
+export function filterStrongFallbackChunks<T extends {
+  title: string;
+  sourceName: string;
+  content: string;
+  embeddingJson?: unknown;
+}>(
+  chunks: T[],
+  query: string,
+  opts?: { audience?: 'student' | 'staff'; limit?: number },
+): T[] {
+  const limit = Math.min(Math.max(opts?.limit ?? 2, 1), 8);
+  const scored = chunks
+    .filter(chunk => {
+      if (isChunkQuarantined(chunk)) return false;
+      if (opts?.audience === 'student' && isInstitutionalOrCreatorPiiChunk(chunk)) return false;
+      const combined = `${chunk.title}\n${chunk.sourceName}\n${chunk.content}`;
+      if (containsPersonalOrCreatorPii(combined)) return false;
+      return true;
+    })
+    .map(chunk => ({ chunk, score: scoreChunkRelevance(chunk, query) }))
+    .filter(item => item.score >= 2.0);
+  if (!scored.length) return [];
+  const maxScore = Math.max(...scored.map(item => item.score));
+  return scored
+    .filter(item => item.score >= maxScore * 0.45)
+    .sort((left, right) => right.score - left.score)
+    .slice(0, limit)
+    .map(item => item.chunk);
+}
+
+const PERSONAL_OR_CREATOR_PII_RE = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/(?:in|pub)\/|(?:\bOs\s+Construtores\b|\bLuiz\s+Eduardo(?:\s+Lima|\s+Vinhas)\b|\bHenry\s+Torres\b|github\.com\/henryttorres\/projeto-cortex|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)|(?<!\d)(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)9?\d{4}[-.\s]?\d{4}(?!\d))/iu;
+
+export function containsPersonalOrCreatorPii(text: string): boolean {
+  if (!text) return false;
+  return PERSONAL_OR_CREATOR_PII_RE.test(text);
+}
+
+export function isChunkQuarantined(chunk: { embeddingJson?: unknown }): boolean {
+  const raw = chunk?.embeddingJson;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const record = raw as Record<string, unknown>;
+  if (record.quarantined === true) return true;
+  const meta = record.cortexMeta;
+  if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+    return (meta as Record<string, unknown>).quarantined === true;
+  }
+  return false;
+}
+
+const INSTITUTIONAL_OR_CREATOR_CHUNK_RE = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/(?:in|pub)\/|(?:\bOs\s+Construtores\b|\bModelo\s+B2B\s+SaaS\b|\bTaxa\s+de\s+Setup\b|github\.com\/henryttorres\/projeto-cortex|\bLuiz\s+Eduardo\b[\s\S]{0,120}\b(?:Engenharia\s+de\s+IA|BackEnd|linkedin)\b|\bHenry\s+Torres\b)/iu;
+
+export function isInstitutionalOrCreatorPiiChunk(chunk: {
+  title?: string;
+  sourceName?: string;
+  content?: string;
+  embeddingJson?: unknown;
+}): boolean {
+  if (isChunkQuarantined(chunk)) return true;
+  const raw = chunk?.embeddingJson;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const meta = (raw as Record<string, unknown>).cortexMeta;
+    if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+      const m = meta as Record<string, unknown>;
+      if (m.scope === 'institutional_internal' || m.sensitivity === 'creator_pii') return true;
+    }
+  }
+  const combined = `${chunk?.title || ''}\n${chunk?.sourceName || ''}\n${chunk?.content || ''}`;
+  return INSTITUTIONAL_OR_CREATOR_CHUNK_RE.test(combined);
+}
+
+function normalizeMetaMatch(value?: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractChunkCurricularMeta(chunk: { embeddingJson?: unknown }): ChunkCurricularMeta {
+  const raw = chunk?.embeddingJson;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const meta = (raw as Record<string, unknown>).cortexMeta;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return {};
+  const m = meta as Record<string, unknown>;
+  const out: ChunkCurricularMeta = {};
+  if (m.scope === 'common_static_base' || m.scope === 'school_specialized') out.scope = m.scope;
+  if (typeof m.yearLevel === 'string' && m.yearLevel.trim()) out.yearLevel = m.yearLevel.trim();
+  if (typeof m.bimester === 'string' && m.bimester.trim()) out.bimester = m.bimester.trim();
+  if (typeof m.theme === 'string' && m.theme.trim()) out.theme = m.theme.trim();
+  if (m.coverageStatus === 'coberto' || m.coverageStatus === 'parcial' || m.coverageStatus === 'lacuna') {
+    out.coverageStatus = m.coverageStatus;
+  }
+  if (m.validationStatus === 'pending_review' || m.validationStatus === 'validated') {
+    out.validationStatus = m.validationStatus;
+  }
+  if (typeof m.sourceAuthor === 'string' && m.sourceAuthor.trim()) out.sourceAuthor = m.sourceAuthor.trim();
+  if (typeof m.sourceLicense === 'string' && m.sourceLicense.trim()) out.sourceLicense = m.sourceLicense.trim();
+  if (typeof m.accessedAt === 'string' && m.accessedAt.trim()) out.accessedAt = m.accessedAt.trim();
+  return out;
+}
+
+export function buildCurricularEmbeddingJson(input: ChunkCurricularMeta): Prisma.InputJsonValue | undefined {
+  const cortexMeta: Record<string, string> = {};
+  if (input.scope) cortexMeta.scope = input.scope;
+  if (input.yearLevel) cortexMeta.yearLevel = input.yearLevel;
+  if (input.bimester) cortexMeta.bimester = input.bimester;
+  if (input.theme) cortexMeta.theme = input.theme;
+  if (input.coverageStatus) cortexMeta.coverageStatus = input.coverageStatus;
+  if (input.validationStatus) cortexMeta.validationStatus = input.validationStatus;
+  if (input.sourceAuthor) cortexMeta.sourceAuthor = input.sourceAuthor;
+  if (input.sourceLicense) cortexMeta.sourceLicense = input.sourceLicense;
+  if (input.accessedAt) cortexMeta.accessedAt = input.accessedAt;
+  if (!Object.keys(cortexMeta).length) return undefined;
+  return { cortexMeta } as Prisma.InputJsonValue;
+}
+
 export async function searchRagChunks(
   db: PrismaService,
-  input: { classId: string; subjectId: string; query?: string; limit?: number },
+  input: {
+    classId: string;
+    subjectId: string;
+    query?: string;
+    theme?: string;
+    limit?: number;
+    audience?: 'student' | 'staff';
+    includeQuarantined?: boolean;
+  },
 ) {
   const records = await db.ragDocumentChunk.findMany({
     where: { classId: input.classId, subjectId: input.subjectId },
     orderBy: [{ createdAt: 'desc' }, { chunkIndex: 'asc' }],
     take: 300,
   });
+  const themeNeedle = normalizeMetaMatch(input.theme);
+  const eligibleRecords = records.filter(record => {
+    if (!input.includeQuarantined && isChunkQuarantined(record)) return false;
+    if (input.audience === 'student' && isInstitutionalOrCreatorPiiChunk(record)) return false;
+    if (themeNeedle) {
+      const meta = extractChunkCurricularMeta(record);
+      const metaTheme = normalizeMetaMatch(meta.theme);
+      const titleNorm = normalizeMetaMatch(record.title);
+      if (!metaTheme.includes(themeNeedle) && !titleNorm.includes(themeNeedle)) return false;
+    }
+    return true;
+  });
   const limit = Math.min(Math.max(input.limit ?? 8, 1), 20);
   const rawWords = [...new Set(normalizedWords(input.query || ''))];
-  if (!rawWords.length) return records.slice(0, limit);
+  if (!rawWords.length) return eligibleRecords.slice(0, limit);
   const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
   if (!contentWords.length) return [];
-  return records.map(record => {
-    const titleSet = new Set(normalizedWords(`${record.title} ${record.sourceName}`));
-    const contentSet = new Set(normalizedWords(record.content));
-    const allWords = new Set([...titleSet, ...contentSet]);
-    const prefixes = new Set([...allWords].filter(w => w.length >= 5).map(w => w.slice(0, 5)));
-    let score = 0;
-    for (const word of contentWords) {
-      if (titleSet.has(word)) score += 3.5;
-      else if (contentSet.has(word)) score += 2;
-      else if (word.length >= 5 && prefixes.has(word.slice(0, 5))) score += 1;
-    }
-    return { record, score };
-  }).filter(item => item.score >= 1)
+  const minMatchedWords = contentWords.length >= 3 ? 2 : 1;
+  const scored = eligibleRecords
+    .filter(record => countMatchedQueryWords(record, contentWords) >= minMatchedWords)
+    .map(record => ({ record, score: scoreChunkRelevance(record, input.query || '') }))
+    .filter(item => item.score >= 2.0);
+  if (!scored.length) return [];
+  const maxScore = Math.max(...scored.map(item => item.score));
+  return scored
+    .filter(item => item.score >= maxScore * 0.35)
     .sort((left, right) => right.score - left.score || right.record.createdAt.getTime() - left.record.createdAt.getTime())
     .slice(0, limit)
     .map(item => item.record);
@@ -208,9 +448,18 @@ export class RagIngestController {
       details: `Indexando texto (${dto.title})`,
       timestamp: new Date().toISOString(),
     });
+    const embeddingJson = buildCurricularEmbeddingJson(dto);
     const created = await this.db.$transaction(chunks.map((content, chunkIndex) => this.db.ragDocumentChunk.create({
-      data: { classId, subjectId: dto.subjectId, title: dto.title, sourceName: dto.sourceName, chunkIndex, content },
-      select: { id: true, subjectId: true, title: true, sourceName: true, chunkIndex: true, content: true, createdAt: true },
+      data: {
+        classId,
+        subjectId: dto.subjectId,
+        title: dto.title,
+        sourceName: dto.sourceName,
+        chunkIndex,
+        content,
+        ...(embeddingJson ? { embeddingJson } : {}),
+      },
+      select: { id: true, subjectId: true, title: true, sourceName: true, chunkIndex: true, content: true, embeddingJson: true, createdAt: true },
     })));
     const summary = buildIngestSummary(dto.content, dto.title);
     const suggestedQuestion = buildSuggestedQuestion(dto.title, dto.content);
@@ -439,6 +688,45 @@ export class RagIngestController {
     };
   }
 
+  @Get('classes/:classId/rag-chunks/coverage')
+  async coverage(
+    @Param('classId', ParseUUIDPipe) classId: string,
+    @Query() query: SearchRagDto,
+    @Req() req: AuthRequest,
+  ) {
+    await this.requireWriter(classId, query.subjectId, req);
+    const allRecords = await this.db.ragDocumentChunk.findMany({
+      where: { classId, subjectId: query.subjectId },
+      orderBy: [{ createdAt: 'asc' }, { chunkIndex: 'asc' }],
+      take: 300,
+      select: { id: true, title: true, sourceName: true, chunkIndex: true, embeddingJson: true, createdAt: true },
+    });
+    const quarantinedCount = allRecords.filter(record => isChunkQuarantined(record)).length;
+    const themeNeedle = normalizeMetaMatch(query.theme);
+    const activeItems = allRecords
+      .filter(record => !isChunkQuarantined(record))
+      .map(record => ({
+        id: record.id,
+        shortId: record.id.slice(0, 8),
+        title: record.title,
+        sourceName: record.sourceName,
+        chunkIndex: record.chunkIndex,
+        createdAt: record.createdAt,
+        ...extractChunkCurricularMeta(record),
+      }))
+      .filter(item => {
+        if (!themeNeedle) return true;
+        return normalizeMetaMatch(item.theme).includes(themeNeedle) || normalizeMetaMatch(item.title).includes(themeNeedle);
+      });
+    return {
+      classId,
+      subjectId: query.subjectId,
+      activeCount: activeItems.length,
+      quarantinedCount,
+      items: activeItems,
+    };
+  }
+
   @Get('classes/:classId/rag-chunks')
   async search(
     @Param('classId', ParseUUIDPipe) classId: string,
@@ -446,6 +734,11 @@ export class RagIngestController {
     @Req() req: AuthRequest,
   ) {
     await this.requireWriter(classId, query.subjectId, req);
-    return searchRagChunks(this.db, { classId, subjectId: query.subjectId, query: query.query });
+    return searchRagChunks(this.db, {
+      classId,
+      subjectId: query.subjectId,
+      query: query.query,
+      theme: query.theme,
+    });
   }
 }

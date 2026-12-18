@@ -70,6 +70,16 @@ async function seed() {
           content:
             'Na passagem da Constituição Republicana de 1891 à Constituição Cidadã de 1988, o direito ao voto foi ampliado gradualmente: em 1891 acabou o critério censitário por renda, embora analfabetos e mulheres continuassem excluídos; em 1932 e na Carta de 1934 consolidou-se o voto feminino e secreto; após períodos autoritários como 1937 e 1967, a Constituição de 1988 consagrou o sufrágio universal direto e secreto, incluindo o voto facultativo para jovens de 16 e 17 anos e para pessoas não alfabetizadas.',
         },
+        {
+          id: 'a4c91824-7b2e-4d19-9f31-182400980001',
+          classId: classA.id,
+          subjectId: historia.id,
+          title: 'Constituição de 1824: Poder Moderador (art. 98)',
+          sourceName: 'Material sintético de teste',
+          chunkIndex: 2,
+          content:
+            'Conforme o art. 98 da Constituição Imperial de 1824, o Poder Moderador era a chave de toda a organização política do Império e era delegado privativamente ao Imperador, como Chefe Supremo da Nação e seu Primeiro Representante, para que velasse sobre a manutenção da independência, equilíbrio e harmonia dos demais poderes políticos (Executivo, Legislativo e Judiciário). Na prática, o Poder Moderador situava-se acima dos outros três poderes, permitindo ao Imperador nomear senadores, dissolver a Câmara dos Deputados, sancionar leis e nomear ou demitir livremente os ministros de Estado.',
+        },
       ],
     });
   }

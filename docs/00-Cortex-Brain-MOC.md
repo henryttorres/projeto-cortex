@@ -142,7 +142,4 @@ Tags estruturais: #cortex/mapa #area/cortex/cerebro #rbac/admin #tipo/mapa #stat
   - [[Referencias/Catalogo-Links-Videos-Referencias]]
   - [[Referencias/Estudo-Lauren-Tan-Dune-pstack]]
   - [[Referencias/Qualidade-Software-Auditoria]]
-- **Outras Notas Indexadas Automaticamente:**
-  - [[live-validate-7.mjs]]
-  - [[RAIO-X-12-DIAS]]
 <!-- AUTO-SYNC:END -->

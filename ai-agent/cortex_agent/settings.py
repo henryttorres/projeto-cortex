@@ -48,8 +48,8 @@ OLLAMA_FALLBACK_MODEL = (
     or os.getenv("OLLAMA_MODEL")
     or "ollama_chat/qwen2.5:3b"
 ).strip()
-OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "2048"))
-OLLAMA_MAX_TOKENS = int(os.getenv("OLLAMA_MAX_TOKENS", "384"))
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "3072"))
+OLLAMA_MAX_TOKENS = int(os.getenv("OLLAMA_MAX_TOKENS", "512"))
 OLLAMA_NUM_GPU = int(os.getenv("OLLAMA_NUM_GPU", "99"))
 OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m").strip() or "30m"
 OLLAMA_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "65"))
@@ -520,7 +520,7 @@ LOCAL_FALLBACK_MODEL = LiteLlm(
     model=OLLAMA_FALLBACK_MODEL,
     api_base=OLLAMA_API_BASE,
     timeout=OLLAMA_TIMEOUT_SECONDS,
-    temperature=0.2,
+    temperature=0.0,
     max_tokens=OLLAMA_MAX_TOKENS,
     num_ctx=OLLAMA_NUM_CTX,
     num_gpu=OLLAMA_NUM_GPU,

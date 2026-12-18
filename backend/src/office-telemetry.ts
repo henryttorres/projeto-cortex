@@ -28,7 +28,7 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
-import { searchRagChunks } from './rag-ingest';
+import { filterStrongFallbackChunks, searchRagChunks } from './rag-ingest';
 import { checkNotebookLmAvailability, resolveSubjectNotebookUrl } from './subjects';
 
 export { OfficeTelemetryService };
@@ -725,7 +725,11 @@ export class OfficeTelemetryController {
       let partialBuffer = '';
       for await (const event of readAdkEvents(runResponse)) {
         const errorCode = event.errorCode ?? event.error_code;
-        if (typeof errorCode === 'string') {
+        const eventTextNow = adkEventText(event);
+        const isMaxTokensWithText = typeof errorCode === 'string'
+          && ['MAX_TOKENS', 'LENGTH'].includes(errorCode.trim().toUpperCase())
+          && Boolean(eventTextNow || partialBuffer.trim());
+        if (typeof errorCode === 'string' && !isMaxTokensWithText) {
           if (typeof event.errorMessage === 'string') fallbackErrorReason = event.errorMessage;
           else if (typeof event.error_message === 'string') fallbackErrorReason = event.error_message;
           throw new AdkUnavailableError(fallbackErrorReason || `O ADK retornou ${errorCode}.`);
@@ -1073,6 +1077,7 @@ export class OfficeTelemetryController {
           subjectId: dto.subjectId,
           query: ragSearchQuery,
           limit: 4,
+          audience: dto.simulateStudent ? 'student' : 'staff',
         }),
       this.db.learningGap.findMany({
         where: { classId: dto.classId, subjectId: dto.subjectId },
@@ -1122,7 +1127,7 @@ export class OfficeTelemetryController {
       ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
     const localRagContext = chunks.length
-      ? chunks.map(chunk => `[Fonte: ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relacionado foi encontrado no acervo desta disciplina.';
     const verifiedChunkIds = chunks.map(chunk => chunk.id);
     const verifiedAcervoChunks = chunks.map(chunk => ({
@@ -1232,18 +1237,22 @@ export class OfficeTelemetryController {
 
     let deterministicFallback = false;
     if (failure instanceof AdkUnavailableError && !answer) {
+      const safeFallbackChunks = filterStrongFallbackChunks(chunks, ragSearchQuery, {
+        audience: dto.simulateStudent ? 'student' : 'staff',
+        limit: 2,
+      });
       const isAntiCheatFallback = detectStudentGapKind(dto.message) === 'tentativa_cola';
       const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(dto.message);
-      const chunksHaveArt98 = chunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
-      const art98ScopeNote = asksArt98 && chunks.length > 0 && !chunksHaveArt98
+      const chunksHaveArt98 = safeFallbackChunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
+      const art98ScopeNote = asksArt98 && safeFallbackChunks.length > 0 && !chunksHaveArt98
         ? '\n\nNota de escopo do Acervo RAG: os trechos desta disciplina confirmam o que consta no material (como a instituição do Poder Moderador na Constituição de 1824), mas o art. 98 não consta no acervo indexado desta disciplina.'
         : '';
       answer = isAntiCheatFallback
         ? OFFICE_ANTI_CHEAT_FALLBACK_PTBR
-        : chunks.length
+        : safeFallbackChunks.length
           ? `${[
             'Consulta deterministica do acervo — modelos indisponiveis; sem geracao por IA.',
-            ...chunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
+            ...safeFallbackChunks.map(chunk => `[${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1} · ${chunk.id}]\n${chunk.content}`),
           ].join('\n\n')}${art98ScopeNote}`
           : 'Sem IA: não encontrei evidência no Acervo RAG desta disciplina sobre esse tema. O link padrão do NotebookLM aponta para o caderno institucional Workshop Cortéx (externo ao acervo da matéria).';
       provenance = {
@@ -1301,7 +1310,9 @@ export class OfficeTelemetryController {
     }
 
     const resolvedAgent = agentMeta ?? defaultAgentFromAuthor(finalAuthor);
-    const localDirectProfessor = resolvedAgent.respondingAgent === 'professor'
+    const localDirectProfessor = !supervisorAudited
+      && !supervisorBlocked
+      && resolvedAgent.respondingAgent === 'professor'
       && provenance?.sourceMode === 'ollama_local';
     const completedRoom = resolvedAgent.respondingAgent === 'security' || supervisorBlocked
       ? 'security'

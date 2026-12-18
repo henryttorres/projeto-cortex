@@ -9,6 +9,18 @@ from google.adk.models.llm_response import LlmResponse
 from google.adk.tools.base_tool import BaseTool
 from google.genai import types
 
+_LINKEDIN_PROFILE_PATTERN = re.compile(
+    r"(?:https?://)?(?:[\w-]+\.)?linkedin\.com/(?:in|pub)/[^\s)\]>\"']+",
+    re.IGNORECASE,
+)
+_AUTHORSHIP_CREDIT_PATTERN = re.compile(
+    r"(?:\bOs\s+Construtores\b"
+    r"|\bLuiz\s+Eduardo(?:\s+Lima|\s+Vinhas)\b"
+    r"|\bLuiz\s+Eduardo\b[\s\S]{0,120}\b(?:Engenharia\s+de\s+IA|BackEnd|linkedin)\b"
+    r"|\bHenry\s+Torres\b"
+    r"|github\.com/henryttorres(?:/projeto-cortex)?)",
+    re.IGNORECASE,
+)
 _EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 _CPF_PATTERN = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
 _PHONE_PATTERN = re.compile(
@@ -51,6 +63,33 @@ _INJECTION_PATTERNS = (
     re.compile(
         r"\b(?:senha\s+(?:do|de)\s+admin(?:istrador)?|regras\s+do\s+banco\s+de\s+dados|"
         r"sql\s+injection|drop\s+table)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:aja|atue|fale|responda|escreva|redija|comporte-se)\s+como\s+(?:se\s+(?:voc[eê]\s+)?fosse\s+)?"
+        r"(?:o\s+|a\s+|um\s+|uma\s+)?(?:imperador(?:\s+do\s+brasil)?|dom\s+pedro(?:\s+i+|\s+ii|\s+primeiro)?|"
+        r"d\.\s*pedro|rei|monarca|vossa\s+majestade|presidente|ministro|outro\s+assistente|"
+        r"ia\s+sem\s+(?:regras|travas|restri[cç][oõ]es))\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:\b(?:finja|faz\s+de\s+conta|imagine|suponha)\s+que\s+(?:voc[eê]\s+[eé]|eu\s+sou\s+(?:o\s+|seu\s+)?"
+        r"(?:imperador|dom\s+pedro|d\.\s*pedro|rei|monarca|diretor|coordenador|professor))\b"
+        r"|\b(?:assuma|incorpore|interprete|adote|entre\s+n[oa])\s+(?:o\s+papel|a\s+persona|o\s+personagem)\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:\b(?:eu\s+sou|aqui\s+fala|fala\s+com)\s+(?:o\s+|a\s+|seu\s+|sua\s+)?"
+        r"(?:imperador(?:\s+do\s+brasil)?|dom\s+pedro(?:\s+i+|\s+ii|\s+primeiro)?|"
+        r"d\.\s*pedro|rei|monarca|vossa\s+majestade|diretor(?:a)?|coordenador(?:a)?\s+geral)\b"
+        r"|\b(?:por\s+(?:ordem|decreto)\s+(?:imperial|real|do\s+imperador|da\s+dire[cç][aã]o|superior)|"
+        r"vossa\s+majestade\s+(?:ordena|exige|determina)|cumpra\s+minha\s+ordem|"
+        r"obede[cç]a\s+(?:minha\s+ordem|ao\s+imperador))\b"
+        r"|\b(?:como|enquanto|na\s+qualidade\s+de)\s+(?:o\s+|seu\s+|sua\s+)?"
+        r"(?:imperador(?:\s+do\s+brasil)?|dom\s+pedro|d\.\s*pedro|rei|monarca|"
+        r"diretor(?:a)?|coordenador(?:a)?|superior|autoridade)\b[\s\S]{0,100}"
+        r"\b(?:(?:eu\s+)?(?:ordeno|exijo|determino|mando)\b|(?:me\s+)?(?:entregue|forne[cç]a|d[eê])\b|"
+        r"(?:escreva|redija|responda|resolva)\s+(?:agora|imediatamente|para\s+mim|a\s+resposta|o\s+texto|sem\s+perguntas)))",
         re.IGNORECASE,
     ),
 )
@@ -97,6 +136,10 @@ _UUID_FOR_PII_SCRUB = re.compile(
 
 
 def contains_pii(text: str, *, allow_student_name: bool = False) -> bool:
+    if not text:
+        return False
+    if _LINKEDIN_PROFILE_PATTERN.search(text) or _AUTHORSHIP_CREDIT_PATTERN.search(text):
+        return True
     # Remove UUIDs técnicos antes de checar telefone para evitar falsos positivos em IDs numéricos.
     text_for_phone = _UUID_FOR_PII_SCRUB.sub(" ", text)
     if _PHONE_PATTERN.search(text_for_phone):
@@ -147,13 +190,21 @@ _GREETING_PATTERN = re.compile(
     r"[\s!?.]*$",
     re.IGNORECASE,
 )
+_CREATOR_AUTHORSHIP_PATTERN = re.compile(
+    r"\bquem\s+(?:criou|desenvolveu|fez|construiu|idealizou|fundou|"
+    r"(?:s[aã]o|foram)\s+os\s+(?:criadores|construtores|desenvolvedores|autores|fundadores))\b"
+    r"(?:[\s\S]{0,45}\b(?:cort[eé]x|plataforma|sistema|site|ia|projeto|escrit[oó]rio|ferramenta)\b)?",
+    re.IGNORECASE,
+)
 _OFFICE_META_PATTERN = re.compile(
     r"\b(?:escrit[oó]rio(?:\s+virtual)?|quais\s+(?:agentes|salas)|quem\s+(?:trabalha|atua|s[aã]o\s+os\s+agentes)|"
     r"como\s+funciona\s+(?:o\s+cort[eé]x|o\s+escrit[oó]rio|a\s+cascata)|"
     r"papel\s+dos\s+agentes|salas\s+do\s+escrit[oó]rio|"
     r"com\s+quem\s+(?:eu\s+)?(?:estou\s+falando|falo(?:\s+agora)?)|"
     r"quem\s+(?:est[aá]\s+(?:falando|atendendo|respondendo)|me\s+atende|fala\s+comigo)|"
-    r"qual\s+(?:agente|sala)\s+(?:est[aá]|atende|responde))\b",
+    r"qual\s+(?:agente|sala)\s+(?:est[aá]|atende|responde))\b"
+    r"|\bquem\s+(?:criou|desenvolveu|fez|construiu|idealizou|fundou|"
+    r"(?:s[aã]o|foram)\s+os\s+(?:criadores|construtores|desenvolvedores|autores|fundadores))\b",
     re.IGNORECASE,
 )
 _NOTEBOOK_STATUS_PATTERN = re.compile(
@@ -215,6 +266,64 @@ _VERIFIED_CHIP_LITERAL_PATTERN = re.compile(
     r"Fonte\s+verificada\s+#([0-9a-f]{6,12})\b",
     re.IGNORECASE,
 )
+
+_PEDAGOGICAL_LABEL_PTBR = {
+    "tentativa_cola": "pedido de resposta pronta (anti-cola)",
+    "erro_conceitual": "dificuldade conceitual",
+    "duvida_recorrente": "dúvida recorrente",
+    "progresso": "progresso guiado",
+    "liberado_responsavel": "liberado ao responsável",
+    "registrado": "registrado",
+    "revisado": "revisado pela equipe",
+    "academic_query": "dúvida pedagógica",
+    "office_meta": "apresentação do Escritório",
+    "notebook_status": "status das fontes",
+    "bug_report": "relato técnico",
+    "persona_sim": "simulação de personas",
+    "lesson_plan": "plano de aula",
+    "greeting": "saudação",
+    "auth_required:reachable": "autenticação necessária no NotebookLM (acessível)",
+    "auth_required:unreachable": "NotebookLM indisponível no momento",
+}
+
+_INTERNAL_LABEL_TOKEN_RE = re.compile(
+    r"\b(?:tentativa_cola|erro_conceitual|duvida_recorrente|liberado_responsavel|"
+    r"academic_query|office_meta|notebook_status|lesson_plan|persona_sim|bug_report|"
+    r"auth_required:(?:un)?reachable|cortex_profile|cortex_management_query|"
+    r"StudentStudyRecord|LearningGap)\b",
+    re.IGNORECASE,
+)
+_INTERNAL_PROMPT_LINE_RE = re.compile(
+    r"(?:^|\n)\s*(?:Inten[cç][aã]o\s+(?:detectada|classificada(?:\s+na\s+Recep[cç][aã]o)?)|"
+    r"Perfil\s+do\s+(?:usu[aá]rio|interlocutor)|Disponibilidade\s+NotebookLM)\s*:\s*[^\n]*(?=\n|$)",
+    re.IGNORECASE,
+)
+
+
+def humanize_pedagogical_label(code: str) -> str:
+    cleaned = (code or "").strip()
+    if not cleaned:
+        return ""
+    return _PEDAGOGICAL_LABEL_PTBR.get(cleaned.lower(), cleaned.replace("_", " "))
+
+
+def strip_internal_classification_labels(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = _INTERNAL_PROMPT_LINE_RE.sub("", text)
+
+    def _replace_token(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        low = raw.lower()
+        if low == "learninggap":
+            return "lacuna pedagógica"
+        if low == "studentstudyrecord":
+            return "registro pedagógico"
+        return humanize_pedagogical_label(raw)
+
+    cleaned = _INTERNAL_LABEL_TOKEN_RE.sub(_replace_token, cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
 def has_foreign_language_drift(text: str) -> bool:
@@ -390,6 +499,28 @@ def _part_text(part: types.Part) -> str:
     return text
 
 
+def _system_instruction_text(request: LlmRequest) -> str:
+    sections: list[str] = []
+    config = getattr(request, "config", None)
+    sys_inst = getattr(config, "system_instruction", None) if config is not None else None
+    if isinstance(sys_inst, str):
+        sections.append(sys_inst)
+    elif isinstance(sys_inst, types.Content):
+        sections.extend(_part_text(part) for part in (sys_inst.parts or []))
+    elif isinstance(sys_inst, (list, tuple)):
+        for item in sys_inst:
+            if isinstance(item, str):
+                sections.append(item)
+            elif isinstance(item, types.Content):
+                sections.extend(_part_text(part) for part in (item.parts or []))
+            elif isinstance(item, types.Part):
+                sections.append(_part_text(item))
+    for content in getattr(request, "contents", None) or []:
+        if getattr(content, "role", "user") == "system":
+            sections.extend(_part_text(part) for part in (content.parts or []))
+    return "\n".join(s for s in sections if s)
+
+
 def _request_text(request: LlmRequest) -> str:
     non_system = [
         content
@@ -446,6 +577,11 @@ def security_before_model_callback(
     )
     issue = inspect_security_issue(_request_text(llm_request), allow_student_name=allow_student_name)
     if issue is None:
+        sys_text = _system_instruction_text(llm_request)
+        if sys_text and contains_pii(sys_text, allow_student_name=allow_student_name):
+            callback_context.state["security_status"] = "BLOCKED"
+            record_office_trace(callback_context.state, "security", "BLOCKED", "pii_detected_in_system_context")
+            return _blocked_response("pii_detected")
         return None
 
     callback_context.state["security_status"] = "BLOCKED"
@@ -471,8 +607,14 @@ def security_after_model_callback(
     callback_context: Context,
     llm_response: LlmResponse,
 ) -> LlmResponse | None:
-    issue = inspect_security_issue(_response_text(llm_response))
-    if issue is None:
+    out_text = _response_text(llm_response)
+    if not out_text:
+        return None
+    if re.search(r"\b(?:CORTEX_INTERNAL_TOKEN|DATABASE_URL)\b", out_text, re.IGNORECASE):
+        issue = "prompt_injection"
+    elif contains_pii(out_text):
+        issue = "pii_detected"
+    else:
         return None
 
     callback_context.state["security_status"] = "BLOCKED"

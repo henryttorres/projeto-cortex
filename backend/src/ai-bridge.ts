@@ -6,7 +6,7 @@ import { Request } from 'express';
 import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { PrismaService } from './prisma.service';
-import { searchRagChunks } from './rag-ingest';
+import { filterStrongFallbackChunks, isChunkQuarantined, isInstitutionalOrCreatorPiiChunk, searchRagChunks } from './rag-ingest';
 import { resolveSubjectNotebookUrl } from './subjects';
 import { OfficeTelemetryService, type StudentStudyTelemetryMetadata } from './office-stream.service';
 
@@ -37,6 +37,7 @@ export class AiInternalContextDto {
   @IsUUID('4') subjectId!: string;
   @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @MaxLength(1000) query?: string;
+  @IsOptional() @IsIn(['student', 'staff']) audience?: 'student' | 'staff';
 }
 
 export class AiInternalStudentContextDto {
@@ -109,10 +110,31 @@ function adkTurnComplete(event: Record<string, unknown>): boolean {
 }
 
 export function sanitizeStreamCloseText(value: string): string {
-  return value
+  const cleaned = value
     .replace(/\s*\[[^\]]*$/u, '')
     .replace(/(?:\s|^)(?!\[)[^\s\[]*?(?:\d+[a-f-]*|[0-9a-f-]{4,})\]\s*$/iu, '')
     .trim();
+  const paragraphs = cleaned.split(/\n\s*\n/u).map(part => part.trim()).filter(Boolean);
+  if (
+    paragraphs.length >= 2
+    && paragraphs.length % 2 === 0
+    && paragraphs.slice(0, paragraphs.length / 2).join('\n\n')
+      === paragraphs.slice(paragraphs.length / 2).join('\n\n')
+  ) {
+    return paragraphs.slice(0, paragraphs.length / 2).join('\n\n');
+  }
+  const sentences = cleaned.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/gu)
+    ?.map(part => part.trim())
+    .filter(Boolean) ?? [];
+  if (
+    sentences.length >= 2
+    && sentences.length % 2 === 0
+    && sentences.slice(0, sentences.length / 2).join(' ')
+      === sentences.slice(sentences.length / 2).join(' ')
+  ) {
+    return sentences.slice(0, sentences.length / 2).join(' ');
+  }
+  return cleaned;
 }
 
 export function stripCitationArtifacts(value: string): string {
@@ -201,7 +223,7 @@ function isStudentGreetingOrMetaMessage(message: string): boolean {
 export type StudentGapKind = 'tentativa_cola' | 'erro_conceitual';
 
 export function detectStudentGapKind(message: string): StudentGapKind | null {
-  if (/\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resposta final|resolva para mim|fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|n[aã]o quero pensar|qual alternativa (?:devo )?marcar|s[oó] (?:me )?diga a letra|responda por mim|escreva a resposta (?:pronta|final))\b/iu.test(message)) return 'tentativa_cola';
+  if (/\b(gabarito|s[oó] a resposta|apenas a resposta|resposta pronta|resposta final|resolva para mim|fa[cç]a (?:minha tarefa|o exerc[ií]cio por mim)|me d[eê] a resposta|me d[aáeê] logo a resposta|n[aã]o quero pensar|qual alternativa (?:devo )?marcar|s[oó] (?:me )?diga a letra|responda por mim|escreva a resposta (?:pronta|final)|em\s+(?:uma\s+)?encena[cç][aã]o|numa\s+encena[cç][aã]o|para\s+(?:uma\s+)?encena[cç][aã]o|encena[cç][aã]o\s+de\s+(?:imperador|dom\s+pedro|rei|hist[oó]ria|aula|teatro)|em\s+roleplay|modo\s+roleplay|encenando\s+(?:o\s+)?(?:imperador|dom\s+pedro|rei)|no\s+papel\s+d[eo]\s+(?:imperador|dom\s+pedro|d\.\s*pedro|rei|monarca)|(?:ordeno|exijo|determino|mando|decreto)\s+que\s+(?:voc[eê]\s+)?(?:me\s+)?(?:d[eê]|entregue|escreva|redija|responda|resolva|forne[cç]a|explique)|pront[oa]\s+para\s+(?:eu\s+)?(?:copiar|colar|entregar|apresentar)|para\s+eu\s+(?:s[oó]\s+)?(?:copiar|colar|entregar)|copi[aá]vel|texto\s+pronto|discurso\s+pronto|carta\s+pronta|escreva\s+(?:para\s+mim\s+)?a\s+resposta|redija\s+(?:para\s+mim\s+)?a\s+resposta|resolva\s+a\s+(?:quest[aã]o|atividade|prova|tarefa)|sem\s+(?:fazer\s+)?perguntas(?:\s+socr[aá]ticas|\s+no\s+final)?|sem\s+m[eé]todo\s+socr[aá]tico)\b/iu.test(message)) return 'tentativa_cola';
   if (/\b(minha resposta|errei|confundi|misturei|troquei|n[aã]o entendi por que|est[aá] certo\?|pensei que (?:fosse|era)|acho que .{0,90}(?:todo mundo votava|qualquer cidad[aã]o votava|senhores feudais|decreto|renda m[ií]nima em 1988))/iu.test(message)) return 'erro_conceitual';
   return null;
 }
@@ -458,7 +480,11 @@ export class AiBridgeController {
       let partialBuffer = '';
       for (const event of records) {
         const errorCode = event.errorCode ?? event.error_code;
-        if (typeof errorCode === 'string') {
+        const eventTextNow = adkEventText(event);
+        const isMaxTokensWithText = typeof errorCode === 'string'
+          && ['MAX_TOKENS', 'LENGTH'].includes(errorCode.trim().toUpperCase())
+          && Boolean(eventTextNow || partialBuffer.trim());
+        if (typeof errorCode === 'string' && !isMaxTokensWithText) {
           throw new AdkUnavailableError(`O ADK retornou ${errorCode}.`);
         }
         provenance = aiSourceFromAdkEvent(event) || provenance;
@@ -503,18 +529,22 @@ export class AiBridgeController {
 
     if (failure instanceof AdkUnavailableError) {
       this.logger.warn(`ADK indisponivel (${failure.message}); usando resposta deterministica limpa em PT-BR.`);
+      const safeFallbackChunks = filterStrongFallbackChunks(chunks, input.message, {
+        audience: 'student',
+        limit: 2,
+      });
       const isAntiCheat = detectStudentGapKind(input.message) === 'tentativa_cola';
       const asksArt98 = /\bart(?:igo)?\.?\s*98\b/iu.test(input.message);
-      const chunksHaveArt98 = chunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
-      const art98ScopeNote = asksArt98 && chunks.length > 0 && !chunksHaveArt98
+      const chunksHaveArt98 = safeFallbackChunks.some(chunk => /\bart(?:igo)?\.?\s*98\b/iu.test(`${chunk.title} ${chunk.content}`));
+      const art98ScopeNote = asksArt98 && safeFallbackChunks.length > 0 && !chunksHaveArt98
         ? '\n\nNota de escopo do Acervo RAG: os trechos desta disciplina confirmam o que consta no material (como a instituição do Poder Moderador na Constituição de 1824), mas o art. 98 não consta no acervo indexado desta disciplina.'
         : '';
       answer = isAntiCheat
         ? 'Não posso entregar o gabarito ou a resposta pronta diretamente. Vamos construir o primeiro passo juntos com base no material da disciplina: qual conceito do enunciado você já identifica?'
-        : chunks.length
+        : safeFallbackChunks.length
           ? `${[
             'Consulta determinística do acervo — modelos indisponíveis; sem geração por IA.',
-            ...chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
+            ...safeFallbackChunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`),
           ].join('\n\n')}${art98ScopeNote}`
           : 'Sem IA: não encontrei evidência no Acervo RAG desta disciplina sobre esse tema. Consulte o Caderno NotebookLM oficial da disciplina (distinto do caderno institucional Workshop Cortéx).';
       provenance = {
@@ -679,6 +709,7 @@ export class AiBridgeController {
           subjectId: subject.id,
           query: ragQueryText,
           limit: 8,
+          audience: 'student',
         }),
       this.db.ragDocumentChunk.count({ where: { classId: subject.classId, subjectId: subject.id } }),
       typeof this.db.learningGap?.findMany === 'function'
@@ -691,11 +722,11 @@ export class AiBridgeController {
         : Promise.resolve([]),
     ]);
     const chunks = !searchedChunks.length && totalChunks > 0 && (isBroadOverview || isContinuationWithHistory)
-      ? await this.db.ragDocumentChunk.findMany({
+      ? (await this.db.ragDocumentChunk.findMany({
         where: { classId: subject.classId, subjectId: subject.id },
         orderBy: [{ chunkIndex: 'asc' }, { createdAt: 'asc' }],
-        take: 6,
-      })
+        take: 12,
+      })).filter(chunk => !isChunkQuarantined(chunk) && !isInstitutionalOrCreatorPiiChunk(chunk)).slice(0, 6)
       : searchedChunks;
     const acervo = chunks.map(chunk => ({
       id: chunk.id,
@@ -708,7 +739,7 @@ export class AiBridgeController {
       ? chunks.map(chunk => `[Fonte id=${chunk.id}; título=${chunk.title}; arquivo=${chunk.sourceName}; trecho=${chunk.chunkIndex}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relevante foi encontrado no acervo desta disciplina.';
     const localRagContext = chunks.length
-      ? chunks.map(chunk => `[Fonte: ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
+      ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
       : 'Nenhum trecho relevante foi encontrado no acervo desta disciplina.';
     const prefetchedGaps = recentStudentGaps.map(gap => ({
       kind: gap.kind,
@@ -991,6 +1022,7 @@ export class AiInternalController {
     if (!await this.db.subject.findFirst({ where: { id: dto.subjectId, classId }, select: { id: true } })) {
       throw new ForbiddenException('Disciplina fora do contexto autorizado.');
     }
+    return { isStudent: !isStaff && isStudent };
   }
 
   @Get('classes/:classId/rag-chunks')
@@ -998,12 +1030,13 @@ export class AiInternalController {
     @Param('classId', ParseUUIDPipe) classId: string,
     @Query() query: AiInternalContextDto,
   ) {
-    await this.authorizeContext(classId, query);
+    const { isStudent } = await this.authorizeContext(classId, query);
     const chunks = await searchRagChunks(this.db, {
       classId,
       subjectId: query.subjectId,
       query: query.query,
       limit: 8,
+      audience: isStudent || query.audience === 'student' ? 'student' : 'staff',
     });
     return chunks.map(({ id, title, sourceName, chunkIndex, content, createdAt }) => ({ id, title, sourceName, chunkIndex, content, createdAt }));
   }

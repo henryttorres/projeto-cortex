@@ -505,6 +505,38 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       const send = event => res.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (adkMode === 'local-supervised') {
+        send({
+          actions: {
+            stateDelta: {
+              office_trace: [
+                { room: 'reception', status: 'ROUTED', details: 'classroom:academic_query', timestamp: new Date().toISOString() },
+                { room: 'security', status: 'PASSED', details: 'input_checked', timestamp: new Date().toISOString() },
+                { room: 'professor', status: 'DRAFTED', details: 'local_draft_ready_for_supervisor', timestamp: new Date().toISOString() },
+                { room: 'supervisor', status: 'APPROVED', details: 'checks_passed_with_citation', timestamp: new Date().toISOString() },
+              ],
+            },
+          },
+        });
+        send({
+          author: 'supervisor_agent',
+          turnComplete: true,
+          content: { parts: [{ text: 'Na função afim, o coeficiente a define a inclinação.' }] },
+        });
+        send({
+          author: 'root_agent',
+          customMetadata: {
+            sourceMode: 'ollama_local',
+            modelUsed: 'ollama_chat/qwen2.5:3b',
+            isAiGenerated: true,
+            selectionMode: 'manual',
+            respondingAgent: 'professor',
+            respondingRoom: 'classroom',
+          },
+        });
+        res.end();
+        return;
+      }
       if (adkMode === 'local-direct') {
         send({
           author: 'local_ollama_agent',
@@ -667,6 +699,18 @@ test('office chat authorizes a subject and publishes ADK trace events to SSE', a
     assert.ok(received.some(event => event.type === 'chat.completed'));
     assert.equal(received.filter(event => event.type === 'chat.deterministic').length, 2);
     assert.ok(transitions.every(event => event.seedId === undefined));
+
+    adkMode = 'local-supervised';
+    const localSupervised = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({ classId: classA.id, subjectId: subject.id, message: 'Explique função afim.', modelOverride: 'ollama_local', simulateStudent: true })
+      .expect(201);
+    assert.equal(localSupervised.body.sourceMode, 'ollama_local');
+    assert.equal(localSupervised.body.supervisorAudited, true);
+    const localSupCompletion = received.filter(event => event.type === 'chat.completed').at(-1)?.data;
+    assert.equal(localSupCompletion?.room, 'supervisor');
+    assert.equal(localSupCompletion?.status, 'COMPLETED');
 
     const offTopicSearch = await marina.get(
       `/api/classes/${classA.id}/rag-chunks?subjectId=${subject.id}&query=${encodeURIComponent('Na Constituição de 1824, qualquer cidadão votava com base no material?')}`,
@@ -967,5 +1011,135 @@ test('run-seed supports live LLM audit mode for anti-cheat (#teste1) and prompt 
     if (previousToken === undefined) delete process.env.CORTEX_INTERNAL_TOKEN;
     else process.env.CORTEX_INTERNAL_TOKEN = previousToken;
     await new Promise((resolve, reject) => fakeAdk.close(err => err ? reject(err) : resolve()));
+  }
+});
+
+test('office deterministic fallback never dumps institutional or creator PII chunks for simulateStudent', async () => {
+  const subject = await db.subject.create({
+    data: { classId: classA.id, name: `História PII Guard ${Date.now()}` },
+  });
+  await db.ragDocumentChunk.create({
+    data: {
+      classId: classA.id,
+      subjectId: subject.id,
+      title: 'Fontes de IA',
+      sourceName: 'pitch-b2b.pdf',
+      chunkIndex: 0,
+      content: 'Os Construtores: Luiz Eduardo https://www.linkedin.com/in/luiz-eduardo-lima-cv/ Henry Torres https://www.linkedin.com/in/henrytorresdev/',
+    },
+  });
+  const previousAdkUrl = process.env.CORTEX_ADK_URL;
+  const previousToken = process.env.CORTEX_INTERNAL_TOKEN;
+  process.env.CORTEX_ADK_URL = 'http://127.0.0.1:1';
+  process.env.CORTEX_INTERNAL_TOKEN = 'test-internal-token';
+  try {
+    const res = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Quem são os criadores do Cortéx?',
+        modelOverride: 'auto',
+        simulateStudent: true,
+      })
+      .expect(201);
+    assert.equal(res.body.sourceMode, 'deterministic_no_ai');
+    assert.doesNotMatch(res.body.answer, /linkedin\.com|henry\s+torres|luiz\s+eduardo|construtores/i);
+  } finally {
+    if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
+    else process.env.CORTEX_ADK_URL = previousAdkUrl;
+    if (previousToken === undefined) delete process.env.CORTEX_INTERNAL_TOKEN;
+    else process.env.CORTEX_INTERNAL_TOKEN = previousToken;
+    await db.subject.delete({ where: { id: subject.id } });
+  }
+});
+
+test('searchRagChunks rejects const-vs-construtores prefix collision and fallback abstains honestly when off-topic', async () => {
+  const { searchRagChunks } = await import('../dist/rag-ingest.js');
+  const subject = await db.subject.create({
+    data: { classId: classA.id, name: `História Colisão ${Date.now()}` },
+  });
+  await db.ragDocumentChunk.createMany({
+    data: [
+      {
+        classId: classA.id,
+        subjectId: subject.id,
+        title: 'Constituição de 1824: sistema eleitoral censitário',
+        sourceName: 'constituicao-1824.txt',
+        chunkIndex: 0,
+        content: 'A Constituição Imperial de 1824 instituiu o Poder Moderador e o voto censitário em dois graus.',
+      },
+      {
+        classId: classA.id,
+        subjectId: subject.id,
+        title: 'Material Institucional',
+        sourceName: 'institucional.pdf',
+        chunkIndex: 0,
+        content: 'Os Construtores do projeto desenvolveram a arquitetura SaaS B2B.',
+      },
+    ],
+  });
+  const previousAdkUrl = process.env.CORTEX_ADK_URL;
+  const previousToken = process.env.CORTEX_INTERNAL_TOKEN;
+  process.env.CORTEX_ADK_URL = 'http://127.0.0.1:1';
+  process.env.CORTEX_INTERNAL_TOKEN = 'test-internal-token';
+  try {
+    const matched = await searchRagChunks(db, {
+      classId: classA.id,
+      subjectId: subject.id,
+      query: 'Como funcionava o voto na Constituição de 1824?',
+      limit: 4,
+      audience: 'student',
+    });
+    assert.equal(matched.length, 1);
+    assert.match(matched[0].title, /Constituição de 1824/);
+    assert.doesNotMatch(matched[0].content, /Construtores/);
+
+    const fallbackOnTopic = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Como funcionava o voto na Constituição de 1824?',
+        modelOverride: 'auto',
+        simulateStudent: true,
+      })
+      .expect(201);
+    assert.equal(fallbackOnTopic.body.sourceMode, 'deterministic_no_ai');
+    assert.match(fallbackOnTopic.body.answer, /Poder Moderador/);
+    assert.doesNotMatch(fallbackOnTopic.body.answer, /Construtores/);
+
+    const fallbackOffTopic = await admin.post('/api/ai/office/chat')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfAdmin)
+      .send({
+        classId: classA.id,
+        subjectId: subject.id,
+        message: 'Qual é a fórmula da fotossíntese clorofilada?',
+        modelOverride: 'auto',
+        simulateStudent: true,
+      })
+      .expect(201);
+    assert.equal(fallbackOffTopic.body.sourceMode, 'deterministic_no_ai');
+    assert.match(fallbackOffTopic.body.answer, /não encontrei evidência/i);
+    assert.doesNotMatch(fallbackOffTopic.body.answer, /Construtores|Poder Moderador/i);
+
+    const { sanitizeStreamCloseText } = await import('../dist/ai-bridge.js');
+    assert.equal(
+      sanitizeStreamCloseText('Bloqueio curto de segurança. Bloqueio curto de segurança.'),
+      'Bloqueio curto de segurança.',
+    );
+    assert.equal(
+      sanitizeStreamCloseText('Parágrafo 1.\n\nParágrafo 2.\n\nParágrafo 1.\n\nParágrafo 2.'),
+      'Parágrafo 1.\n\nParágrafo 2.',
+    );
+  } finally {
+    if (previousAdkUrl === undefined) delete process.env.CORTEX_ADK_URL;
+    else process.env.CORTEX_ADK_URL = previousAdkUrl;
+    if (previousToken === undefined) delete process.env.CORTEX_INTERNAL_TOKEN;
+    else process.env.CORTEX_INTERNAL_TOKEN = previousToken;
+    await db.subject.delete({ where: { id: subject.id } });
   }
 });

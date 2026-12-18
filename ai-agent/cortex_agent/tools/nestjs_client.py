@@ -16,11 +16,14 @@ from .schemas import (
 
 def get_scope(tool_context: ToolContext) -> AgentScope:
     state = tool_context.state
+    profile = str(state.get("cortex_profile", "") or "").strip().lower()
+    is_student = profile == "student" or bool(state.get("cortex_simulate_student"))
     return AgentScope(
         user_id=str(state.get("cortex_user_id", "")),
         class_id=str(state.get("cortex_class_id", "")),
         subject_id=str(state.get("cortex_subject_id", "")),
         query=str(state.get("cortex_query", "")),
+        audience="student" if is_student else "staff",
     )
 
 
@@ -36,7 +39,11 @@ async def _get(path: str, scope: AgentScope, query: str | None = None) -> object
     if not token:
         raise RuntimeError("CORTEX_INTERNAL_TOKEN não está configurado no agente.")
     base_url = os.environ.get("CORTEX_BACKEND_URL", "http://127.0.0.1:3001/api").rstrip("/")
-    params: dict[str, str] = {"userId": str(scope.user_id), "subjectId": str(scope.subject_id)}
+    params: dict[str, str] = {
+        "userId": str(scope.user_id),
+        "subjectId": str(scope.subject_id),
+        "audience": scope.audience,
+    }
     if query:
         params["query"] = query
     async with httpx.AsyncClient(base_url=base_url, timeout=12.0) as client:

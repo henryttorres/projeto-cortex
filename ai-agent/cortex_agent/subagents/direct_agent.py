@@ -8,7 +8,11 @@ from google.adk.agents.invocation_context import InvocationContext
 from google.adk.events import Event, EventActions
 from google.genai import types
 
-from ..callbacks.security_callbacks import record_office_trace
+from ..callbacks.security_callbacks import (
+    humanize_pedagogical_label,
+    record_office_trace,
+    strip_internal_classification_labels,
+)
 
 DIRECT_SPECIALIST_ROLES = ("security", "supervisor", "customer", "coordinator")
 
@@ -27,7 +31,7 @@ def _gap_lines(state: Any) -> str:
     kinds: dict[str, int] = {}
     for gap in gaps:
         if isinstance(gap, dict):
-            kind = str(gap.get("kind", "lacuna"))
+            kind = humanize_pedagogical_label(str(gap.get("kind", "lacuna")))
             kinds[kind] = kinds.get(kind, 0) + 1
     summary = ", ".join(f"{count}× {kind}" for kind, count in kinds.items())
     return f"Encontrei {len(gaps)} lacuna(s) registrada(s) nesta disciplina ({summary})."
@@ -68,13 +72,13 @@ def _management_summary(state: Any) -> str:
     details: list[str] = []
     if isinstance(signal_counts, dict):
         details.extend(
-            f"{count} registro(s) de {signal}"
+            f"{count} registro(s) de {humanize_pedagogical_label(signal)}"
             for signal, count in signal_counts.items()
             if isinstance(signal, str) and isinstance(count, int) and count > 0
         )
     if isinstance(gap_counts, dict):
         details.extend(
-            f"{count} lacuna(s) {kind}"
+            f"{count} lacuna(s) de {humanize_pedagogical_label(kind)}"
             for kind, count in gap_counts.items()
             if isinstance(kind, str) and isinstance(count, int) and count > 0
         )
@@ -102,8 +106,8 @@ def _management_summary(state: Any) -> str:
         for item in selected_items:
             student_name = str(item.get("studentName") or "Estudante").strip()
             topic = str(item.get("topic") or "Tema geral").strip()
-            signal = str(item.get("signalType") or "progresso").strip()
-            status = str(item.get("status") or "registrado").strip()
+            signal = humanize_pedagogical_label(str(item.get("signalType") or "progresso"))
+            status = humanize_pedagogical_label(str(item.get("status") or "registrado"))
             ts = _format_timestamp(item.get("timestamp"))
             text_summary = str(item.get("summary") or "").strip()[:180]
             bullet_lines.append(
@@ -117,14 +121,14 @@ def _management_summary(state: Any) -> str:
     recent_gaps = summary.get("recentGapAlerts")
     if isinstance(recent_gaps, list) and recent_gaps:
         gap_bullets = [
-            f"- **{item.get('kind', 'lacuna')}**"
+            f"- **{humanize_pedagogical_label(str(item.get('kind') or 'lacuna'))}**"
             + (f" ({item.get('studentName')})" if profile == "admin" and item.get("studentName") else "")
             + f": {str(item.get('description', ''))[:140]}"
             for item in recent_gaps[:3]
             if isinstance(item, dict)
         ]
         if gap_bullets:
-            interaction_line += "\n\n**Alertas de LearningGap recentes:**\n" + "\n".join(gap_bullets)
+            interaction_line += "\n\n**Alertas de lacunas recorrentes:**\n" + "\n".join(gap_bullets)
 
     diagnosis = summary.get("latestDiagnosis")
     if isinstance(diagnosis, str) and diagnosis.strip():
@@ -133,7 +137,7 @@ def _management_summary(state: Any) -> str:
 
 
 def build_role_card(role: str, state: Any) -> str:
-    return _profile_line(state) + _build_role_card_body(role, state)
+    return strip_internal_classification_labels(_profile_line(state) + _build_role_card_body(role, state))
 
 
 _GUARDIAN_OTHER_STUDENT_RE = re.compile(
