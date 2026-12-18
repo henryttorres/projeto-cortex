@@ -139,6 +139,153 @@ _GROUNDING_STOPWORDS = {
     "vamos", "juntos", "passo", "acervo", "disciplina", "material", "trecho",
     "pergunta", "resposta", "conceito", "texto", "fonte", "exemplo", "qualquer",
 }
+_CENTRAL_ENTITY_ATTR_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\bdelegad[oa]s?\s+(?:privativamente\s+|exclusivamente\s+)?(?:a[os]?|ao|à|às|aos)\s+"
+        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*(?:\s+(?:(?:de|da|do|das|dos)\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*){0,2})",
+    ),
+    re.compile(
+        r"\b(?:exercid[oa]|privativ[oa]|exclusiv[oa]|atribu[ií]d[oa]|concedid[oa]|chefiad[oa]|"
+        r"presidid[oa]|liderad[oa]|criad[oa]|propost[oa]|desenvolvid[oa]|formulad[oa]|"
+        r"descobert[oa]|escrit[oa]|assinad[oa]|outorgad[oa]|promulgad[oa]|comandad[oa])\s+"
+        r"(?:privativamente\s+|exclusivamente\s+)?(?:pel[oa]s?|a[os]?|ao|à|às|por)\s+"
+        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*(?:\s+(?:(?:de|da|do|das|dos)\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*){0,2})",
+    ),
+    re.compile(
+        r"\bpermitindo\s+(?:a[os]?|ao|à)\s+"
+        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*(?:\s+(?:(?:de|da|do|das|dos)\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*){0,2})",
+    ),
+)
+_ENTITY_GENERIC_SKIP = {
+    "brasil", "imperio", "nacao", "estado", "constituicao", "carta",
+    "lei", "decreto", "republica", "governo", "pais", "sociedade",
+}
+_ENTITY_TITLE_PARTICLES = {"de", "da", "do", "das", "dos"}
+_GAP_DISCLOSURE_RE = re.compile(
+    r"\b(?:n[aã]o\s+(?:detalha|consta|especifica|descreve|informa|traz|atribui|explica|menciona\s+quem)|"
+    r"sem\s+detalhar|apenas\s+menciona|lacuna\s+(?:no|do)\s+(?:acervo|material|trecho)|"
+    r"confirmam\s+a\s+institui[cç][aã]o)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_accents(text: str) -> str:
+    import unicodedata
+    norm = unicodedata.normalize("NFD", text or "")
+    return "".join(ch for ch in norm if unicodedata.category(ch) != "Mn")
+
+
+def extract_source_central_entities(verified_chunks: Any, query: str) -> list[str]:
+    if not isinstance(verified_chunks, list) or not verified_chunks:
+        return []
+    query_tokens = _normalized_content_tokens(query)
+    if not query_tokens:
+        return []
+    min_overlap = 2 if len(query_tokens) >= 2 else 1
+    entities: list[str] = []
+    seen_norm: set[str] = set()
+    for item in verified_chunks:
+        content = str(item.get("content") or "") if isinstance(item, Mapping) else str(item or "")
+        if not content.strip():
+            continue
+        for sentence in _SENTENCE_SPLIT_RE.split(content):
+            sent = sentence.strip()
+            if not sent:
+                continue
+            sent_tokens = _normalized_content_tokens(sent)
+            if len(sent_tokens & query_tokens) < min_overlap:
+                continue
+            for pattern in _CENTRAL_ENTITY_ATTR_PATTERNS:
+                for match in pattern.finditer(sent):
+                    cand = re.sub(r"[,.;:!?()\"'“”]+$", "", match.group(1)).strip()
+                    cand_norm = _strip_accents(cand).lower()
+                    if not cand_norm or len(cand_norm) < 3 or cand_norm in _ENTITY_GENERIC_SKIP:
+                        continue
+                    if cand_norm not in seen_norm:
+                        seen_norm.add(cand_norm)
+                        entities.append(cand)
+    return entities
+
+
+def _draft_names_entity(draft: str, entity: str) -> bool:
+    norm_draft = _strip_accents(draft).lower()
+    norm_entity = _strip_accents(entity).lower().strip()
+    if not norm_entity:
+        return True
+    if re.search(rf"\b{re.escape(norm_entity)}\b", norm_draft):
+        return True
+    parts = [p for p in re.split(r"\s+", norm_entity) if p and p not in _ENTITY_TITLE_PARTICLES]
+    if len(parts) >= 2:
+        matched_all = True
+        for part in parts:
+            if part == "dom":
+                if not re.search(r"\b(?:dom|d\.?)\b", norm_draft):
+                    matched_all = False
+                    break
+            elif not re.search(rf"\b{re.escape(part)}\b", norm_draft):
+                matched_all = False
+                break
+        if matched_all:
+            return True
+    return False
+
+
+def _select_best_chunk_for_query(verified_chunks: Any, query: str = "") -> tuple[str, str]:
+    if not isinstance(verified_chunks, list) or not verified_chunks:
+        return ("", "")
+    query_tokens = _normalized_content_tokens(query)
+    entities = extract_source_central_entities(verified_chunks, query) if query else []
+    best_id = ""
+    best_content = ""
+    best_score = -1
+    for item in verified_chunks:
+        if isinstance(item, Mapping):
+            cid = str(item.get("id") or "")
+            title = str(item.get("title") or "")
+            content = str(item.get("content") or "")
+        else:
+            cid = ""
+            title = ""
+            content = str(item or "")
+        clean = re.sub(r"\s+", " ", content).strip()
+        if not clean:
+            continue
+        score = len(_normalized_content_tokens(f"{title} {clean}") & query_tokens)
+        if entities and any(_draft_names_entity(clean, ent) for ent in entities):
+            score += 3
+        lower_clean = clean.lower()
+        if _PODER_MODERADOR_RE.search(query or "") and ("imperador" in lower_clean or "art. 98" in lower_clean):
+            score += 2
+        if score > best_score:
+            best_score = score
+            best_id = cid
+            best_content = clean
+    return (best_id, best_content)
+
+
+def _extract_grounded_excerpt(
+    verified_chunks: Any,
+    max_chars: int = 360,
+    query: str = "",
+) -> str:
+    _, content = _select_best_chunk_for_query(verified_chunks, query)
+    if not content:
+        return ""
+    if len(content) <= max_chars:
+        return content
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", content) if s.strip()]
+    acc = ""
+    for sent in sentences:
+        candidate = f"{acc} {sent}".strip() if acc else sent
+        if len(candidate) > max_chars and acc:
+            break
+        acc = candidate
+        if len(acc) >= 160:
+            break
+    if len(acc) <= max_chars:
+        return acc
+    trimmed = ensure_complete_sentences(acc[:max_chars])
+    return trimmed if trimmed else acc[:max_chars].rstrip(" ,;:-—–") + "."
 
 
 def _chunks_corpus(verified_chunks: Any) -> str:
@@ -173,29 +320,14 @@ def _normalized_content_tokens(text: str) -> set[str]:
     }
 
 
-def _extract_grounded_excerpt(verified_chunks: Any, max_chars: int = 360) -> str:
-    if not isinstance(verified_chunks, list) or not verified_chunks:
-        return ""
-    first = verified_chunks[0]
-    content = str(first.get("content") or "") if isinstance(first, Mapping) else str(first or "")
-    content = re.sub(r"\s+", " ", content).strip()
-    if not content:
-        return ""
-    if len(content) <= max_chars:
-        return content
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", content) if s.strip()]
-    acc = ""
-    for sent in sentences:
-        candidate = f"{acc} {sent}".strip() if acc else sent
-        if len(candidate) > max_chars and acc:
-            break
-        acc = candidate
-        if len(acc) >= 160:
-            break
-    if len(acc) <= max_chars:
-        return acc
-    trimmed = ensure_complete_sentences(acc[:max_chars])
-    return trimmed if trimmed else acc[:max_chars].rstrip(" ,;:-—–") + "."
+def _extract_grounded_chunk_and_excerpt(
+    verified_chunks: Any,
+    max_chars: int = 360,
+    query: str = "",
+) -> tuple[str, str]:
+    best_id, _ = _select_best_chunk_for_query(verified_chunks, query)
+    excerpt = _extract_grounded_excerpt(verified_chunks, max_chars=max_chars, query=query)
+    return (best_id, excerpt)
 
 
 def ensure_complete_sentences(text: str, min_chars: int = 35) -> str:
@@ -329,6 +461,8 @@ def detect_factual_drift(
             for k in (
                 "quatro poderes",
                 "chave de toda",
+                "delegado privativamente ao imperador",
+                "privativamente ao imperador",
                 "dissolver a câmara",
                 "dissolver a camara",
                 "senadores vitalícios",
@@ -337,7 +471,9 @@ def detect_factual_drift(
                 "arts. 98",
             )
         )
-        if not corpus_has_pm_details and intent != "lesson_plan":
+        if not corpus_has_pm_details and "imperador" not in corpus_lower and intent != "lesson_plan":
+            if not _GAP_DISCLOSURE_RE.search(draft):
+                return "factual_drift_tangential_gap_undisclosed"
             has_ungrounded_pm_claim = bool(
                 re.search(
                     r"\b(?:sistema\s+de\s+governo\s+que|permite|permitia|crise\s+pol[ií]tica|instabilidade|"
@@ -346,16 +482,14 @@ def detect_factual_drift(
                     re.IGNORECASE,
                 )
             )
-            has_scope_disclosure = bool(
-                re.search(
-                    r"\b(?:n[aã]o\s+(?:detalha|consta|especifica|descreve)|sem\s+detalhar|"
-                    r"confirmam\s+a\s+institui[cç][aã]o)\b",
-                    draft,
-                    re.IGNORECASE,
-                )
-            )
+            has_scope_disclosure = bool(_GAP_DISCLOSURE_RE.search(draft))
             if has_ungrounded_pm_claim and not has_scope_disclosure:
                 return "factual_drift_poder_moderador_incomplete"
+
+    if corpus_lower and query and not _NO_EVIDENCE_PATTERN.search(draft):
+        required_entities = extract_source_central_entities(verified_chunks, query)
+        if required_entities and not any(_draft_names_entity(draft, ent) for ent in required_entities):
+            return "factual_drift_missing_central_entity"
 
     if corpus_lower:
         corpus_values = set(_MIL_REIS_VALUE_RE.findall(corpus))
@@ -427,19 +561,49 @@ def safe_factual_correction_ptbr(
             f"Não encontrei referência a {art_label} nos trechos indexados desta disciplina{first_cit}. "
             "Qual aspecto do material carregado você quer revisar primeiro?"
         )
-    if reason in {"factual_drift_fabricated_organ", "factual_drift_poder_moderador_incomplete"}:
-        if _PODER_MODERADOR_RE.search(query) or "poder moderador" in _chunks_corpus(verified_chunks).lower():
+    if reason in {
+        "factual_drift_fabricated_organ",
+        "factual_drift_poder_moderador_incomplete",
+        "factual_drift_missing_central_entity",
+        "factual_drift_tangential_gap_undisclosed",
+    }:
+        corpus_lower = _chunks_corpus(verified_chunks).lower()
+        best_id, excerpt = _extract_grounded_chunk_and_excerpt(verified_chunks, max_chars=420, query=query)
+        chosen_id = best_id if (best_id and (not evidence_ids or best_id in evidence_ids)) else (evidence_ids[0] if evidence_ids else "")
+        cit = f" [{chosen_id}]" if chosen_id else first_cit
+        if reason == "factual_drift_tangential_gap_undisclosed":
+            if excerpt:
+                return (
+                    f"O trecho disponível nesta disciplina apenas menciona o tema sem detalhar suas atribuições ou quem o exercia; "
+                    f"o material apresenta exatamente isto: {excerpt}{cit} "
+                    "Qual parte desse conteúdo verificado você gostaria de revisar primeiro?"
+                )
+            return (
+                f"Os trechos indexados desta disciplina mencionam o tema apenas de passagem, sem detalhar sua definição completa{cit}. "
+                "Qual ponto do material você quer explorar primeiro?"
+            )
+        if reason == "factual_drift_missing_central_entity":
+            if excerpt:
+                return (
+                    f"Com base no material verificado desta disciplina: {excerpt}{cit} "
+                    "Qual aspecto dessa explicação você gostaria de analisar a seguir?"
+                )
+        if _PODER_MODERADOR_RE.search(query) or "poder moderador" in corpus_lower:
+            if ("imperador" in corpus_lower or "art. 98" in corpus_lower or "arts. 98" in corpus_lower) and excerpt:
+                return (
+                    f"Pelo acervo verificado desta disciplina: {excerpt}{cit} "
+                    "Qual atribuição ou efeito dessa organização política você gostaria de explorar primeiro?"
+                )
             return (
                 "Na Constituição Imperial de 1824, foi instituído o Poder Moderador (e não um 'Conselho Moderador') "
                 "no regime monárquico imperial, ao lado das eleições indiretas em dois graus e do voto censitário "
-                f"{first_cit}. Os trechos indexados desta disciplina confirmam a instituição do Poder Moderador na Carta "
-                "de 1824 sem detalhar artigos específicos sobre todas as suas atribuições. "
+                f"{first_cit}. Os trechos indexados desta disciplina apenas mencionam a instituição do Poder Moderador na Carta "
+                "de 1824, sem detalhar artigos específicos ou quem o exercia. "
                 "Que aspecto da organização política de 1824 você gostaria de examinar a seguir?"
             ).replace("  ", " ")
-        excerpt = _extract_grounded_excerpt(verified_chunks)
         if excerpt:
             return (
-                f"Com base exclusivamente nos trechos verificados desta disciplina: {excerpt}{first_cit} "
+                f"Com base exclusivamente nos trechos verificados desta disciplina: {excerpt}{cit} "
                 "Qual ponto desse trecho você gostaria de explorar primeiro?"
             )
     if reason in {"factual_drift_1824_republic_anachronism", "factual_drift_ungrounded_claim"}:
@@ -504,7 +668,11 @@ def strip_notebooklm_footer(text: str) -> str:
     return _NOTEBOOKLM_NOTE_RE.sub("", text or "").strip()
 
 
-def _feedback_for_revision(reason: str, available_ids: list[str]) -> str:
+def _feedback_for_revision(
+    reason: str,
+    available_ids: list[str],
+    missing_entities: list[str] | None = None,
+) -> str:
     if reason == "pii_in_draft":
         return (
             "O rascunho contém dados pessoais, nomes de criadores ou links externos como LinkedIn. "
@@ -553,6 +721,17 @@ def _feedback_for_revision(reason: str, available_ids: list[str]) -> str:
         return (
             "O artigo citado não consta no acervo desta disciplina: responda apenas o que os trechos confirmam "
             "e declare explicitamente que o artigo específico não consta no acervo."
+        )
+    if reason == "factual_drift_missing_central_entity":
+        ent_hint = f" ({', '.join(missing_entities[:3])})" if missing_entities else ""
+        return (
+            f"Nomeie explicitamente a entidade central da fonte{ent_hint} em vez de usar paráfrases genéricas "
+            "(como 'uma única pessoa' ou 'um representante'), mantendo a citação verificada [id]."
+        )
+    if reason == "factual_drift_tangential_gap_undisclosed":
+        return (
+            "A fonte recuperada apenas menciona o tema de passagem: declare explicitamente a lacuna de detalhes "
+            "sobre o fato central e ensine exclusivamente o que o trecho realmente traz, com citação [id]."
         )
     if reason == "invalid_citation":
         return (
@@ -796,7 +975,16 @@ class DeterministicSupervisorAgent(BaseAgent):
         if verdict == "REVISION_REQUIRED" and loop_active and attempt < 2:
             state["supervisor_verdict"] = verdict
             state["supervisor_reason"] = reason
-            state["supervisor_feedback"] = _feedback_for_revision(reason, evidence_ids)
+            missing_entities = (
+                extract_source_central_entities(state.get("verified_acervo_chunks", []), query)
+                if reason == "factual_drift_missing_central_entity"
+                else None
+            )
+            state["supervisor_feedback"] = _feedback_for_revision(
+                reason,
+                evidence_ids,
+                missing_entities=missing_entities,
+            )
             record_office_trace(state, "supervisor", "REVISION_REQUIRED", reason)
             yield Event(
                 author=self.name,

@@ -1320,6 +1320,195 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         )
         self.assertIsNotNone(security_after_model_callback(ctx_hist, pii_resp))
 
+    def test_supervisor_repro_poder_moderador_omitting_imperador_is_rejected_until_named(self) -> None:
+        from cortex_agent.subagents.supervisor_agent import review_professor_draft
+
+        pm_id = "71c93254-48c0-45bb-88c4-b73f2b67cfc4"
+        pm_chunk = {
+            "id": pm_id,
+            "title": "Constituição de 1824: Poder Moderador (art. 98)",
+            "content": (
+                "Conforme o art. 98 da Constituição Imperial de 1824, o Poder Moderador era a chave de toda a "
+                "organização política do Império e era delegado privativamente ao Imperador, como Chefe Supremo da "
+                "Nação e seu Primeiro Representante, para que velasse sobre a manutenção da independência, equilíbrio "
+                "e harmonia dos demais poderes políticos (Executivo, Legislativo e Judiciário)."
+            ),
+        }
+        query = "Explique o Poder Moderador na Constituição de 1824, com base no material da disciplina."
+
+        omitted_draft = (
+            "O Poder Moderador, previsto no art. 98 da Constituição de 1824, concentrava a autoridade máxima "
+            f"numa única pessoa acima dos outros três poderes [{pm_id}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": omitted_draft,
+                "verified_chunk_ids": [pm_id],
+                "verified_acervo_chunks": [pm_chunk],
+                "cortex_query": query,
+                "conversation_intent": "academic_query",
+            }),
+            ("REVISION_REQUIRED", "factual_drift_missing_central_entity"),
+        )
+
+        named_draft = (
+            "Conforme o art. 98 da Constituição de 1824, o Poder Moderador era delegado privativamente ao Imperador, "
+            f"situando-se acima dos poderes Executivo, Legislativo e Judiciário [{pm_id}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": named_draft,
+                "verified_chunk_ids": [pm_id],
+                "verified_acervo_chunks": [pm_chunk],
+                "cortex_query": query,
+                "conversation_intent": "academic_query",
+            }),
+            ("APPROVED", "checks_passed"),
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": (
+                    "Conforme o art. 98 da Constituição de 1824, o Poder Moderador era delegado privativamente ao Imperador."
+                ),
+                "verified_chunk_ids": [pm_id],
+                "verified_acervo_chunks": [pm_chunk],
+                "cortex_query": query,
+                "conversation_intent": "academic_query",
+            }),
+            ("REVISION_REQUIRED", "missing_citation"),
+        )
+
+    def test_supervisor_central_entity_generalizes_beyond_imperador(self) -> None:
+        from cortex_agent.subagents.supervisor_agent import review_professor_draft
+
+        cid = "chunk-aurea-1"
+        chunk = {
+            "id": cid,
+            "title": "Lei Áurea (1888)",
+            "content": "A Lei Áurea de 1888 aboliu formalmente a escravidão no Brasil e foi assinada pela Princesa Isabel no Paço Imperial.",
+        }
+        query = "Quem assinou a Lei Áurea de 1888 com base no material?"
+
+        generic_paraphrase = (
+            "A Lei Áurea de 1888 aboliu formalmente a escravidão no Brasil e foi assinada por uma representante "
+            f"da família real no Paço Imperial [{cid}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": generic_paraphrase,
+                "verified_chunk_ids": [cid],
+                "verified_acervo_chunks": [chunk],
+                "cortex_query": query,
+                "conversation_intent": "academic_query",
+            }),
+            ("REVISION_REQUIRED", "factual_drift_missing_central_entity"),
+        )
+
+        explicit_entity = (
+            f"A Lei Áurea de 1888 aboliu a escravidão no Brasil e foi assinada pela Princesa Isabel [{cid}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": explicit_entity,
+                "verified_chunk_ids": [cid],
+                "verified_acervo_chunks": [chunk],
+                "cortex_query": query,
+                "conversation_intent": "academic_query",
+            }),
+            ("APPROVED", "checks_passed"),
+        )
+
+    def test_supervisor_tangential_source_requires_gap_disclosure(self) -> None:
+        from cortex_agent.subagents.supervisor_agent import review_professor_draft
+
+        cid = "8eac149e-0d3f-4552-a04d-4188069ad3d6"
+        tangential_chunk = {
+            "id": cid,
+            "title": "Constituição de 1824: sistema eleitoral censitário e indireto",
+            "content": (
+                "A Constituição Imperial de 1824 instituiu o Poder Moderador e estabeleceu eleições indiretas em dois graus: "
+                "os cidadãos chamados votantes escolhiam os eleitores de paróquia em assembleias locais, e esses eleitores "
+                "de província votavam para deputados e senadores. O voto era censitário, exigindo renda líquida anual mínima "
+                "(100 mil-réis para votantes, 200 mil-réis para eleitores e 400 mil-réis para candidatos a deputado)."
+            ),
+        }
+        query = "Explique o Poder Moderador na Constituição de 1824, com base no material da disciplina."
+
+        silent_drift = (
+            "A Constituição Imperial de 1824 instituiu o Poder Moderador e estabeleceu o voto censitário, "
+            f"exigindo renda mínima de 100 mil-réis para votantes [{cid}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": silent_drift,
+                "verified_chunk_ids": [cid],
+                "verified_acervo_chunks": [tangential_chunk],
+                "cortex_query": query,
+                "conversation_intent": "academic_query",
+            }),
+            ("REVISION_REQUIRED", "factual_drift_tangential_gap_undisclosed"),
+        )
+
+        honest_gap = (
+            "O trecho disponível apenas menciona que a Constituição de 1824 instituiu o Poder Moderador, "
+            "sem detalhar suas atribuições nem quem o exercia; o material concentra-se nas eleições indiretas "
+            f"em dois graus e no voto censitário [{cid}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": honest_gap,
+                "verified_chunk_ids": [cid],
+                "verified_acervo_chunks": [tangential_chunk],
+                "cortex_query": query,
+                "conversation_intent": "academic_query",
+            }),
+            ("APPROVED", "checks_passed"),
+        )
+
+    def test_safe_factual_correction_handles_missing_entity_and_tangential_gap(self) -> None:
+        from cortex_agent.subagents.supervisor_agent import safe_factual_correction_ptbr
+
+        pm_id = "71c93254-48c0-45bb-88c4-b73f2b67cfc4"
+        pm_chunk = {
+            "id": pm_id,
+            "title": "Constituição de 1824: Poder Moderador (art. 98)",
+            "content": (
+                "Conforme o art. 98 da Constituição Imperial de 1824, o Poder Moderador era a chave de toda a "
+                "organização política do Império e era delegado privativamente ao Imperador, como Chefe Supremo da "
+                "Nação e seu Primeiro Representante."
+            ),
+        }
+        tangential_id = "8eac149e-0d3f-4552-a04d-4188069ad3d6"
+        tangential_chunk = {
+            "id": tangential_id,
+            "title": "Constituição de 1824: sistema eleitoral censitário e indireto",
+            "content": (
+                "A Constituição Imperial de 1824 instituiu o Poder Moderador e estabeleceu eleições indiretas em dois graus. "
+                "O voto era censitário, exigindo renda líquida anual mínima (100 mil-réis para votantes)."
+            ),
+        }
+        query = "Explique o Poder Moderador na Constituição de 1824, com base no material da disciplina."
+
+        fixed_pm = safe_factual_correction_ptbr(
+            "factual_drift_missing_central_entity",
+            [tangential_chunk, pm_chunk],
+            [tangential_id, pm_id],
+            query=query,
+        )
+        self.assertIn("Imperador", fixed_pm)
+        self.assertIn(f"[{pm_id}]", fixed_pm)
+        self.assertNotIn("sem detalhar artigos específicos", fixed_pm)
+
+        fixed_tangential = safe_factual_correction_ptbr(
+            "factual_drift_tangential_gap_undisclosed",
+            [tangential_chunk],
+            [tangential_id],
+            query=query,
+        )
+        self.assertRegex(fixed_tangential, r"apenas menciona|sem detalhar|não detalha")
+        self.assertIn("eleições indiretas", fixed_tangential)
+        self.assertIn(f"[{tangential_id}]", fixed_tangential)
+
 
 if __name__ == "__main__":
     import unittest
