@@ -818,4 +818,12 @@ Nenhum `git push` foi executado.
   - `tsc --noEmit` em [`seed.ts`](../backend/prisma/seed.ts) (`SEED_TSC_OK`, exit `0`), `npm run build` em `backend/` (exit `0`) e `test/student-study.test.mjs` (`8/8 PASS` em `2173.7164 ms`, exit `0`).
   - `ollama_local` (`qwen2.5:3b`, `17512 ms`, `selectionMode: manual`, `supervisorAudited: true`) e `auto` (`gemini-flash-lite-latest`, `13764 ms`, `fallbackReason: gemini_primary_rate_limited`, `supervisorAudited: true`): ambos atribuíram o Poder Moderador privativamente ao Imperador, citaram `` `#71c93254` ``, mantiveram o tema central sem desvio para voto censitário, terminaram sem truncamento e com `0` rótulos internos vazados.
 
+## Etapa 33 — Fatia de Qualidade do Supervisor no Auto e Fontes Tangenciais (18/12/2026, `fix/ollama-local-aluno`, sem push)
+
+- **Regra implementada (`8425e7a`):** [`supervisor_agent.py`](../ai-agent/cortex_agent/subagents/supervisor_agent.py) passou a extrair entidades centrais de atribuição da fonte relevante à pergunta (`extract_source_central_entities` + `_draft_names_entity`), reprovando paráfrases genéricas que apagam a entidade central (`factual_drift_missing_central_entity`) e exigindo declaração explícita de lacuna em fontes que apenas tangenciam o tema (`factual_drift_tangential_gap_undisclosed`), além de selecionar o chunk com maior aderência (`_select_best_chunk_for_query`) para correção segura em `safe_factual_correction_ptbr` sem enfraquecer citações ou guardrails.
+- **TDD e testes tocados:** [`test_ala1_flow.py`](../ai-agent/tests/test_ala1_flow.py) reproduziu o bloqueio antes da correção (`24` testes, `4` falhas esperadas em `1.405 s`) e validou `tests.test_ala1_flow tests.test_bloco_a_guardrails` após a correção (**`33/33 OK` em `1.124 s`**, exit `0`).
+- **Prova ao vivo (`Simular Aluno`, `História`, `2º ano A`, pergunta Poder Moderador):**
+  - `ollama_local` (`qwen2.5:3b`): `8133 ms`, `supervisorAudited: true`, citou `` `#71c93254` ``, nomeou `Imperador`.
+  - `auto` (`3/3` tentativas com `gemini-flash-lite-latest`, `supervisorAudited: true`): `21242 ms` (`gemini_primary_rate_limited`), `4978 ms` e `5695 ms`, todas nomeando explicitamente `Imperador` e citando `` `#71c93254` ``, sem truncamento nem rótulos internos.
+
 
