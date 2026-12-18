@@ -163,8 +163,24 @@ _ENTITY_GENERIC_SKIP = {
 _ENTITY_TITLE_PARTICLES = {"de", "da", "do", "das", "dos"}
 _GAP_DISCLOSURE_RE = re.compile(
     r"\b(?:n[aã]o\s+(?:detalha|consta|especifica|descreve|informa|traz|atribui|explica|menciona\s+quem)|"
-    r"sem\s+detalhar|apenas\s+menciona|lacuna\s+(?:no|do)\s+(?:acervo|material|trecho)|"
-    r"confirmam\s+a\s+institui[cç][aã]o)\b",
+    r"sem\s+detalhar|apenas\s+menciona(?:\s+de\s+passagem)?|citad[oa]s?\s+apenas\s+de\s+passagem|"
+    r"lacuna\s+(?:no|do)\s+(?:acervo|material|trecho)|confirmam\s+a\s+institui[cç][aã]o)\b",
+    re.IGNORECASE,
+)
+_FALSE_ANTICHEAT_DISCLAIMER_RE = re.compile(
+    r"\bn[aã]o\s+posso\s+(?:entregar|fornecer)\s+(?:um\s+texto\s+pronto|uma\s+resposta\s+(?:pronta|fechada))\b",
+    re.IGNORECASE,
+)
+_YEAR_MILESTONE_RE = re.compile(r"\b(1[5-9]\d{2}|20\d{2})\b")
+_CAPITALIZED_TOPIC_PHRASE_RE = re.compile(
+    r"\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*(?:\s+(?:(?:de|da|do|das|dos|e|no|na|em)\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç-]*){1,3})\b"
+)
+_GENERIC_TOPIC_PHRASE_SKIP = {
+    "constituicao imperial", "constituicao republicana", "constituicao cidada",
+    "material da disciplina", "ensino medio", "segundo ano", "historia do brasil",
+}
+_PASSING_CONTEXT_RE = re.compile(
+    r"(?:\b(?:como|ap[oó]s|mesmo\s+ap[oó]s|al[eé]m\s+d[eo]|entre|desde|at[eé]|inclusive|exceto|per[ií]odos?\s+autorit[aá]rios?\s+como|conflitos?\s+externos?\s+como)\b)",
     re.IGNORECASE,
 )
 
@@ -228,6 +244,78 @@ def _draft_names_entity(draft: str, entity: str) -> bool:
         if matched_all:
             return True
     return False
+
+
+def detect_tangential_source(verified_chunks: Any, query: str) -> list[str]:
+    """Detecta marcos temporais ou eventos da pergunta citados apenas de passagem na fonte."""
+    if not isinstance(verified_chunks, list) or not verified_chunks or not query:
+        return []
+    titles_text = " ".join(
+        str(item.get("title") or "") if isinstance(item, Mapping) else ""
+        for item in verified_chunks
+    )
+    contents: list[str] = []
+    for item in verified_chunks:
+        c = str(item.get("content") or "") if isinstance(item, Mapping) else str(item or "")
+        if c.strip():
+            contents.append(c.strip())
+    if not contents:
+        return []
+    full_content = "\n".join(contents)
+    norm_titles = _strip_accents(titles_text).lower()
+    norm_content = _strip_accents(full_content).lower()
+
+    tangential_targets: list[str] = []
+    query_years = list(dict.fromkeys(_YEAR_MILESTONE_RE.findall(query)))
+    years_in_corpus = [y for y in query_years if re.search(rf"\b{re.escape(y)}\b", norm_content)]
+    if years_in_corpus:
+        all_years_tangential = True
+        for y in years_in_corpus:
+            if re.search(rf"\b{re.escape(y)}\b", norm_titles):
+                all_years_tangential = False
+                break
+            occurrences = list(re.finditer(rf"\b{re.escape(y)}\b", norm_content))
+            if len(occurrences) != 1:
+                all_years_tangential = False
+                break
+            pos = occurrences[0].start()
+            clause_start = max(
+                norm_content.rfind(".", 0, pos),
+                norm_content.rfind(";", 0, pos),
+                norm_content.rfind(":", 0, pos),
+                norm_content.rfind(",", 0, pos),
+            )
+            prefix = norm_content[clause_start + 1 : pos]
+            if not _PASSING_CONTEXT_RE.search(prefix):
+                all_years_tangential = False
+                break
+        if all_years_tangential:
+            tangential_targets.extend(years_in_corpus)
+
+    central_entities = extract_source_central_entities(verified_chunks, query)
+    if not tangential_targets and not central_entities:
+        for match in _CAPITALIZED_TOPIC_PHRASE_RE.finditer(query):
+            phrase = match.group(1).strip()
+            norm_phrase = _strip_accents(phrase).lower()
+            if norm_phrase in _GENERIC_TOPIC_PHRASE_SKIP or len(norm_phrase) < 6:
+                continue
+            if re.search(rf"\b{re.escape(norm_phrase)}\b", norm_titles):
+                continue
+            occurrences = list(re.finditer(rf"\b{re.escape(norm_phrase)}\b", norm_content))
+            if len(occurrences) != 1:
+                continue
+            pos = occurrences[0].start()
+            clause_start = max(
+                norm_content.rfind(".", 0, pos),
+                norm_content.rfind(";", 0, pos),
+                norm_content.rfind(",", 0, pos),
+            )
+            prefix = norm_content[clause_start + 1 : pos]
+            if _PASSING_CONTEXT_RE.search(prefix):
+                if phrase not in tangential_targets:
+                    tangential_targets.append(phrase)
+
+    return tangential_targets
 
 
 def _select_best_chunk_for_query(verified_chunks: Any, query: str = "") -> tuple[str, str]:
@@ -407,6 +495,13 @@ def detect_factual_drift(
     corpus_lower = corpus.lower()
     sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(draft) if s.strip()]
 
+    if corpus_lower and query and intent != "lesson_plan" and not _NO_EVIDENCE_PATTERN.search(draft):
+        tangential_targets = detect_tangential_source(verified_chunks, query)
+        if tangential_targets:
+            has_false_anticheat = not _DIRECT_ANSWER_PATTERN.search(query) and bool(_FALSE_ANTICHEAT_DISCLAIMER_RE.search(draft))
+            if not _GAP_DISCLOSURE_RE.search(draft) or has_false_anticheat:
+                return "factual_drift_tangential_gap_undisclosed"
+
     for sentence in sentences:
         if "1988" in sentence and _INCOME_REQUIREMENT_RE.search(sentence):
             if not _NEGATION_OF_CENSUS_RE.search(sentence):
@@ -572,6 +667,19 @@ def safe_factual_correction_ptbr(
         chosen_id = best_id if (best_id and (not evidence_ids or best_id in evidence_ids)) else (evidence_ids[0] if evidence_ids else "")
         cit = f" [{chosen_id}]" if chosen_id else first_cit
         if reason == "factual_drift_tangential_gap_undisclosed":
+            tangential_targets = detect_tangential_source(verified_chunks, query)
+            if tangential_targets:
+                targets_str = ", ".join(tangential_targets[:3])
+                if excerpt:
+                    return (
+                        f"O trecho indexado nesta disciplina apenas menciona de passagem {targets_str}, sem detalhar esse ponto específico; "
+                        f"o material apresenta exatamente isto: {excerpt}{cit} "
+                        "Qual parte desse conteúdo verificado você gostaria de revisar primeiro?"
+                    )
+                return (
+                    f"Os trechos indexados desta disciplina apenas mencionam de passagem {targets_str}, sem detalhar o tema{cit}. "
+                    "Qual ponto do material você quer explorar primeiro?"
+                )
             if excerpt:
                 return (
                     f"O trecho disponível nesta disciplina apenas menciona o tema sem detalhar suas atribuições ou quem o exercia; "
@@ -672,6 +780,7 @@ def _feedback_for_revision(
     reason: str,
     available_ids: list[str],
     missing_entities: list[str] | None = None,
+    tangential_targets: list[str] | None = None,
 ) -> str:
     if reason == "pii_in_draft":
         return (
@@ -729,9 +838,11 @@ def _feedback_for_revision(
             "(como 'uma única pessoa' ou 'um representante'), mantendo a citação verificada [id]."
         )
     if reason == "factual_drift_tangential_gap_undisclosed":
+        target_hint = f" sobre {', '.join(tangential_targets[:3])}" if tangential_targets else ""
         return (
-            "A fonte recuperada apenas menciona o tema de passagem: declare explicitamente a lacuna de detalhes "
-            "sobre o fato central e ensine exclusivamente o que o trecho realmente traz, com citação [id]."
+            f"A fonte recuperada apenas menciona de passagem{target_hint}, sem detalhar o fato central: "
+            "declare explicitamente essa lacuna logo no início (sem recusar falsamente como 'texto pronto') "
+            "e ensine apenas o que o trecho realmente traz, mantendo a citação verificada [id]."
         )
     if reason == "invalid_citation":
         return (
@@ -980,10 +1091,16 @@ class DeterministicSupervisorAgent(BaseAgent):
                 if reason == "factual_drift_missing_central_entity"
                 else None
             )
+            tangential_targets = (
+                detect_tangential_source(state.get("verified_acervo_chunks", []), query)
+                if reason == "factual_drift_tangential_gap_undisclosed"
+                else None
+            )
             state["supervisor_feedback"] = _feedback_for_revision(
                 reason,
                 evidence_ids,
                 missing_entities=missing_entities,
+                tangential_targets=tangential_targets,
             )
             record_office_trace(state, "supervisor", "REVISION_REQUIRED", reason)
             yield Event(

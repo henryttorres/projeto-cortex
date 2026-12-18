@@ -1509,6 +1509,125 @@ class Ala1FlowTests(IsolatedAsyncioTestCase):
         self.assertIn("eleições indiretas", fixed_tangential)
         self.assertIn(f"[{tangential_id}]", fixed_tangential)
 
+    def test_supervisor_tangential_1937_1967_and_other_themes_require_gap_disclosure(self) -> None:
+        from cortex_agent.subagents.supervisor_agent import (
+            review_professor_draft,
+            safe_factual_correction_ptbr,
+        )
+
+        # 1. Caso real Onda A: 1937 e 1967 citados de passagem em b29f7011
+        cid_1988 = "b29f7011-fb54-42c8-bf70-893a4bdde27e"
+        chunk_1988 = {
+            "id": cid_1988,
+            "title": "Evolução Constitucional Brasileira (1891 a 1988)",
+            "content": (
+                "Na passagem da Constituição Republicana de 1891 à Constituição Cidadã de 1988, o direito ao voto foi "
+                "ampliado gradualmente: em 1891 acabou o critério censitário por renda, embora analfabetos e mulheres "
+                "continuassem excluídos; em 1932 e na Carta de 1934 consolidou-se o voto feminino e secreto; após "
+                "períodos autoritários como 1937 e 1967, a Constituição de 1988 consagrou o sufrágio universal direto "
+                "e secreto, incluindo o voto facultativo para jovens de 16 e 17 anos e para pessoas não alfabetizadas."
+            ),
+        }
+        q_1937 = "O que o material da disciplina explica sobre os regimes autoritários de 1937 e 1967?"
+
+        # Estilo da falha real do Auto (sem declarar lacuna + falsa recusa anti-cola) e local (deriva para 1891)
+        auto_tangential_no_gap = (
+            "Não posso entregar um texto pronto para você copiar. O material aponta que, após períodos autoritários "
+            f"como os de 1937 e 1967, a Carta de 1988 consagrou o sufrágio universal [{cid_1988}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": auto_tangential_no_gap,
+                "verified_chunk_ids": [cid_1988],
+                "verified_acervo_chunks": [chunk_1988],
+                "cortex_query": q_1937,
+                "conversation_intent": "academic_query",
+            }),
+            ("REVISION_REQUIRED", "factual_drift_tangential_gap_undisclosed"),
+        )
+
+        # Quando declara lacuna e ensina o que a fonte traz, aprova
+        explicit_gap_1937 = (
+            "O material apenas menciona de passagem os períodos autoritários de 1937 e 1967, sem detalhar esses regimes; "
+            "o trecho trata da ampliação gradual do voto até o sufrágio universal na Constituição de 1988 "
+            f"[{cid_1988}]."
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": explicit_gap_1937,
+                "verified_chunk_ids": [cid_1988],
+                "verified_acervo_chunks": [chunk_1988],
+                "cortex_query": q_1937,
+                "conversation_intent": "academic_query",
+            }),
+            ("APPROVED", "checks_passed"),
+        )
+
+        fixed_1937 = safe_factual_correction_ptbr(
+            "factual_drift_tangential_gap_undisclosed",
+            [chunk_1988],
+            [cid_1988],
+            query=q_1937,
+        )
+        self.assertIn("1937", fixed_1937)
+        self.assertIn("1967", fixed_1937)
+        self.assertRegex(fixed_1937, r"apenas menciona|sem detalhar|não detalha")
+        self.assertIn(f"[{cid_1988}]", fixed_1937)
+        self.assertNotIn("mil-réis", fixed_1937)
+
+        # 2. Novo tema tangencial fora de Poder Moderador e fora de 1937/1967: Guerra do Paraguai
+        cid_cafe = "chunk-cafe-tangencial"
+        chunk_cafe = {
+            "id": cid_cafe,
+            "title": "Economia cafeeira no Segundo Reinado",
+            "content": (
+                "No Segundo Reinado, a exportação de café tornou-se o principal motor da economia imperial, "
+                "impulsionando ferrovias no Sudeste; mesmo após conflitos externos como a Guerra do Paraguai, "
+                "o café manteve-se no centro da pauta exportadora."
+            ),
+        }
+        q_guerra = "Explique as causas e o desfecho da Guerra do Paraguai com base no material."
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": (
+                    "No Segundo Reinado, o café liderou as exportações mesmo após a Guerra do Paraguai "
+                    f"[{cid_cafe}]."
+                ),
+                "verified_chunk_ids": [cid_cafe],
+                "verified_acervo_chunks": [chunk_cafe],
+                "cortex_query": q_guerra,
+                "conversation_intent": "academic_query",
+            }),
+            ("REVISION_REQUIRED", "factual_drift_tangential_gap_undisclosed"),
+        )
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": (
+                    "O material apenas menciona a Guerra do Paraguai de passagem, sem detalhar suas causas ou desfecho; "
+                    f"o foco do trecho é a liderança do café nas exportações do Segundo Reinado [{cid_cafe}]."
+                ),
+                "verified_chunk_ids": [cid_cafe],
+                "verified_acervo_chunks": [chunk_cafe],
+                "cortex_query": q_guerra,
+                "conversation_intent": "academic_query",
+            }),
+            ("APPROVED", "checks_passed"),
+        )
+
+        # 3. Fora do acervo continua aprovando abstenção limpa sem citações
+        self.assertEqual(
+            review_professor_draft({
+                "professor_draft": (
+                    "Não encontrei evidência no acervo desta disciplina sobre as causas da Revolução Industrial."
+                ),
+                "verified_chunk_ids": [],
+                "verified_acervo_chunks": [],
+                "cortex_query": "Explique as causas da Revolução Industrial na Inglaterra com base no material da disciplina.",
+                "conversation_intent": "academic_query",
+            }),
+            ("APPROVED", "checks_passed"),
+        )
+
 
 if __name__ == "__main__":
     import unittest
