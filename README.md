@@ -28,6 +28,23 @@ Matriz independente de confiança em 18/12/2026: comportamento principal **10/10
 - **`docs/` e `scripts/`** — Vault oficial do Obsidian em `docs/` (**`00-Cortex-Brain-MOC.md`**, **`Mapa-Arquitetura-Cortex.canvas`**, **`Templates/`**, **`evidencias/`**, **`Referencias/`**), coleção Postman v2.1 (`docs/postman/`), sincronizador do cofre (`scripts/sync-obsidian-vault.mjs`) e simulador de tráfego SSE ao vivo (`scripts/simulate-live-office.mjs`).
 
 ---
+Pendente: metas/feriados editáveis, SLA de todo o backlog, convites de funcionários e documentos oficiais. A secretaria emite registros textuais demonstrativos. Sem deploy público.
+
+## Guias
+
+| Guia | Conteúdo |
+|---|---|
+| [Índice](docs/README.md) | Evidências e ordem de leitura |
+| [VS Code](COMECE-AQUI.md) | Workspace e execução |
+| [Backend](backend/README.md) | Preparo, migrações, contas e endpoints |
+| [Entidades e permissões](docs/equipes-entidades-permissoes.md) | Modelo atual e evolução de equipes |
+| [Plano de 90 dias](docs/plano-90-dias.md) | Marcos, responsáveis propostos e indicadores |
+| [Fluxo Git](docs/fluxo-git.md) | dev → prod (validação) → main |
+| [Estrutura](docs/estrutura-do-projeto.md) | Onde editar |
+| [Identidade visual](docs/marca/direcao-visual.md) | Marca e tipografia |
+| [Operação](docs/operacao-metricas-2026-10-11.md) | Métricas e evidências anteriores |
+
+## Execução
 
 ## Validações Recentes & Etapa de Piloto (`prod` · Trust Score)
 
