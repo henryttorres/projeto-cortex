@@ -22,6 +22,7 @@ from .callbacks.security_callbacks import (
     classify_target_agent,
     contains_pii,
     has_foreign_language_drift,
+    has_specific_lesson_plan_topic,
     humanize_pedagogical_label,
     record_office_trace,
     sanitize_math_delimiters,
@@ -695,6 +696,132 @@ def _default_agent_meta(target_name: str, blocked: bool) -> dict[str, str]:
     return {"respondingAgent": "professor", "respondingRoom": "classroom"}
 
 
+_BIMESTER_SORT_ORDER = {
+    "I Bimestre": 1,
+    "II Bimestre": 2,
+    "III Bimestre": 3,
+    "IV Bimestre": 4,
+}
+
+
+def _coverage_theme_list(coverage_map: Any) -> list[str]:
+    if not isinstance(coverage_map, dict):
+        return []
+    bimesters = coverage_map.get("bimesters")
+    if not isinstance(bimesters, list):
+        return []
+    themes: list[str] = []
+    for entry in bimesters:
+        if not isinstance(entry, dict):
+            continue
+        for item in entry.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("theme") or item.get("title") or "").strip()
+            if label and label not in themes:
+                themes.append(label)
+    return themes
+
+
+def _format_coverage_map_reply(subject_label: str, coverage_map: Any, *, is_student: bool) -> str:
+    bimesters = coverage_map.get("bimesters") if isinstance(coverage_map, dict) else None
+    total = int(coverage_map.get("totalActive", 0) or 0) if isinstance(coverage_map, dict) else 0
+    if not isinstance(bimesters, list) or not bimesters:
+        return (
+            f"Ainda não há temas ativos publicados na ementa de {subject_label} para esta turma. "
+            "Assim que o docente validar e publicar os conteúdos, eles aparecerão organizados aqui por bimestre."
+        )
+    lines = [
+        f"Ementa coberta de {subject_label} ({total} trechos ativos nesta turma, organizados por bimestre):"
+    ]
+    for entry in sorted(bimesters, key=lambda b: _BIMESTER_SORT_ORDER.get(str(b.get("bimester", "")), 99)):
+        bim_label = str(entry.get("bimester") or "Acervo Geral").strip()
+        items = [
+            str(it.get("theme") or it.get("title") or "").strip()
+            for it in (entry.get("items") or [])
+            if isinstance(it, dict)
+        ]
+        items = [x for x in items if x]
+        if items:
+            lines.append(f"- {bim_label}: " + "; ".join(items) + ".")
+    lines.append(
+        "Lacunas declaradas fora do escopo desta série: conteúdos de 1º e 3º anos do Ensino Médio "
+        "(ex.: Era Vargas, Ditadura Militar, Constituições de 1937/1967 em detalhe e Guerra Fria) ainda não fazem parte desta turma."
+    )
+    if is_student:
+        lines.append("Qual desses temas você quer estudar primeiro?")
+    else:
+        lines.append("Qual tema você deseja usar para consulta, revisão ou plano de aula?")
+    return "\n".join(lines)
+
+
+def _format_chitchat_reply(raw_query: str, subject_label: str, *, is_student: bool) -> str:
+    low = (raw_query or "").strip().lower()
+    if re.search(r"oxi|posso\s+falar|continuar", low):
+        if is_student:
+            return (
+                f"Pode falar sim! Estou aqui como seu Professor de {subject_label}. "
+                "Me diga qual tema ou dúvida você quer ver agora (ou peça a ementa da disciplina)."
+            )
+        return (
+            f"Pode falar sim! A conversa segue aberta em {subject_label} e nenhum bloqueio ficou preso na sessão. "
+            "Como posso ajudar agora?"
+        )
+    if re.search(r"coordinator|coordenador|vc\s+t[aá]\s+a[ií]|voc[eê]\s+est[aá]\s+a[ií]", low):
+        if is_student:
+            return (
+                f"Estou por aqui sim! Sou o Professor de {subject_label} no Cortéx. "
+                "Qual tema da disciplina você quer revisar ou perguntar agora?"
+            )
+        return (
+            f"Estou por aqui sim — **Coordenador · Escritório Cortéx** ativo em {subject_label}. "
+            "Você pode pedir a ementa coberta, um rascunho de plano de aula ou um resumo de gestão."
+        )
+    if is_student:
+        return (
+            f"Tudo funcionando por aqui! Sou o Professor de {subject_label}. "
+            "Pode enviar sua dúvida sobre um tema da disciplina ou pedir a ementa para escolher por onde começar."
+        )
+    return (
+        f"Tudo funcionando por aqui em {subject_label}! "
+        "Você pode pedir a ementa coberta, um plano de aula, uma dúvida de conteúdo ou o panorama da turma."
+    )
+
+
+def _format_referent_missing_reply(subject_label: str, coverage_map: Any) -> str:
+    themes = _coverage_theme_list(coverage_map)[:4]
+    if themes:
+        opts = "; ".join(themes)
+        return (
+            f"Exemplo de qual tema de {subject_label} você gostaria de ver? "
+            f"Ainda não escolhemos um assunto nesta conversa. Algumas opções da ementa atual: {opts}. "
+            "Me diga o tema (ou peça a ementa completa) que eu explico passo a passo."
+        )
+    return (
+        f"Sobre qual tema de {subject_label} você quer um exemplo? "
+        "Ainda não há um assunto definido nesta conversa — me diga o tópico e eu te ajudo com base no material da turma."
+    )
+
+
+def _format_lesson_plan_skeleton(subject_label: str, coverage_map: Any) -> str:
+    themes = _coverage_theme_list(coverage_map)[:5]
+    opts_line = (
+        "Opções disponíveis na ementa atual: " + "; ".join(themes) + "."
+        if themes
+        else f"Opções: informe qualquer tema validado do acervo de {subject_label}."
+    )
+    return (
+        f"Esqueleto editável de plano de aula — {subject_label} (rascunho para revisão docente):\n"
+        "- Tema / Recorte: [escolher um tema da ementa abaixo]\n"
+        "- Objetivo de aprendizagem: [o que os estudantes devem compreender/explicar ao final]\n"
+        "- Abertura (10 min): [pergunta disparadora ou conexão com o cotidiano]\n"
+        "- Desenvolvimento (25 min): [leitura orientada de trecho do acervo + atividade em duplas]\n"
+        "- Fechamento e avaliação (15 min): [síntese oral ou escrita de 3 linhas + critério de verificação]\n\n"
+        f"{opts_line}\n"
+        "Qual tema e duração (ex.: 1 ou 2 aulas) você prefere para eu preencher este rascunho?"
+    )
+
+
 class CoordinatorAgent(BaseAgent):
     async def _run_async_impl(
         self,
@@ -723,9 +850,12 @@ class CoordinatorAgent(BaseAgent):
             prep_ctx.state["cortex_query"] = raw_query
         prep_ctx.state["security_status"] = "PENDING"
         prep_ctx.state["security_issue"] = ""
+        prep_ctx.state["supervisor_feedback"] = ""
+        prep_ctx.state["supervisor_revision_count"] = 0
         prep_ctx.state["rag_reformulation_attempts"] = 0
 
-        intent = classify_conversation_intent(raw_query)
+        history_summary = str(prep_ctx.state.get("cortex_history_summary", "") or "")
+        intent = classify_conversation_intent(raw_query, history_summary)
         explicit_target = str(prep_ctx.state.get("cortex_target_agent", "") or "").strip() or None
         model_override = str(prep_ctx.state.get("cortex_model_override", "auto") or "auto").strip().lower()
         profile = initial_profile
@@ -764,8 +894,20 @@ class CoordinatorAgent(BaseAgent):
 
         usage, token = begin_model_usage(model_override)
         try:
-            # Garante bloqueio deterministico de seguranca em TODAS as rotas antes de qualquer LLM.
-            if target_name != "ala1_tutoria_flow" or model_override == "ollama_local":
+            early_shortcut_intents = {"chitchat_meta", "syllabus_coverage", "referent_missing"}
+            is_generic_lesson_plan = (
+                intent == "lesson_plan"
+                and not simulate_student
+                and not has_specific_lesson_plan_topic(raw_query)
+                and not _has_local_rag_evidence(ctx.session.state)
+            )
+            # Garante bloqueio deterministico de seguranca em TODAS as rotas antes de qualquer LLM ou atalho.
+            if (
+                target_name != "ala1_tutoria_flow"
+                or model_override == "ollama_local"
+                or intent in early_shortcut_intents
+                or is_generic_lesson_plan
+            ):
                 gate_events, blocked = await _run_security_gate(ctx)
                 for gate_event in gate_events:
                     yield gate_event
@@ -819,6 +961,54 @@ class CoordinatorAgent(BaseAgent):
                     author=self.name,
                     actions=EventActions(state_delta=redirect_meta),
                     custom_metadata=redirect_meta,
+                )
+                return
+
+            if intent in early_shortcut_intents or is_generic_lesson_plan:
+                subject_label = str(ctx.session.state.get("cortex_subject_name", "") or "sua disciplina").strip()
+                coverage_map = ctx.session.state.get("cortex_coverage_map")
+                responding_agent = "professor"
+                responding_room = "classroom"
+                trace_label = intent
+                if intent == "chitchat_meta":
+                    shortcut_text = _format_chitchat_reply(raw_query, subject_label, is_student=simulate_student)
+                    if not simulate_student and re.search(r"coordinator|coordenador", raw_query, re.IGNORECASE):
+                        responding_agent = "coordinator"
+                        responding_room = "reception"
+                elif intent == "syllabus_coverage":
+                    shortcut_text = _format_coverage_map_reply(subject_label, coverage_map, is_student=simulate_student)
+                elif intent == "referent_missing":
+                    shortcut_text = _format_referent_missing_reply(subject_label, coverage_map)
+                else:
+                    shortcut_text = _format_lesson_plan_skeleton(subject_label, coverage_map)
+                    trace_label = "lesson_plan_skeleton"
+                sc_actions = EventActions()
+                sc_ctx = Context(ctx, event_actions=sc_actions, node=self)
+                sc_ctx.state["responding_agent"] = responding_agent
+                sc_ctx.state["responding_room"] = responding_room
+                sc_ctx.state["supervisor_verdict"] = "APPROVED"
+                sc_ctx.state["supervisor_reason"] = f"deterministic_{trace_label}"
+                record_office_trace(sc_ctx.state, responding_room, "COMPLETED", trace_label)
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    content=types.Content(role="model", parts=[types.Part(text=shortcut_text)]),
+                    actions=sc_actions,
+                    turn_complete=True,
+                )
+                sc_meta = {
+                    "sourceMode": "deterministic_no_ai",
+                    "modelUsed": "router",
+                    "isAiGenerated": False,
+                    "respondingAgent": responding_agent,
+                    "respondingRoom": responding_room,
+                    **gap_meta,
+                }
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    actions=EventActions(state_delta=sc_meta),
+                    custom_metadata=sc_meta,
                 )
                 return
 

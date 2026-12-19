@@ -52,7 +52,7 @@ def _professor_before_tool(
         existing_chunks = tool_context.state.get("verified_acervo_chunks", [])
         attempts = int(tool_context.state.get("rag_reformulation_attempts", 0) or 0)
         if (
-            intent in {"greeting", "office_meta", "notebook_status"}
+            intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}
             or (tool_context.state.get("cortex_rag_seeded") is True and bool(existing_chunks))
             or attempts >= 1
         ):
@@ -76,7 +76,7 @@ def _professor_after_model(
         for part in llm_response.content.parts:
             if part.text:
                 cleaned = strip_internal_classification_labels(sanitize_math_delimiters(part.text))
-                if intent in {"greeting", "office_meta"}:
+                if intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta"}:
                     from .supervisor_agent import strip_all_citations, strip_notebooklm_footer
                     cleaned = strip_notebooklm_footer(strip_all_citations(cleaned))
                 part.text = cleaned
@@ -120,6 +120,7 @@ Contexto auxiliar da disciplina: {cortex_rag_context?}
 
 Regras de densidade, progressao e ferramentas:
 - Se "Feedback interno de revisao" estiver preenchido, reescreva a resposta corrigindo exatamente o ponto indicado sem mencionar revisao interna ou supervisor ao usuario.
+- Identidade de papel consistente: voce e sempre o **Professor** (Sala 04). NUNCA fale como administrador, coordenador de gestao ou equipe de seguranca ao responder duvidas ou saudações.
 - Se "Perfil do interlocutor" for "student": fale sempre como o **Professor de {cortex_subject_name?}** de forma calorosa, humana e objetiva. NUNCA mencione modelos, infraestrutura interna, salas tecnicas (Bugger, Personas, auditoria interna) nem IDs/UUIDs no texto corrido.
 - Se "Intencao classificada na Recepcao" for "greeting": responda em 1 a 2 frases curtas e acolhedoras como Professor (Sala 04 quando perfil != student, ou Professor de {cortex_subject_name?} quando perfil == student), perguntando como pode ajudar na disciplina. NUNCA chame ferramentas, NUNCA use listas numeradas, NUNCA cite [chunkId] e NUNCA mencione NotebookLM.
 - Se "Intencao classificada na Recepcao" for "office_meta":

@@ -883,15 +883,11 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     )
     has_total_abstention = has_abstention and not is_partial_art98_abstention
 
-    if intent == "greeting":
-        lowered = draft.lower()
-        if "1." in lowered and "definir" in lowered and "5." in lowered and "aplicar" in lowered:
-            return ("REVISION_REQUIRED", "verbose_greeting")
-        if citations:
-            return ("REVISION_REQUIRED", "citation_on_abstention")
-        return ("APPROVED", "checks_passed")
-
-    if intent in {"office_meta", "notebook_status"}:
+    if intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
+        if intent == "greeting":
+            lowered = draft.lower()
+            if "1." in lowered and "definir" in lowered and "5." in lowered and "aplicar" in lowered:
+                return ("REVISION_REQUIRED", "verbose_greeting")
         if citations:
             return ("REVISION_REQUIRED", "citation_on_abstention")
         return ("APPROVED", "checks_passed")
@@ -1053,7 +1049,7 @@ class DeterministicSupervisorAgent(BaseAgent):
         query = str(state.get("cortex_query", "") or "")
         raw_draft = state.get("professor_draft")
         draft = strip_internal_classification_labels(sanitize_math_delimiters(raw_draft.strip())) if isinstance(raw_draft, str) else ""
-        if intent in {"greeting", "office_meta", "notebook_status"}:
+        if intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
             draft = strip_notebooklm_footer(strip_all_citations(draft))
         elif draft and _NO_EVIDENCE_PATTERN.search(draft):
             draft = strip_all_citations(draft)
@@ -1135,7 +1131,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             state["professor_draft"] = draft
             verdict, reason = "APPROVED", "stripped_invalid_citation"
         elif verdict == "REVISION_REQUIRED" and reason == "missing_evidence_disclosure" and draft:
-            if intent in {"greeting", "office_meta", "notebook_status"}:
+            if intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
                 verdict, reason = "APPROVED", "meta_no_evidence_needed"
             else:
                 default_nb = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
@@ -1225,7 +1221,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             and draft
             and not _NO_EVIDENCE_PATTERN.search(draft)
             and not has_foreign_language_drift(draft)
-            and intent not in {"greeting", "office_meta", "notebook_status"}
+            and intent not in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}
         ):
             if evidence_ids:
                 draft = f"{draft} [{evidence_ids[0]}]"
@@ -1267,7 +1263,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             reason = f"sanitized_{reason}"
 
         draft = strip_internal_classification_labels(draft)
-        if intent not in {"greeting", "office_meta", "notebook_status"}:
+        if intent not in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
             complete_draft = ensure_complete_sentences(draft)
             if complete_draft:
                 draft = complete_draft
