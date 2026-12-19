@@ -1428,6 +1428,7 @@ export default function CortexOffice({
               setChatPrompt('');
               setChatTargetAgent(null);
               setSelectedAgentId('coordinator');
+              setSelectedRoom('reception');
               setTargetSelectedAfterTurn(false);
               setPendingIntentHint(null);
               setLastFallbackReason('');
