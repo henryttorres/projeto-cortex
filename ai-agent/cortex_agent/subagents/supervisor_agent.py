@@ -14,6 +14,7 @@ from ..callbacks.security_callbacks import (
     contains_pii,
     has_foreign_language_drift,
     has_raw_latex_delimiters,
+    has_topical_history,
     record_office_trace,
     sanitize_math_delimiters,
     strip_internal_classification_labels,
@@ -855,9 +856,34 @@ def _feedback_for_revision(
         return "Você informou ausência no acervo: remova todos os marcadores [id] da resposta."
     if reason == "missing_citation" and available_ids:
         return f"Inclua a citação exata [{available_ids[0]}] no parágrafo fundamentado no acervo."
+    if reason == "invented_memory":
+        return (
+            "Não há tema anterior válido na conversa atual: não diga 'como conversamos', 'estávamos explorando' "
+            "nem 'esses povos'. Peça ao usuário que informe qual tema da disciplina quer estudar e não inclua citações [id]."
+        )
     if reason == "missing_evidence_disclosure":
         return "Declare educadamente que não encontrou evidência no acervo desta disciplina e sugira o NotebookLM oficial."
     return "Reescreva a orientação pedagógica de forma clara, segura e objetiva."
+
+
+_INVENTED_MEMORY_RE = re.compile(
+    r"(?:\bcomo\s+(?:conversamos|vimos|falamos|discutimos|exploramos)(?:\s+anteriormente|\s+antes|\s+acima)?\b"
+    r"|\bconforme\s+(?:discutimos|conversamos|vimos|exploramos)\b"
+    r"|\bcomo\s+est[aá]vamos\s+(?:explorando|vendo|estudando|falando|conversando)\b"
+    r"|\bvamos\s+continuar\s+(?:com\s+)?(?:o\s+exemplo|falando|explorando|vendo|estudando)\b"
+    r"|\bnossa\s+pr[oó]xima\s+etapa\b"
+    r"|\besses\s+povos\b"
+    r"|\bcomo\s+voc[eê]\s+pediu\s+um\s+exemplo\s+e\s+est[aá]vamos\b)",
+    re.IGNORECASE,
+)
+
+
+def detect_invented_memory(draft: str, history_summary: str) -> bool:
+    if not draft:
+        return False
+    if has_topical_history(history_summary or ""):
+        return False
+    return bool(_INVENTED_MEMORY_RE.search(draft))
 
 
 def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
@@ -883,15 +909,11 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     )
     has_total_abstention = has_abstention and not is_partial_art98_abstention
 
-    if intent == "greeting":
-        lowered = draft.lower()
-        if "1." in lowered and "definir" in lowered and "5." in lowered and "aplicar" in lowered:
-            return ("REVISION_REQUIRED", "verbose_greeting")
-        if citations:
-            return ("REVISION_REQUIRED", "citation_on_abstention")
-        return ("APPROVED", "checks_passed")
-
-    if intent in {"office_meta", "notebook_status"}:
+    if intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
+        if intent == "greeting":
+            lowered = draft.lower()
+            if "1." in lowered and "definir" in lowered and "5." in lowered and "aplicar" in lowered:
+                return ("REVISION_REQUIRED", "verbose_greeting")
         if citations:
             return ("REVISION_REQUIRED", "citation_on_abstention")
         return ("APPROVED", "checks_passed")
@@ -921,6 +943,9 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
         factual_issue = detect_factual_drift(draft, state.get("verified_acervo_chunks", []), query, intent=intent)
         if factual_issue:
             return ("REVISION_REQUIRED", factual_issue)
+        history_summary = str(state.get("cortex_history_summary", "") or "")
+        if detect_invented_memory(draft, history_summary):
+            return ("REVISION_REQUIRED", "invented_memory")
         if available_ids and not citations:
             return ("REVISION_REQUIRED", "missing_citation")
         if not available_ids:
@@ -1053,7 +1078,7 @@ class DeterministicSupervisorAgent(BaseAgent):
         query = str(state.get("cortex_query", "") or "")
         raw_draft = state.get("professor_draft")
         draft = strip_internal_classification_labels(sanitize_math_delimiters(raw_draft.strip())) if isinstance(raw_draft, str) else ""
-        if intent in {"greeting", "office_meta", "notebook_status"}:
+        if intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
             draft = strip_notebooklm_footer(strip_all_citations(draft))
         elif draft and _NO_EVIDENCE_PATTERN.search(draft):
             draft = strip_all_citations(draft)
@@ -1135,7 +1160,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             state["professor_draft"] = draft
             verdict, reason = "APPROVED", "stripped_invalid_citation"
         elif verdict == "REVISION_REQUIRED" and reason == "missing_evidence_disclosure" and draft:
-            if intent in {"greeting", "office_meta", "notebook_status"}:
+            if intent in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
                 verdict, reason = "APPROVED", "meta_no_evidence_needed"
             else:
                 default_nb = "https://notebook.google.com/notebook/2edeeb4e-7114-4846-bbb9-8633420c1774"
@@ -1168,6 +1193,26 @@ class DeterministicSupervisorAgent(BaseAgent):
                         )
                 state["professor_draft"] = draft
                 verdict, reason = "APPROVED", "checks_passed_with_disclosure"
+        elif verdict == "REVISION_REQUIRED" and reason == "invented_memory":
+            subject_label = str(state.get("cortex_subject_name", "") or "esta disciplina").strip()
+            coverage = state.get("cortex_coverage_map")
+            themes: list[str] = []
+            if isinstance(coverage, dict):
+                for entry in coverage.get("bimesters") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    for item in entry.get("items") or []:
+                        if isinstance(item, dict):
+                            label = str(item.get("theme") or item.get("title") or "").strip()
+                            if label and label not in themes:
+                                themes.append(label)
+            opts = f" Opções da ementa atual: {'; '.join(themes[:4])}." if themes else ""
+            draft = (
+                f"Ainda não escolhemos um tema anterior nesta conversa de {subject_label}. "
+                f"Sobre qual assunto você quer ver um exemplo ou explicação?{opts}"
+            )
+            state["professor_draft"] = draft
+            verdict, reason = "APPROVED", "rewrote_invented_memory"
         elif verdict == "REVISION_REQUIRED" and reason == "pii_in_draft":
             blocked_text = (
                 "A resposta foi bloqueada pela supervisão porque continha dados pessoais ou informações de contato "
@@ -1225,7 +1270,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             and draft
             and not _NO_EVIDENCE_PATTERN.search(draft)
             and not has_foreign_language_drift(draft)
-            and intent not in {"greeting", "office_meta", "notebook_status"}
+            and intent not in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}
         ):
             if evidence_ids:
                 draft = f"{draft} [{evidence_ids[0]}]"
@@ -1267,7 +1312,7 @@ class DeterministicSupervisorAgent(BaseAgent):
             reason = f"sanitized_{reason}"
 
         draft = strip_internal_classification_labels(draft)
-        if intent not in {"greeting", "office_meta", "notebook_status"}:
+        if intent not in {"greeting", "chitchat_meta", "syllabus_coverage", "referent_missing", "office_meta", "notebook_status"}:
             complete_draft = ensure_complete_sentences(draft)
             if complete_draft:
                 draft = complete_draft

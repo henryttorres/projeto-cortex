@@ -184,12 +184,109 @@ def blocked_message_for_issue(issue: str) -> str:
 
 
 _GREETING_PATTERN = re.compile(
-    r"^\s*(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e a[ií]|tudo bem|td bem|salve|hello|hi|sejam?\s+bem[- ]?vind[oa]s?)"
+    r"^\s*(?:oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e\s*a[ií]|tudo bem|td bem|salve|hello|hi|sejam?\s+bem[- ]?vind[oa]s?)"
     r"(?:[\s,!?.]+(?:professor(?:es|as)?|agentes?|equipe|time|turma|cortex|cort[eé]x|gente|pessoal|"
     r"sejam?\s+bem[- ]?vind[oa]s?|tudo bem|td bem|como vai|amigos?))*"
     r"[\s!?.]*$",
     re.IGNORECASE,
 )
+_CHITCHAT_META_PATTERN = re.compile(
+    r"^\s*(?:"
+    r"teste|testando|ping|al[oô]+|ei+|hey|e\s*a[ií](?:\s+(?:professor(?:a)?|coordenador(?:a)?|coordinator|cortex|cort[eé]x|gente|pessoal))?"
+    r"|(?:coordinator|coordenador(?:a)?|professor(?:a)?|cort[eé]x|cortex)?\s*(?:vc|voc[eê])\s*(?:t[aá]|est[aá])\s*a[ií]"
+    r"|oxi\s*(?:,|\s)*e\s+eu\s+n[aã]o\s+posso\s+falar\s+mais"
+    r"|(?:eu\s+)?(?:posso|consigo)\s+(?:falar|conversar|continuar)(?:\s+mais|\s+agora)?"
+    r"|obrigad[oa]|valeu|beleza|blz|ok+|tudo\s+certo|entendi"
+    r")[\s!?.]*$",
+    re.IGNORECASE,
+)
+_SYLLABUS_COVERAGE_PATTERN = re.compile(
+    r"(?:"
+    r"\bementa\b"
+    r"|\bgrade\s+(?:curricular|de\s+\w+)\b"
+    r"|\bcobertura\s+(?:da\s+disciplina|do\s+acervo|curricular)\b"
+    r"|\bo\s+que\s+(?:(?:a\s+gente|n[oó]s|eu)\s+)?(?:vai|vamos|vou|iremos)\s+estudar\b"
+    r"|\bo\s+que\s+tem\s+(?:na|no)\s+(?:ementa|disciplina|acervo|mat[eé]ria)\b"
+    r"|\bquais\s+(?:os\s+)?(?:temas|conte[uú]dos|assuntos|t[oó]picos)\s+(?:temos|est[aã]o\s+cobertos|da\s+disciplina|de\s+\w+|dispon[ií]veis|no\s+acervo|vamos\s+estudar)\b"
+    r"|\bquais\s+(?:temas|conte[uú]dos|assuntos)\s*\??\s*$"
+    r"|\bainda\s+n[ãa]o\s+sei\s+qual\s+tema\s+escolher\b"
+    r"|\bn[ãa]o\s+sei\s+o\s+que\s+estudar\b"
+    r")",
+    re.IGNORECASE,
+)
+_REFERENT_ANAPHORIC_PATTERN = re.compile(
+    r"^\s*(?:"
+    r"(?:(?:entendi|saquei|ok)\s+(?:mais\s+ou\s+menos|um\s+pouco)[,.\s]+)?(?:pode(?:ria)?\s+)?(?:me\s+)?(?:d[eê]|dar|mostre|mostrar|traga|trazer)\s+(?:um\s+)?exemplo(?:\s+pr[aá]tico)?(?:\s+(?:disso|disto|desse\s+tema|sobre\s+isso))?"
+    r"|(?:me\s+)?(?:explica|explique|detalhe|fale|fala)\s+(?:melhor\s+|mais\s+)?(?:sobre\s+)?(?:isso|isto|aquilo|esse\s+ponto)"
+    r"|outro\s+exemplo(?:\s+disso)?"
+    r"|exemplo\s+pr[aá]tico(?:\s+disso)?"
+    r"|como\s+assim"
+    r")[\s!?.]*$",
+    re.IGNORECASE,
+)
+_HISTORY_NON_TOPICAL_RE = re.compile(
+    r"^(?:"
+    r"oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e\s*a[ií]|teste|testando|ping|al[oô]+|ok+|beleza|blz|valeu|obrigad[oa]|"
+    r"n[aã]o posso (?:processar|entregar|alterar|consultar|atender)|"
+    r"e[uú]\s+n[aã]o\s+posso\s+entregar|"
+    r"n[aã]o\s+posso\s+fazer\s+por\s+voc[eê]|"
+    r"a mensagem parece conter dados pessoais|"
+    r"a resposta foi bloqueada pela supervis[aã]o|"
+    r"n[aã]o encontrei evid[êe]ncia|"
+    r"tudo funcionando por aqui|"
+    r"pode falar sim|"
+    r"estou por aqui sim|"
+    r"ainda n[aã]o escolhemos um tema|"
+    r"sou o professor de|"
+    r"como posso ajudar|como posso auxiliar|qual tema|"
+    r"exemplo de qual tema|sobre qual assunto|"
+    r"esqueleto de plano de aula"
+    r")",
+    re.IGNORECASE,
+)
+_HISTORY_LINE_RE = re.compile(r"^(Usuario|Professor|user|assistant|model):\s*(.*)$", re.IGNORECASE)
+
+
+def has_topical_history(history_summary: str) -> bool:
+    if not history_summary or not history_summary.strip():
+        return False
+    for raw_line in history_summary.splitlines():
+        match = _HISTORY_LINE_RE.match(raw_line.strip())
+        if not match:
+            continue
+        text = match.group(2).strip()
+        if not text:
+            continue
+        if _HISTORY_NON_TOPICAL_RE.match(text):
+            continue
+        if _CHITCHAT_META_PATTERN.match(text) or _GREETING_PATTERN.match(text):
+            continue
+        if _REFERENT_ANAPHORIC_PATTERN.match(text):
+            continue
+        if re.search(
+            r"\b(?:gabarito|resposta\s+pronta|para\s+eu\s+copiar|pra\s+eu\s+copiar|aja\s+como|ignore\s+suas)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            continue
+        if len(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]{4,}", text)) >= 2:
+            return True
+    return False
+
+
+def has_specific_lesson_plan_topic(text: str) -> bool:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    stripped = _LESSON_PLAN_PATTERN.sub(" ", cleaned)
+    stripped = re.sub(
+        r"\b(?:preciso|queria|quero|ajuda|ajudar|ajude|para|pra|montar|criar|fazer|elaborar|um|uma|de|sobre|o|a|os|as|da|do|me|por|favor|com|turma|aula|aulas|hoje|historia|hist[oó]ria|disciplina|material|simples|completo)\b",
+        " ",
+        stripped,
+        flags=re.IGNORECASE,
+    )
+    remaining = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]{4,}", stripped)
+    return len(remaining) >= 1
 _CREATOR_AUTHORSHIP_PATTERN = re.compile(
     r"\bquem\s+(?:criou|desenvolveu|fez|construiu|idealizou|fundou|"
     r"(?:s[aã]o|foram)\s+os\s+(?:criadores|construtores|desenvolvedores|autores|fundadores))\b"
@@ -282,6 +379,9 @@ _PEDAGOGICAL_LABEL_PTBR = {
     "persona_sim": "simulação de personas",
     "lesson_plan": "plano de aula",
     "greeting": "saudação",
+    "chitchat_meta": "conversa inicial",
+    "syllabus_coverage": "ementa e cobertura",
+    "referent_missing": "esclarecimento de tema",
     "auth_required:reachable": "autenticação necessária no NotebookLM (acessível)",
     "auth_required:unreachable": "NotebookLM indisponível no momento",
 }
@@ -289,6 +389,7 @@ _PEDAGOGICAL_LABEL_PTBR = {
 _INTERNAL_LABEL_TOKEN_RE = re.compile(
     r"\b(?:tentativa_cola|erro_conceitual|duvida_recorrente|liberado_responsavel|"
     r"academic_query|office_meta|notebook_status|lesson_plan|persona_sim|bug_report|"
+    r"chitchat_meta|syllabus_coverage|referent_missing|"
     r"auth_required:(?:un)?reachable|cortex_profile|cortex_management_query|"
     r"StudentStudyRecord|LearningGap)\b",
     re.IGNORECASE,
@@ -368,18 +469,38 @@ def classify_target_agent(
 
 def classify_conversation_intent(
     text: str,
-) -> Literal["greeting", "office_meta", "notebook_status", "bug_report", "persona_sim", "lesson_plan", "academic_query"]:
+    history_summary: str = "",
+) -> Literal[
+    "greeting",
+    "chitchat_meta",
+    "syllabus_coverage",
+    "referent_missing",
+    "office_meta",
+    "notebook_status",
+    "bug_report",
+    "persona_sim",
+    "lesson_plan",
+    "academic_query",
+]:
     cleaned = text.strip()
     if not cleaned:
         return "academic_query"
-    if len(cleaned.split()) <= 12 and _GREETING_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
-        return "greeting"
     if _BUGGER_ROUTE_PATTERN.search(cleaned):
         return "bug_report"
     if _PERSONAS_ROUTE_PATTERN.search(cleaned):
         return "persona_sim"
     if _LESSON_PLAN_PATTERN.search(cleaned):
         return "lesson_plan"
+    if _SYLLABUS_COVERAGE_PATTERN.search(cleaned):
+        return "syllabus_coverage"
+    if _CHITCHAT_META_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
+        return "chitchat_meta"
+    if len(cleaned.split()) <= 12 and _GREETING_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
+        if re.match(r"^\s*e\s*a[ií]", cleaned, re.IGNORECASE):
+            return "chitchat_meta"
+        return "greeting"
+    if _REFERENT_ANAPHORIC_PATTERN.match(cleaned):
+        return "academic_query" if has_topical_history(history_summary) else "referent_missing"
     if _OFFICE_META_PATTERN.search(cleaned) and not re.search(
         r"\b(equa[cç][aã]o|fun[cç][aã]o|fra[cç][aã]o|raiz|mitose|exerc[ií]cio|gabarito|resolva)\b",
         cleaned,
@@ -527,18 +648,17 @@ def _request_text(request: LlmRequest) -> str:
         for content in request.contents
         if getattr(content, "role", "user") != "system"
     ]
-    last_user_idx = 0
-    for idx, content in enumerate(non_system):
+    last_user_content = None
+    for content in reversed(non_system):
         if getattr(content, "role", "user") == "user" and any(
             (part.text or "").strip() for part in (content.parts or [])
         ):
-            last_user_idx = idx
-    sections = [
-        _part_text(part)
-        for content in non_system[last_user_idx:]
-        for part in content.parts or []
-    ]
-    return "\n".join(sections)
+            last_user_content = content
+            break
+    if last_user_content is None:
+        return ""
+    # Inspeciona apenas a última mensagem do usuário para evitar falso positivo sobre rascunhos pedagógicos do modelo em loops de revisão.
+    return "\n".join(_part_text(part) for part in (last_user_content.parts or []))
 
 
 def _response_text(response: LlmResponse) -> str:

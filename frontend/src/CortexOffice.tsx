@@ -564,6 +564,7 @@ export default function CortexOffice({
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const chatMessagesRef = useRef<HTMLDivElement>(null);
   const seenIngestRunsRef = useRef<Set<string>>(new Set());
+  const chatHistoryByProfileRef = useRef<{ admin: ChatMessage[]; student: ChatMessage[] }>({ admin: [], student: [] });
   const selectedSubjectRef = useRef(selectedSubjectId);
   selectedSubjectRef.current = selectedSubjectId;
   const classIdRef = useRef(classId);
@@ -625,6 +626,7 @@ export default function CortexOffice({
     setRuns([]);
     setSelectedRunId('');
     setSelectedSeed(seedOptions[0].id);
+    chatHistoryByProfileRef.current = { admin: [], student: [] };
     setChatMessages([]);
     setChatPrompt('');
     setAgentLatencies({});
@@ -675,6 +677,7 @@ export default function CortexOffice({
     setSelectedRoom('reception');
     setHudTab('chat');
     setChatTargetAgent(null);
+    chatHistoryByProfileRef.current = { admin: [], student: [] };
     setChatMessages([]);
     setChatPrompt('');
     setPendingIntentHint(null);
@@ -1414,7 +1417,28 @@ export default function CortexOffice({
           <select
             id="office-profile-mode"
             value={simulateStudent ? 'student' : 'admin'}
-            onChange={event => setSimulateStudent(event.target.value === 'student')}
+            onChange={event => {
+              const nextStudent = event.target.value === 'student';
+              const currentKey = simulateStudent ? 'student' : 'admin';
+              const nextKey = nextStudent ? 'student' : 'admin';
+              if (currentKey === nextKey) return;
+              chatHistoryByProfileRef.current[currentKey] = chatMessages;
+              setSimulateStudent(nextStudent);
+              setChatMessages(chatHistoryByProfileRef.current[nextKey] || []);
+              setChatPrompt('');
+              setChatTargetAgent(null);
+              setSelectedAgentId('coordinator');
+              setSelectedRoom('reception');
+              setTargetSelectedAfterTurn(false);
+              setPendingIntentHint(null);
+              setLastFallbackReason('');
+              setLastTurnUsage(null);
+              setNotice(
+                nextStudent
+                  ? 'Perfil alterado para Simular Aluno — histórico isolado do Modo Admin.'
+                  : 'Perfil alterado para Modo Admin — histórico isolado de Simular Aluno.',
+              );
+            }}
             disabled={chatPending || Boolean(runningSeed)}
             title="Modo Admin (operador/auditor) ou Simular Aluno no próximo turno"
           >

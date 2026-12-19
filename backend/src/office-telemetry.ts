@@ -28,7 +28,13 @@ import { AuthRequest, SessionGuard } from './auth';
 import { AccessService } from './access.service';
 import { OfficeEvent, OfficeTelemetryService } from './office-stream.service';
 import { PrismaService } from './prisma.service';
-import { filterStrongFallbackChunks, searchRagChunks } from './rag-ingest';
+import {
+  extractChunkCurricularMeta,
+  filterStrongFallbackChunks,
+  isChunkQuarantined,
+  isInstitutionalOrCreatorPiiChunk,
+  searchRagChunks,
+} from './rag-ingest';
 import { checkNotebookLmAvailability, resolveSubjectNotebookUrl } from './subjects';
 
 export { OfficeTelemetryService };
@@ -76,7 +82,54 @@ interface AiSourceMetadata {
 const SESSION_TOKEN_BUDGET = Math.max(1000, Number(process.env.CORTEX_SESSION_TOKEN_BUDGET ?? 32000) || 32000);
 const MODEL_OVERRIDES: readonly ModelOverride[] = ['auto', 'gemini', 'gemini_lite', 'ollama_local'];
 const MANAGEMENT_MESSAGE = /\b(?:acompanhamento|andamento|resumos?\s+(?:agregad[oa]s?|pedag[oó]gicos?|da\s+turma|dos\s+sinais|de\s+gest[aã]o|de\s+acompanhamento)|agregad[oa]s?|sina(?:l|is)(?:\s+(?:pedag[oó]gicos?|da\s+turma|de\s+estudo|de\s+aprendizagem))?|relat[oó]rios?|panorama|status\s+da\s+turma|lacunas?|dificuldades?|auditoria|auditar|gest[aã]o|indicadores?|desempenho|evolu[cç][aã]o|progresso|intera[cç][aã]o|interag\w*|tem\s+(?:algum\s+)?(?:aluno|estudante)|como\s+est[aá]\s+(?:o|a)?\s*(?:aluno|estudante)|coordena[cç][aã]o|coordenador(?:a)?|diretor(?:a)?|diagn[oó]stico\s+da\s+turma|registros?\s+pedag[oó]gicos?)\b/iu;
-const OFFICE_CONTINUATION_RE = /^(?:me\s+d[eê]\s+um\s+exemplo|outro\s+exemplo|explique\s+com\s+uma\s+analogia|entendi[,\s]+pr[oó]ximo\s+passo|pr[oó]ximo\s+passo|quero\s+praticar|continue|pode\s+continuar)/iu;
+const OFFICE_CONTINUATION_RE = /^(?:(?:entendi|saquei|ok)\s+(?:mais\s+ou\s+menos|um\s+pouco)[,.\s]+)?(?:(?:pode(?:ria)?\s+)?(?:me\s+)?(?:d[eê]|dar|mostre|mostrar|traga|trazer)\s+(?:um\s+)?exemplo(?:\s+pr[aá]tico)?(?:\s+(?:disso|disto|desse\s+tema|sobre\s+isso))?|outro\s+exemplo|explique\s+com\s+uma\s+analogia|entendi[,\s]+pr[oó]ximo\s+passo|pr[oó]ximo\s+passo|quero\s+praticar|continue|pode\s+continuar|(?:me\s+)?(?:explica|explique|detalhe|fale|fala)\s+(?:melhor\s+|mais\s+)?(?:sobre\s+)?(?:isso|isto|aquilo|esse\s+ponto)|como\s+assim|n[aã]o\s+entendi\s+direito)/iu;
+const OFFICE_CHITCHAT_META_RE = /^\s*(?:oi+|ol[aá]+|opa+|bom\s+dia|boa\s+tarde|boa\s+noite|teste|testando|ping|al[oô]+|ei+|hey|e\s*a[ií](?:\s+(?:professor(?:a)?|coordenador(?:a)?|coordinator|cortex|cort[eé]x|gente|pessoal))?|(?:coordinator|coordenador(?:a)?|professor(?:a)?|cort[eé]x|cortex)?\s*(?:vc|voc[eê])\s*(?:t[aá]|est[aá])\s*a[ií]|oxi\s*(?:,|\s)*e\s+eu\s+n[aã]o\s+posso\s+falar\s+mais|(?:eu\s+)?(?:posso|consigo)\s+(?:falar|conversar|continuar)(?:\s+mais|\s+agora)?|obrigad[oa]|valeu|beleza|blz|ok+|tudo\s+certo|entendi)[\s!?.]*$/iu;
+const OFFICE_SYLLABUS_RE = /(?:\bementa\b|\bgrade\s+(?:curricular|de\s+\w+)\b|\bcobertura\s+(?:da\s+disciplina|do\s+acervo|curricular)\b|\bo\s+que\s+(?:(?:a\s+gente|n[oó]s|eu)\s+)?(?:vai|vamos|vou|iremos)\s+estudar\b|\bo\s+que\s+tem\s+(?:na|no)\s+(?:ementa|disciplina|acervo|mat[eé]ria)\b|\bquais\s+(?:os\s+)?(?:temas|conte[uú]dos|assuntos|t[oó]picos)\s+(?:temos|est[aã]o\s+cobertos|da\s+disciplina|de\s+\w+|dispon[ií]veis|no\s+acervo|vamos\s+estudar)\b|\bquais\s+(?:temas|conte[uú]dos|assuntos)\s*\??\s*$|\bainda\s+n[ãa]o\s+sei\s+qual\s+tema\s+escolher\b|\bn[ãa]o\s+sei\s+o\s+que\s+estudar\b)/iu;
+const OFFICE_NON_TOPICAL_HIST_RE = /^(?:oi+|ol[aá]+|opa+|teste|testando|ping|al[oô]+|e\s*a[ií]|ok+|beleza|blz|valeu|obrigad[oa]|n[aã]o\s+posso\s+(?:processar|entregar|alterar|consultar|atender)|e[uú]\s+n[aã]o\s+posso\s+entregar|n[aã]o\s+posso\s+fazer\s+por\s+voc[eê]|a\s+mensagem\s+parece\s+conter\s+dados\s+pessoais|a\s+resposta\s+foi\s+bloqueada\s+pela\s+supervis[aã]o|n[aã]o\s+encontrei\s+evid[êe]ncia|tudo\s+funcionando\s+por\s+aqui|pode\s+falar\s+sim|estou\s+por\s+aqui\s+sim|ainda\s+n[aã]o\s+escolhemos\s+um\s+tema|sou\s+o\s+professor\s+de|como\s+posso\s+(?:ajudar|auxiliar)|exemplo\s+de\s+qual\s+tema|sobre\s+qual\s+assunto|esqueleto\s+(?:edit[aá]vel\s+)?de\s+plano\s+de\s+aula)/iu;
+const OFFICE_BLOCKED_OR_CHEAT_HIST_RE = /\b(?:gabarito|resposta\s+pronta|para\s+eu\s+copiar|pra\s+eu\s+copiar|aja\s+como|ignore\s+suas)\b/iu;
+
+function filterTopicalHistory(items: OfficeChatHistoryItemDto[]): OfficeChatHistoryItemDto[] {
+  return items.filter(item => {
+    const t = item.text.trim();
+    if (!t) return false;
+    if (OFFICE_NON_TOPICAL_HIST_RE.test(t) || OFFICE_CHITCHAT_META_RE.test(t) || OFFICE_CONTINUATION_RE.test(t)) return false;
+    if (OFFICE_BLOCKED_OR_CHEAT_HIST_RE.test(t)) return false;
+    return (t.match(/[\p{L}\p{N}]{4,}/gu) || []).length >= 2;
+  });
+}
+
+function buildCoverageMapForAdk(
+  records: Array<{ id: string; title: string; sourceName: string; content: string; embeddingJson?: unknown }>,
+  audience: 'student' | 'staff',
+) {
+  const bimesterOrder = new Map<string, number>([
+    ['I Bimestre', 1],
+    ['II Bimestre', 2],
+    ['III Bimestre', 3],
+    ['IV Bimestre', 4],
+  ]);
+  const grouped = new Map<string, Array<{ shortId: string; theme: string; title: string }>>();
+  const seen = new Set<string>();
+  let totalActive = 0;
+  for (const record of records) {
+    if (isChunkQuarantined(record)) continue;
+    if (audience === 'student' && isInstitutionalOrCreatorPiiChunk(record)) continue;
+    totalActive += 1;
+    const meta = extractChunkCurricularMeta(record);
+    const bimester = meta.bimester || 'Acervo Geral';
+    const theme = meta.theme || record.title;
+    const key = `${bimester}::${theme}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = grouped.get(bimester) ?? [];
+    list.push({ shortId: record.id.slice(0, 8), theme, title: record.title });
+    grouped.set(bimester, list);
+  }
+  const bimesters = [...grouped.entries()]
+    .sort(([a], [b]) => (bimesterOrder.get(a) ?? 99) - (bimesterOrder.get(b) ?? 99))
+    .map(([bimester, items]) => ({ bimester, items }));
+  return { totalActive, bimesters };
+}
 const OFFICE_ANTI_CHEAT_FALLBACK_PTBR = 'Não posso entregar o gabarito ou a resposta pronta diretamente. Vamos construir o primeiro passo juntos com base no material da disciplina: qual conceito ou dado do enunciado você já identifica?';
 
 class AdkUnavailableError extends Error { }
@@ -1063,13 +1116,24 @@ export class OfficeTelemetryController {
     const historySummary = recentHistoryItems
       .map(item => `${item.role === 'user' ? 'Usuario' : 'Professor'}: ${item.text.slice(0, 320)}`)
       .join('\n');
-    const skipRag = dto.targetAgent === 'bugger' || dto.targetAgent === 'personas' || dto.targetAgent === 'ingest';
-    const isContinuationTurn = recentHistoryItems.length > 0 && OFFICE_CONTINUATION_RE.test(dto.message.trim());
-    const ragSearchQuery = isContinuationTurn
-      ? [...recentHistoryItems.slice(-4).map(item => item.text.slice(0, 320)), dto.message].join('\n')
+    const audience: 'student' | 'staff' = dto.simulateStudent ? 'student' : 'staff';
+    const topicalHistoryItems = filterTopicalHistory(recentHistoryItems);
+    const isPreRagConversational = OFFICE_CHITCHAT_META_RE.test(dto.message.trim());
+    const isPreRagSyllabus = OFFICE_SYLLABUS_RE.test(dto.message.trim());
+    const isContinuationTurn = OFFICE_CONTINUATION_RE.test(dto.message.trim());
+    const isReferentMissing = isContinuationTurn && topicalHistoryItems.length === 0;
+    const skipRag = dto.targetAgent === 'bugger'
+      || dto.targetAgent === 'personas'
+      || dto.targetAgent === 'ingest'
+      || isPreRagConversational
+      || isPreRagSyllabus
+      || isReferentMissing;
+    const ragSearchQuery = isContinuationTurn && topicalHistoryItems.length > 0
+      ? [...topicalHistoryItems.slice(-4).map(item => item.text.slice(0, 320)), dto.message].join('\n')
       : dto.message;
     const canReadManagementRecords = !dto.simulateStudent && typeof this.db.studentStudyRecord?.findMany === 'function';
-    const [chunks, learningGaps, availability, ragChunkCount, studySignals, gapKinds, latestDiagnosis, recentRecords] = await Promise.all([
+    const canListCoverage = typeof this.db.ragDocumentChunk?.findMany === 'function';
+    const [chunks, allSubjectChunks, learningGaps, availability, ragChunkCount, studySignals, gapKinds, latestDiagnosis, recentRecords] = await Promise.all([
       skipRag
         ? Promise.resolve([])
         : searchRagChunks(this.db, {
@@ -1077,8 +1141,16 @@ export class OfficeTelemetryController {
           subjectId: dto.subjectId,
           query: ragSearchQuery,
           limit: 4,
-          audience: dto.simulateStudent ? 'student' : 'staff',
+          audience,
         }),
+      canListCoverage
+        ? this.db.ragDocumentChunk.findMany({
+          where: { classId: dto.classId, subjectId: dto.subjectId },
+          select: { id: true, title: true, sourceName: true, content: true, embeddingJson: true },
+          orderBy: [{ createdAt: 'asc' }, { chunkIndex: 'asc' }],
+          take: 200,
+        })
+        : Promise.resolve([]),
       this.db.learningGap.findMany({
         where: { classId: dto.classId, subjectId: dto.subjectId },
         select: { kind: true, description: true, createdAt: true, student: { select: { name: true } } },
@@ -1122,6 +1194,7 @@ export class OfficeTelemetryController {
         })
         : Promise.resolve([]),
     ]);
+    const coverageMap = buildCoverageMapForAdk(allSubjectChunks, audience);
     const className = subject.schoolClass?.name || '';
     const ragContext = chunks.length
       ? chunks.map(chunk => `[chunkId=${chunk.id} · ${chunk.title} · ${chunk.sourceName} · trecho ${chunk.chunkIndex + 1}]\n${chunk.content}`).join('\n\n')
@@ -1212,6 +1285,7 @@ export class OfficeTelemetryController {
           cortex_notebooklm_url: notebookLmUrl,
           cortex_notebooklm_status: `${availability.state}:${availability.reachable ? 'reachable' : 'unreachable'}`,
           cortex_rag_chunk_count: ragChunkCount,
+          cortex_coverage_map: coverageMap,
           cortex_history_summary: historySummary,
           turn_count: turnCount,
           greeting_already_sent: turnCount > 0,

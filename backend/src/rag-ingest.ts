@@ -162,6 +162,10 @@ const PT_STOPWORDS = new Set([
   'disciplina', 'explique', 'explicar', 'entender', 'ajude', 'ajudar',
   'voce', 'pode', 'poderia', 'gostaria', 'fale', 'fonte', 'arquivo',
   'pontos', 'principais', 'conceito', 'acervo', 'segundo', 'texto',
+  'exemplo', 'exemplos', 'pratico', 'pratica', 'teste', 'testando', 'ping',
+  'dar', 'quero', 'queria', 'preciso', 'saber', 'falar', 'dizer',
+  'coisa', 'coisas', 'gente', 'vamos', 'estudar', 'assunto', 'assuntos',
+  'tema', 'temas', 'ementa', 'plano', 'roteiro', 'ajuda', 'explica', 'oi', 'ola',
 ]);
 
 function normalizedWords(value: string) {
@@ -397,7 +401,7 @@ export async function searchRagChunks(
   if (!rawWords.length) return eligibleRecords.slice(0, limit);
   const contentWords = rawWords.filter(word => !PT_STOPWORDS.has(word));
   if (!contentWords.length) return [];
-  const minMatchedWords = contentWords.length >= 3 ? 2 : 1;
+  const minMatchedWords = contentWords.length >= 2 ? 2 : 1;
   const scored = eligibleRecords
     .filter(record => countMatchedQueryWords(record, contentWords) >= minMatchedWords)
     .map(record => ({ record, score: scoreChunkRelevance(record, input.query || '') }))
