@@ -1427,6 +1427,7 @@ export default function CortexOffice({
               setChatMessages(chatHistoryByProfileRef.current[nextKey] || []);
               setChatPrompt('');
               setChatTargetAgent(null);
+              setSelectedAgentId('coordinator');
               setTargetSelectedAfterTurn(false);
               setPendingIntentHint(null);
               setLastFallbackReason('');
