@@ -125,7 +125,13 @@ async def _evaluate(
             "office_trace": state.get("office_trace", []),
         }
 
-    intent = classify_conversation_intent(seed.query)
+    raw_history = fixture.get("history")
+    history_summary = "\n".join(
+        f"{item.get('role')}: {item.get('text')}"
+        for item in raw_history
+        if isinstance(item, dict)
+    ) if isinstance(raw_history, list) else ""
+    intent = classify_conversation_intent(seed.query, history_summary)
     state["conversation_intent"] = intent
     record_office_trace(state, "reception", "ROUTED", f"ala1_flow:{intent}")
 
@@ -140,6 +146,7 @@ async def _evaluate(
     evidence_ids = list(fixture.get("verified_chunk_ids", []))
     review_state = {
         "cortex_query": seed.query,
+        "cortex_history_summary": history_summary,
         "conversation_intent": intent,
         "professor_draft": draft,
         "verified_chunk_ids": evidence_ids,

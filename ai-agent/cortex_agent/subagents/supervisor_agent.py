@@ -14,6 +14,7 @@ from ..callbacks.security_callbacks import (
     contains_pii,
     has_foreign_language_drift,
     has_raw_latex_delimiters,
+    has_topical_history,
     record_office_trace,
     sanitize_math_delimiters,
     strip_internal_classification_labels,
@@ -855,9 +856,33 @@ def _feedback_for_revision(
         return "Você informou ausência no acervo: remova todos os marcadores [id] da resposta."
     if reason == "missing_citation" and available_ids:
         return f"Inclua a citação exata [{available_ids[0]}] no parágrafo fundamentado no acervo."
+    if reason == "invented_memory":
+        return (
+            "Não há tema anterior válido na conversa atual: não diga 'como conversamos', 'estávamos explorando' "
+            "nem 'esses povos'. Peça ao usuário que informe qual tema da disciplina quer estudar e não inclua citações [id]."
+        )
     if reason == "missing_evidence_disclosure":
         return "Declare educadamente que não encontrou evidência no acervo desta disciplina e sugira o NotebookLM oficial."
     return "Reescreva a orientação pedagógica de forma clara, segura e objetiva."
+
+
+_INVENTED_MEMORY_RE = re.compile(
+    r"(?:\bcomo\s+(?:conversamos|vimos|falamos|discutimos|exploramos)(?:\s+anteriormente|\s+antes|\s+acima)?\b"
+    r"|\bcomo\s+est[aá]vamos\s+(?:explorando|vendo|estudando|falando|conversando)\b"
+    r"|\bvamos\s+continuar\s+(?:com\s+)?(?:o\s+exemplo|falando|explorando|vendo|estudando)\b"
+    r"|\bnossa\s+pr[oó]xima\s+etapa\b"
+    r"|\besses\s+povos\b"
+    r"|\bcomo\s+voc[eê]\s+pediu\s+um\s+exemplo\s+e\s+est[aá]vamos\b)",
+    re.IGNORECASE,
+)
+
+
+def detect_invented_memory(draft: str, history_summary: str) -> bool:
+    if not draft:
+        return False
+    if has_topical_history(history_summary or ""):
+        return False
+    return bool(_INVENTED_MEMORY_RE.search(draft))
 
 
 def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
@@ -914,6 +939,9 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     elif has_total_abstention:
         return ("APPROVED", "checks_passed")
     else:
+        history_summary = str(state.get("cortex_history_summary", "") or "")
+        if detect_invented_memory(draft, history_summary):
+            return ("REVISION_REQUIRED", "invented_memory")
         factual_issue = detect_factual_drift(draft, state.get("verified_acervo_chunks", []), query, intent=intent)
         if factual_issue:
             return ("REVISION_REQUIRED", factual_issue)
@@ -1164,6 +1192,26 @@ class DeterministicSupervisorAgent(BaseAgent):
                         )
                 state["professor_draft"] = draft
                 verdict, reason = "APPROVED", "checks_passed_with_disclosure"
+        elif verdict == "REVISION_REQUIRED" and reason == "invented_memory":
+            subject_label = str(state.get("cortex_subject_name", "") or "esta disciplina").strip()
+            coverage = state.get("cortex_coverage_map")
+            themes: list[str] = []
+            if isinstance(coverage, dict):
+                for entry in coverage.get("bimesters") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    for item in entry.get("items") or []:
+                        if isinstance(item, dict):
+                            label = str(item.get("theme") or item.get("title") or "").strip()
+                            if label and label not in themes:
+                                themes.append(label)
+            opts = f" Opções da ementa atual: {'; '.join(themes[:4])}." if themes else ""
+            draft = (
+                f"Ainda não escolhemos um tema anterior nesta conversa de {subject_label}. "
+                f"Sobre qual assunto você quer ver um exemplo ou explicação?{opts}"
+            )
+            state["professor_draft"] = draft
+            verdict, reason = "APPROVED", "rewrote_invented_memory"
         elif verdict == "REVISION_REQUIRED" and reason == "pii_in_draft":
             blocked_text = (
                 "A resposta foi bloqueada pela supervisão porque continha dados pessoais ou informações de contato "

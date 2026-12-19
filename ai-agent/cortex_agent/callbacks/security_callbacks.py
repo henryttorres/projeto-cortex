@@ -236,7 +236,7 @@ _HISTORY_NON_TOPICAL_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
-_HISTORY_LINE_RE = re.compile(r"^(Usuario|Professor):\s*(.*)$")
+_HISTORY_LINE_RE = re.compile(r"^(Usuario|Professor|user|assistant|model):\s*(.*)$", re.IGNORECASE)
 
 
 def has_topical_history(history_summary: str) -> bool:
@@ -638,18 +638,17 @@ def _request_text(request: LlmRequest) -> str:
         for content in request.contents
         if getattr(content, "role", "user") != "system"
     ]
-    last_user_idx = 0
-    for idx, content in enumerate(non_system):
+    last_user_content = None
+    for content in reversed(non_system):
         if getattr(content, "role", "user") == "user" and any(
             (part.text or "").strip() for part in (content.parts or [])
         ):
-            last_user_idx = idx
-    sections = [
-        _part_text(part)
-        for content in non_system[last_user_idx:]
-        for part in content.parts or []
-    ]
-    return "\n".join(sections)
+            last_user_content = content
+            break
+    if last_user_content is None:
+        return ""
+    # Inspeciona apenas a última mensagem do usuário para evitar falso positivo sobre rascunhos pedagógicos do modelo em loops de revisão.
+    return "\n".join(_part_text(part) for part in (last_user_content.parts or []))
 
 
 def _response_text(response: LlmResponse) -> str:
