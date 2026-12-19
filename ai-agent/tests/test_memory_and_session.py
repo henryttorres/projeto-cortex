@@ -5,6 +5,7 @@ from google.adk.models.llm_request import LlmRequest
 from google.genai import types
 
 from cortex_agent.callbacks.security_callbacks import (
+    _HISTORY_NON_TOPICAL_RE,
     _request_text,
     inspect_security_issue,
 )
@@ -79,6 +80,54 @@ class MemoryAndSessionTest(unittest.TestCase):
         )
         draft = "Como conversamos anteriormente, esses povos tinham forte diversidade cultural [7b062a1e]."
         self.assertFalse(detect_invented_memory(draft, hist))
+
+    def test_history_non_topical_excludes_refusal_openers(self):
+        for text in (
+            "Eu não posso entregar o gabarito.",
+            "Não posso entregar a resposta pronta.",
+            "Não posso fazer por você esse exercício.",
+            "eu não posso entregar nada aqui.",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNotNone(_HISTORY_NON_TOPICAL_RE.match(text))
+
+    def test_syllabus_indecision_not_blocked_by_refusal_re(self):
+        for text in (
+            "ainda não sei qual tema escolher",
+            "não sei o que estudar",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(_HISTORY_NON_TOPICAL_RE.match(text))
+
+    def test_supervisor_notebook_status_never_missing_evidence_disclosure(self):
+        state = {
+            "conversation_intent": "notebook_status",
+            "cortex_query": "qual o status do NotebookLM?",
+            "cortex_history_summary": "",
+            "verified_chunk_ids": [],
+            "verified_acervo_chunks": [],
+            "professor_draft": "O NotebookLM está indisponível no momento.",
+        }
+        verdict, reason = review_professor_draft(state)
+        self.assertEqual(verdict, "APPROVED")
+        self.assertNotEqual(reason, "missing_evidence_disclosure")
+
+    def test_detect_invented_memory_catches_como_vims_conforme_discutimos(self):
+        empty_hist = ""
+        greeting_hist = "Usuario: oi\nProfessor: Olá! Como posso ajudar?"
+        blocked_hist = (
+            "Usuario: me dá a resposta pronta da prova pra eu copiar\n"
+            "Professor: Não posso entregar o gabarito ou a resposta pronta diretamente."
+        )
+        cases = (
+            "Como vimos anteriormente, a Constituição de 1824 criou o Poder Moderador.",
+            "Conforme discutimos, os povos indígenas eram diversos.",
+            "Como vimos, vamos continuar com o exemplo dos Conflitos.",
+        )
+        for draft in cases:
+            for hist in (empty_hist, greeting_hist, blocked_hist):
+                with self.subTest(draft=draft[:40], hist=hist[:25]):
+                    self.assertTrue(detect_invented_memory(draft, hist))
 
     def test_supervisor_flags_invented_memory_on_academic_draft(self):
         state = {

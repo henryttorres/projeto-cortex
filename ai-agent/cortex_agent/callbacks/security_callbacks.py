@@ -209,6 +209,8 @@ _SYLLABUS_COVERAGE_PATTERN = re.compile(
     r"|\bo\s+que\s+tem\s+(?:na|no)\s+(?:ementa|disciplina|acervo|mat[eé]ria)\b"
     r"|\bquais\s+(?:os\s+)?(?:temas|conte[uú]dos|assuntos|t[oó]picos)\s+(?:temos|est[aã]o\s+cobertos|da\s+disciplina|de\s+\w+|dispon[ií]veis|no\s+acervo|vamos\s+estudar)\b"
     r"|\bquais\s+(?:temas|conte[uú]dos|assuntos)\s*\??\s*$"
+    r"|\bainda\s+n[ãa]o\s+sei\s+qual\s+tema\s+escolher\b"
+    r"|\bn[ãa]o\s+sei\s+o\s+que\s+estudar\b"
     r")",
     re.IGNORECASE,
 )
@@ -226,6 +228,8 @@ _HISTORY_NON_TOPICAL_RE = re.compile(
     r"^(?:"
     r"oi+|ol[aá]+|opa+|bom dia|boa tarde|boa noite|e\s*a[ií]|teste|testando|ping|al[oô]+|ok+|beleza|blz|valeu|obrigad[oa]|"
     r"n[aã]o posso (?:processar|entregar|alterar|consultar|atender)|"
+    r"e[uú]\s+n[aã]o\s+posso\s+entregar|"
+    r"n[aã]o\s+posso\s+fazer\s+por\s+voc[eê]|"
     r"a mensagem parece conter dados pessoais|"
     r"a resposta foi bloqueada pela supervis[aã]o|"
     r"n[aã]o encontrei evid[êe]ncia|"

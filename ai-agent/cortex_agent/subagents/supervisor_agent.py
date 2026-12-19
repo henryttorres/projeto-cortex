@@ -868,6 +868,7 @@ def _feedback_for_revision(
 
 _INVENTED_MEMORY_RE = re.compile(
     r"(?:\bcomo\s+(?:conversamos|vimos|falamos|discutimos|exploramos)(?:\s+anteriormente|\s+antes|\s+acima)?\b"
+    r"|\bconforme\s+(?:discutimos|conversamos|vimos|exploramos)\b"
     r"|\bcomo\s+est[aá]vamos\s+(?:explorando|vendo|estudando|falando|conversando)\b"
     r"|\bvamos\s+continuar\s+(?:com\s+)?(?:o\s+exemplo|falando|explorando|vendo|estudando)\b"
     r"|\bnossa\s+pr[oó]xima\s+etapa\b"

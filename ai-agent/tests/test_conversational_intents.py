@@ -42,6 +42,18 @@ class ConversationalIntentsTest(unittest.TestCase):
             "lesson_plan",
         )
 
+    def test_syllabus_coverage_indecision_theme(self):
+        for text in (
+            "ainda não sei qual tema escolher",
+            "ainda nao sei qual tema escolher",
+            "não sei o que estudar",
+            "nao sei o que estudar",
+            "Não sei o que estudar",
+            "AINDA NÃO SEI QUAL TEMA ESCOLHER",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(classify_conversation_intent(text), "syllabus_coverage")
+
     def test_referent_missing_without_topical_history(self):
         empty_hist = ""
         greeting_hist = "Usuario: oi\nProfessor: Olá! Como posso ajudar?"
