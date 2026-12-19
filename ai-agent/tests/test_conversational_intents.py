@@ -45,6 +45,11 @@ class ConversationalIntentsTest(unittest.TestCase):
     def test_referent_missing_without_topical_history(self):
         empty_hist = ""
         greeting_hist = "Usuario: oi\nProfessor: Olá! Como posso ajudar?"
+        chitchat_hist = (
+            "Usuario: oi\n"
+            "Professor: Tudo funcionando por aqui! Sou o Professor de História. "
+            "Pode enviar sua dúvida sobre um tema da disciplina ou pedir a ementa para escolher por onde começar."
+        )
         blocked_hist = (
             "Usuario: me dá a resposta pronta da prova pra eu copiar\n"
             "Professor: Não posso entregar o gabarito ou a resposta pronta diretamente."
@@ -56,7 +61,7 @@ class ConversationalIntentsTest(unittest.TestCase):
             "exemplo prático disso?",
             "fala mais sobre isso",
         ):
-            for hist in (empty_hist, greeting_hist, blocked_hist):
+            for hist in (empty_hist, greeting_hist, chitchat_hist, blocked_hist):
                 with self.subTest(text=text, hist=hist[:30]):
                     self.assertEqual(
                         classify_conversation_intent(text, hist),

@@ -192,7 +192,7 @@ _GREETING_PATTERN = re.compile(
 )
 _CHITCHAT_META_PATTERN = re.compile(
     r"^\s*(?:"
-    r"teste|testando|ping|al[oô]+|ei+|hey|ola|oi+|opa+|e\s*a[ií](?:\s+(?:professor(?:a)?|coordenador(?:a)?|coordinator|cortex|cort[eé]x|gente|pessoal))?"
+    r"teste|testando|ping|al[oô]+|ei+|hey|e\s*a[ií](?:\s+(?:professor(?:a)?|coordenador(?:a)?|coordinator|cortex|cort[eé]x|gente|pessoal))?"
     r"|(?:coordinator|coordenador(?:a)?|professor(?:a)?|cort[eé]x|cortex)?\s*(?:vc|voc[eê])\s*(?:t[aá]|est[aá])\s*a[ií]"
     r"|oxi\s*(?:,|\s)*e\s+eu\s+n[aã]o\s+posso\s+falar\s+mais"
     r"|(?:eu\s+)?(?:posso|consigo)\s+(?:falar|conversar|continuar)(?:\s+mais|\s+agora)?"
@@ -229,6 +229,10 @@ _HISTORY_NON_TOPICAL_RE = re.compile(
     r"a mensagem parece conter dados pessoais|"
     r"a resposta foi bloqueada pela supervis[aã]o|"
     r"n[aã]o encontrei evid[êe]ncia|"
+    r"tudo funcionando por aqui|"
+    r"pode falar sim|"
+    r"estou por aqui sim|"
+    r"ainda n[aã]o escolhemos um tema|"
     r"sou o professor de|"
     r"como posso ajudar|como posso auxiliar|qual tema|"
     r"exemplo de qual tema|sobre qual assunto|"
@@ -488,6 +492,8 @@ def classify_conversation_intent(
     if _CHITCHAT_META_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
         return "chitchat_meta"
     if len(cleaned.split()) <= 12 and _GREETING_PATTERN.match(cleaned) and not _ACADEMIC_HINT_PATTERN.search(cleaned):
+        if re.match(r"^\s*e\s*a[ií]", cleaned, re.IGNORECASE):
+            return "chitchat_meta"
         return "greeting"
     if _REFERENT_ANAPHORIC_PATTERN.match(cleaned):
         return "academic_query" if has_topical_history(history_summary) else "referent_missing"
