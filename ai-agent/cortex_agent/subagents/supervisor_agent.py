@@ -939,12 +939,12 @@ def review_professor_draft(state: Mapping[str, Any]) -> tuple[str, str]:
     elif has_total_abstention:
         return ("APPROVED", "checks_passed")
     else:
-        history_summary = str(state.get("cortex_history_summary", "") or "")
-        if detect_invented_memory(draft, history_summary):
-            return ("REVISION_REQUIRED", "invented_memory")
         factual_issue = detect_factual_drift(draft, state.get("verified_acervo_chunks", []), query, intent=intent)
         if factual_issue:
             return ("REVISION_REQUIRED", factual_issue)
+        history_summary = str(state.get("cortex_history_summary", "") or "")
+        if detect_invented_memory(draft, history_summary):
+            return ("REVISION_REQUIRED", "invented_memory")
         if available_ids and not citations:
             return ("REVISION_REQUIRED", "missing_citation")
         if not available_ids:
