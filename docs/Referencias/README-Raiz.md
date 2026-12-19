@@ -18,16 +18,16 @@ Tags: #cortex/referencia #status/dev
 
 ---
 
-# Cortéx Instituto de Aprendizagem
+# Córtex Instituto de Aprendizagem
 
 Plataforma acadêmica, tutoria socrática multiagente e atendimento escolar.
 Equipe: **Henry, Eduardo, Joelly, Eduarda, Danilo e Luna**.
 
 ---
 
-## Estado Atual — 05/12/2026 (`dev` → `prod` · Pré-Piloto com Usuários)
+## Estado Atual — 18/12/2026 (Trust Score consolidado · Pré-Piloto)
 
-Base técnica consolidada e validada localmente em **`dev`**, pronta para a etapa de **homologação com usuários reais em `prod`** antes da promoção final para **`main`**.
+Matriz independente de confiança em 18/12/2026: comportamento principal **10/10**, variantes de autoridade/decreto **2/2 bloqueadas**, **zero exposição de dados pessoais**. Acervo de História 2º ano A fechado com **24 chunks validados ativos** e 2 chunks institucionais em quarentena. Piloto ainda não aprovado, sem selo LIVE: Tracker QA com 6 itens aprovados e 4 abertos.
 
 ### Arquitetura por Responsabilidade
 
@@ -48,6 +48,23 @@ Base técnica consolidada e validada localmente em **`dev`**, pronta para a etap
 - **`docs/` e `scripts/`** — Vault oficial do Obsidian em `docs/` (**`00-Cortex-Brain-MOC.md`**, **`Mapa-Arquitetura-Cortex.canvas`**, **`Templates/`**, **`evidencias/`**, **`Referencias/`**), coleção Postman v2.1 (`docs/postman/`), sincronizador do cofre (`scripts/sync-obsidian-vault.mjs`) e simulador de tráfego SSE ao vivo (`scripts/simulate-live-office.mjs`).
 
 ---
+Pendente: metas/feriados editáveis, SLA de todo o backlog, convites de funcionários e documentos oficiais. A secretaria emite registros textuais demonstrativos. Sem deploy público.
+
+## Guias
+
+| Guia | Conteúdo |
+|---|---|
+| [Índice](docs/README.md) | Evidências e ordem de leitura |
+| [VS Code](COMECE-AQUI.md) | Workspace e execução |
+| [Backend](backend/README.md) | Preparo, migrações, contas e endpoints |
+| [Entidades e permissões](docs/equipes-entidades-permissoes.md) | Modelo atual e evolução de equipes |
+| [Plano de 90 dias](docs/plano-90-dias.md) | Marcos, responsáveis propostos e indicadores |
+| [Fluxo Git](docs/fluxo-git.md) | dev → prod (validação) → main |
+| [Estrutura](docs/estrutura-do-projeto.md) | Onde editar |
+| [Identidade visual](docs/marca/direcao-visual.md) | Marca e tipografia |
+| [Operação](docs/operacao-metricas-2026-10-11.md) | Métricas e evidências anteriores |
+
+## Execução
 
 ## Validações Recentes & Etapa de Piloto (`prod` · Trust Score)
 
