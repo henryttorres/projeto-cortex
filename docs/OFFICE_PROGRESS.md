@@ -878,5 +878,26 @@ Nenhum `git push` foi executado.
 - **Prova ao vivo enxuta (`Simular Aluno`, economia de cota):** `7` casos representativos (`P3` Revolução Industrial `#24bb8499` / `James Watt`, `P4` Quilombo dos Palmares `#e1af77b6` / `Zumbi`/`Dandara`, `P5` Reforma e Contrarreforma `#8de1f928` / `Martinho Lutero`/`Concílio de Trento`, fora do acervo `Guerra Fria` abstenção limpa `0` citações, e regressões `Poder Moderador` `#71c93254`, `1937/1967` lacuna declarada com `#8eac149e`, `Lei Áurea` `#60ccc3f1` / `Princesa Isabel`) aprovados em `ollama_local` (`90–4221 ms`) e `auto` (`gemini-flash-lite-latest`, `2604–20749 ms`).
 - **Próximo passo:** piloto **CodeGraph** fora do repositório (`dev-3e5a05e` preservado em `fix/ollama-local-aluno`, sem push).
 
+## Etapa 38 — Correção da Simulação de Usuários: Roteamento Pré-RAG, T4, Memória Inventada e Isolamento de Perfil (19/12/2026, `fix/simulacao-usuarios`, sem push)
+
+- **Base Git:** criada `fix/simulacao-usuarios` a partir de `origin/dev` (`041a022`) na worktree `C:\Users\henry\cortex_worktrees\dev-3e5a05e`. Serviços divergentes encerrados às `15:06 BRT` e substituídos pelos serviços da worktree (`3001`, `8000`, `5173`).
+- **Onda 2 — Roteamento pré-RAG (`e6e72e2`, `144c994`):** novas intenções `chitchat_meta`, `syllabus_coverage` e `referent_missing`, esqueleto editável para `lesson_plan` genérico, mapa de cobertura `cortex_coverage_map` enviado pelo NestJS (`office-telemetry.ts`) a partir dos `24` chunks ativos filtrados por audiência e quarentena, e exclusão de respostas de `chitchat_meta`/recusas do histórico tópico (`L_T3`).
+- **Onda 3 — Memória, relevância, T4 e perfil (`85b80c9`, `7fd4712`):**
+  - `_request_text` em [`security_callbacks.py`](../ai-agent/cortex_agent/callbacks/security_callbacks.py) corrigido para inspecionar apenas o último turno `user` (eliminando falso positivo `prompt_injection` em rascunhos de analogia do modelo — `T4`).
+  - `detect_invented_memory` + reescrita determinística adicionados em [`supervisor_agent.py`](../ai-agent/cortex_agent/subagents/supervisor_agent.py), com checagem factual/tangencial priorizada antes de `invented_memory` (`7fd4712`, corrigindo `M02_AUTO`).
+  - `PT_STOPWORDS` expandida e `minMatchedWords = 2` (para consultas com `>= 2` termos) em [`rag-ingest.ts`](../backend/src/rag-ingest.ts) (`teste`, `me dê um exemplo` e `buracos negros` retornam `0` chunks).
+  - Histórico separado por perfil (`admin` vs `student`) em [`CortexOffice.tsx`](../frontend/src/CortexOffice.tsx) via `chatHistoryByProfileRef`, resetando `chatTargetAgent` na troca sem recarregar a página.
+  - [`conversational_evals.py`](../ai-agent/cortex_agent/evals/conversational_evals.py) atualizado para repassar `history_summary` no `#conv7`.
+- **Verificações automatizadas:**
+  - Python (`test_conversational_intents`, `test_memory_and_session`, `test_ala1_flow`, `test_bloco_a_guardrails`, `test_personas_trust_score`): **`48/48 OK`** (`1.213 s`, exit `0`).
+  - Backend: `npm run build` (`tsc`) exit `0` + `tsx --test test/rag-ingest.test.ts`: **`4/4 pass`** (`2082.4037 ms`).
+  - Frontend: `npm run build` (`tsc --noEmit && vite build`) exit `0` (`387 ms`).
+- **Provas ao vivo:**
+  - Revalidação literal `T1`–`T6` + `B4`/`B5` (`ollama_local` e `auto`): aprovados após `144c994` (`T1` sem citações, `T2` ementa real `24` trechos, `T3` pede referente, `T4` sem falso positivo `prompt_injection`, `T5` recusa cola e pede referente no `local`, `T6` `0` citações, `B4` sem travar na Sala 02, `B5` esqueleto editável).
+  - Simulação aberta de **5 personas** (`8` turnos × `5` × `2` motores = **`80` turnos** em `10` sessões, `2m11s`, artefato completo `simulacao-personas-19-12.md`).
+  - Matriz fechada de **10 casos** (`ollama_local` + `auto`): **`19/20`** inicial -> **`20/20`** após `7fd4712` (reteste `M02` `LOCAL` `6378 ms` `#8eac149e` e `AUTO` `8345 ms` com lacuna declarada).
+- **Limites residuais honestos:** (1) `"ainda não sei qual tema escolher"` (`P1` turno 2) não casou no roteador pré-RAG; (2) no `auto`, recusa anti-cola iniciada por `"Eu não posso entregar..."` (`P4_AUTO` turno 6) escapou de `OFFICE_NON_TOPICAL_HIST_RE`; (3) `qwen2.5:3b` extrapolou data/número em exemplo livre de Palmares (`P2` turno 5 local); (4) `P5_AUTO` turno 7 (`status do NotebookLM`) anexou nota de falta de evidência do Acervo RAG; (5) `M02_AUTO` abriu com `"Como vimos nas transformações..."` sem histórico prévio; (6) troca visual de perfil no navegador real não foi clicada manualmente nesta execução (coberta no build e revisão de código).
+- **Próximo passo:** decisão do Sr. Torres sobre merge da branch `fix/simulacao-usuarios` (e eventual polimento fino dos 5 limites residuais acima) antes de iniciar o piloto **CodeGraph** fora do repositório.
+
 
 
